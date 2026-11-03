@@ -22,7 +22,10 @@ export interface TrackerUpdate {
      * show once read with `orchestration.getTurnItem` (V2 only).
      */
     toolItems?: Array<{ id: string; createdAt: string }>;
-    status?: { status: Exclude<ThreadStatus, 'starting' | 'draft'>; detail?: string };
+    status?: {
+        status: Exclude<ThreadStatus, 'starting' | 'draft' | 'discussion'>;
+        detail?: string;
+    };
     /** Tool calls of the latest turn that started or changed (V2 only). */
     steps?: ThreadStep[];
     gone?: boolean;
@@ -31,7 +34,10 @@ export interface TrackerUpdate {
 /** Folds one protocol's thread stream into Tencil messages + status. */
 export interface ThreadTracker {
     apply(item: unknown): TrackerUpdate;
-    status(): { status: Exclude<ThreadStatus, 'starting' | 'draft'>; detail?: string };
+    status(): {
+        status: Exclude<ThreadStatus, 'starting' | 'draft' | 'discussion'>;
+        detail?: string;
+    };
     /** What an interrupt should target (run id in V2, turn id in V1). */
     activeTurnId(): string | undefined;
 }
