@@ -15,6 +15,7 @@ import type {
     UpdateStatus,
 } from '@tencildev/protocol';
 import { forgetToken, relaySetup, signInRequired, storedToken, viewer } from './cloud-auth.ts';
+import { commentsOn, members } from './comments.ts';
 import { newId } from './id.ts';
 import { RelaySocket } from './relay-socket.ts';
 
@@ -287,6 +288,8 @@ function handle(message: ServerMessage): void {
                 signInRequired.value = null;
                 relaySetup.value = false;
                 viewer.value = message.viewer ?? null;
+                commentsOn.value = message.comments ?? false;
+                members.value = message.members ?? [];
                 projectChoices.value = null;
                 // Sent again right after, when this page is a linked site.
                 siteLink.value = null;
