@@ -549,6 +549,33 @@ kbd {
   transition: opacity 350ms var(--ease-text), transform 350ms var(--ease-text), filter 350ms var(--ease-text);
   @starting-style { opacity: 0; transform: translateY(8px); filter: blur(4px); }
 }
+/*
+ * The message that handed the pin to the agent, while it works: the working pin's
+ * light travels round the bubble, a bright head with a long tail and a soft glow.
+ */
+.message-working {
+  position: relative; isolation: isolate;
+  --bubble: var(--user-bg); background: transparent; box-shadow: none;
+}
+.message-comment.message-working { --bubble: var(--surface); }
+.message-working::before, .message-working::after {
+  content: ""; position: absolute; inset: -1.5px; z-index: -1;
+  border-radius: inherit; pointer-events: none;
+  animation: rim-travel 2.4s linear infinite;
+}
+/* The bubble's own fill moves here, over the glow, with the edge round it. */
+.message-working::before {
+  border: 1.5px solid transparent;
+  background: linear-gradient(var(--bubble), var(--bubble)) padding-box,
+    conic-gradient(from var(--tencil-rim), #8fbcff 0deg, var(--accent) 30deg,
+      color-mix(in oklab, var(--accent), transparent 75%) 110deg 300deg, var(--accent) 340deg, #8fbcff 360deg) border-box;
+}
+.message-working::after {
+  inset: -2px; z-index: -2;
+  background: conic-gradient(from var(--tencil-rim), var(--accent) 0deg,
+    color-mix(in oklab, var(--accent), transparent 40%) 40deg, transparent 120deg 300deg, var(--accent) 360deg);
+  filter: blur(8px); opacity: 0.45;
+}
 .mention { font-weight: 500; color: var(--primary); }
 .mention-agent { background: var(--accent-soft); border-radius: 5px; padding: 0 3px; }
 
@@ -1156,6 +1183,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 
 /* Reduced motion keeps fades (they aid comprehension) but drops movement. */
 @media (prefers-reduced-motion: reduce) {
+  .message-working::before, .message-working::after { animation: none; }
   .popover, .inbox, .toast, .toolbar-hint, .settings-panel, .message-user, .message-comment, .pin-body,
   .image-viewer,
   .tool, .icon-button, .toggle, .stop, .send, .segmented button, .inbox-item {

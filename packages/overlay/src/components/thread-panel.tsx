@@ -270,6 +270,8 @@ function Messages({ thread }: { thread: Thread }) {
                                 message={message}
                                 // One name over consecutive messages by the same person.
                                 showAuthor={!sameAuthor(thread.messages[index - 1], message)}
+                                // The hand-off glows like a working pin until the agent is done.
+                                working={index === lastAsk && agentBusy(thread)}
                             />
                             {/* The turn's tool calls sit between the ask and the answer. */}
                             {index === lastAsk && <Activity thread={thread} rows={4} />}
@@ -288,10 +290,18 @@ function Messages({ thread }: { thread: Thread }) {
  * What a person wrote: to the agent (`user`, a bubble on the right) or to the
  * team (`comment`, a neutral bubble on the left), under their name when known.
  */
-function PersonMessage({ message, showAuthor }: { message: ThreadMessage; showAuthor: boolean }) {
+function PersonMessage({
+    message,
+    showAuthor,
+    working = false,
+}: {
+    message: ThreadMessage;
+    showAuthor: boolean;
+    working?: boolean;
+}) {
     const { author } = message;
     const bubble = (
-        <div class={`message message-${message.role}`}>
+        <div class={`message message-${message.role}${working ? ' message-working' : ''}`}>
             <MessageText text={message.text} />
         </div>
     );
@@ -332,6 +342,12 @@ function MessageText({ text }: { text: string }) {
             )}
         </>
     );
+}
+
+/** The agent is on it: waiting its turn in the branch's queue, starting or working. */
+function agentBusy(thread: Thread): boolean {
+    if (thread.status === 'starting' || thread.status === 'working') return true;
+    return thread.status === 'idle' && thread.delivery?.status === 'queued';
 }
 
 function sameAuthor(previous: ThreadMessage | undefined, message: ThreadMessage): boolean {
