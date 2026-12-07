@@ -769,6 +769,36 @@ describe('a page load', () => {
         expect(tabs()).toEqual({});
     });
 
+    it('keeps what a click turned on when a load from before it is heard late', async () => {
+        network(false);
+        await boot();
+        // The load's own look at the tab finds nothing, and is held up right there.
+        const get = chromeWorld.session.get;
+        let release = () => {};
+        const held = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        let first = true;
+        chromeWorld.session.get = async key => {
+            const answer = await get(key);
+            if (first) {
+                first = false;
+                await held;
+            }
+            return answer;
+        };
+        const loading = tabChanged('loading', `${DEPLOYED}/`);
+        await click(`${DEPLOYED}/`);
+        release();
+        await loading;
+
+        // The click's record and badge are about the new page: not this event's to undo.
+        expect(tabs()).toEqual({ 7: expect.objectContaining({ mode: 'cloud', origin: DEPLOYED }) });
+        expect(chromeWorld.badge.title).toBe(
+            'Tencil Cloud is on for this site. Click to turn it off.',
+        );
+    });
+
     it('does nothing on a site nobody turned Tencil on for', async () => {
         const fetched = network(false);
         await boot();

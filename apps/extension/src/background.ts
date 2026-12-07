@@ -317,10 +317,29 @@ function leaveTab(tabId: number, stale?: TabRecord): Promise<void> {
     return inTurn(async () => {
         const record = await tabOf(tabId);
         if (!record || (stale && record.documentId !== stale.documentId)) return;
-        await setTab(tabId, undefined);
-        if (record.windowId !== undefined) {
-            await chrome.windows.remove(record.windowId).catch(() => undefined);
-        }
+        await forget(tabId, record);
+    });
+}
+
+/** Call in turn (`inTurn`). */
+async function forget(tabId: number, record: TabRecord): Promise<void> {
+    await setTab(tabId, undefined);
+    if (record.windowId !== undefined) {
+        await chrome.windows.remove(record.windowId).catch(() => undefined);
+    }
+}
+
+/**
+ * A load began in the tab: Tencil is off there, and the badge says so. Only while the tab
+ * is as that event `found` it. A click a moment later makes a record the event never saw:
+ * that one and its badge are about the new page, and not this event's to take away.
+ */
+function loadBegan(tabId: number, found: TabRecord | undefined): Promise<void> {
+    return inTurn(async () => {
+        const record = await tabOf(tabId);
+        if (record && (!found || record.documentId !== found.documentId)) return;
+        if (record) await forget(tabId, record);
+        await show(tabId, 'off');
     });
 }
 
@@ -549,10 +568,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     // page does to its address. With a daemon it is as it always was.
     if (record && (await stillThere(tabId, record))) return;
     // A new page starts without the overlay; the badge has to say so too.
-    if (change.status === 'loading') {
-        await leaveTab(tabId, record).catch(() => undefined);
-        return show(tabId, 'off');
-    }
+    if (change.status === 'loading') return loadBegan(tabId, record).catch(() => undefined);
     // A load that began in the old page ends in the new one: only now is the old one gone.
     if (record?.mode === 'cloud') {
         await leaveTab(tabId, record).catch(() => undefined);
