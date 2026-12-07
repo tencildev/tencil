@@ -8,6 +8,6 @@ Comments on pins, for hosts that turn them on (Tencil Cloud): teammates talk in 
 
 - Protocol: `comment` messages, an optional `author` on messages, the `discussion` status, `Member`, and `comments` and `members` in `ready`. `mentionsOf`, `mentionsAgent` and `AGENT_HANDLE` come from the package and from `@tencildev/protocol/mentions`, which has no zod.
 - Bridge: `comments: true` makes a message a comment unless it mentions `@tencil`. A new pin without the tag is a discussion. Tagging it starts the agent with what the team said, and a follow-up tells the agent what the team said since its last turn. Messages get their author from the client's `viewer`, and `members` on a client is sent in `ready`.
-- Overlay: author avatars and names, comment bubbles, highlighted mentions, an `@` popup in the comment box, and a neutral "Discussion" pin. With comments on, read-only viewers can comment but can't tag `@tencil`.
+- Overlay: author avatars and names, one name over a person's consecutive messages, comment bubbles, highlighted mentions (also while typing, with a tooltip saying what each does), an `@` popup in the comment box, and a neutral "Discussion" pin. The message that handed a pin to the agent glows while the agent works. With comments on, read-only viewers can comment but can't tag `@tencil`.
 
 The local daemon doesn't turn comments on, so nothing changes there.
