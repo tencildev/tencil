@@ -30,32 +30,58 @@ Then `chrome://extensions` → Developer mode → Load unpacked → `apps/extens
   current page only.
 - The badge shows `ON`, or `!` when the daemon isn't running.
 
-Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/panel.ts`, `src/auth.ts`):
+Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-view.ts`,
+`src/auth.ts`):
 
 - The click asks Tencil Cloud whether it takes the extension (`GET /api/extension`). Only
-  then does cloud mode start; otherwise the badge shows `!`, as it did before.
+  then does cloud mode start; otherwise the badge shows `!`, as it did before. The answer
+  is used only when its sign-in addresses are on the Tencil Cloud this build was made for
+  and every address in it is `https` (or `http` on this computer).
+- Cloud mode works on `https` pages and on sites on this computer (`localhost`,
+  `127.0.0.1`, `*.localhost`, `[::1]`). On any other `http` page whoever sits on the network
+  could be the page, so it shows `!`, as without Tencil Cloud.
 - The overlay is the one bundled into the extension (`overlay.js`), because the Web Store
   allows no code from elsewhere. Next to it runs the relay (`relay.js`), a content script
   in the extension's own world of the page. The overlay has no socket of its own: it
   passes its messages to the relay over `postMessage`.
 - The relay holds the socket to Tencil Cloud, so the page's `connect-src` doesn't apply to
-  it, and it adds the token to `hello`. It passes on only the messages a page may send:
-  a page can't pick a repository or a branch.
-- Signing in and picking the repository and branch happen in the relay's panel, in a
-  closed shadow root, and only on clicks the browser vouches for (`isTrusted`). The page
-  never sees the token, nor the repositories and branches you didn't pick: their names are
-  drawn by CSS and can't be selected, because a page can search and select text even inside
-  a closed shadow root. It can still cover or remove the panel, and a script that was
-  already listening on the page when you turned Tencil on can read the keys you type in the
-  panel's search box.
+  it. It says `hello` itself, with the token, and before you signed in only with the site,
+  not the page's full address. It draws nothing in the page.
+- Signing in, picking the repository and the branch, and signing out happen in a window
+  of the extension's own (`setup.html`), which a page can neither read, cover nor click.
+  The window names the site it is for, as the browser gave it, and asks once more before
+  it links: "Link {site} to {repository} on {branch}?". It closes when setup is done, and
+  with its tab. It opens after your click on the toolbar button. A site that needs setup
+  after a reload shows `...` on the badge and waits for a click. The overlay's own buttons
+  ("Open", "Change", "Sign out…") live in the page, so the page could press them: they
+  open or bring forward that one window, once in 5 seconds at most.
+- What the page hears until the site is linked: that setup is going on. Not which step, not
+  your repositories or branches, not what Tencil Cloud refused.
+- What a page may send is a short list. It can't pick a repository or a branch, sign you
+  out, or leave instructions for later runs (`context` and `globalContext` are taken out
+  of `settings.update`). A comment (`thread.create`, `thread.reply`, `drafts.send`) only
+  goes out right after a click or a key press on the page (`navigator.userActivation`).
+  That is a low hurdle, not a wall: a script on the page can wait for your next click. A
+  script on a linked page can use the agent as you can, so link only sites whose scripts
+  you trust.
+- Turning Tencil off is the extension's: the toolbar button, or "Turn off Tencil for this
+  site" in the window. The service worker keeps what is on per tab
+  (`chrome.storage.session`) and tells the relay itself, so a page can't keep it on.
 - The service worker signs in with `chrome.identity.launchWebAuthFlow` (OAuth with PKCE)
-  and keeps the tokens in `chrome.storage.local`. It refreshes the access token before it
-  runs out. "Sign out" in the overlay's settings forgets them.
+  and keeps the tokens in `chrome.storage.local`, which it closes to content scripts
+  (`setAccessLevel`). It refreshes the access token before it runs out, and at once when
+  Tencil Cloud refuses it. Tokens are thrown away only when Tencil Cloud says the refresh
+  token is spent (`invalid_grant`, `invalid_client`); a rate limit or an outage keeps you
+  signed in.
+- Signing out in the window forgets the tokens in this browser. It does not end them at
+  Tencil Cloud: "Sign out of the extension" in Tencil Cloud's settings does that.
 - A linked site that isn't on this computer is remembered once Chrome lets the extension
   into it by itself: Chrome offers "Allow" in its extensions menu. Sites on this computer
   are the daemon's and open in Tencil Cloud for the current page only.
-- The badge is a blue `ON` in cloud mode, and `!` when Tencil Cloud can't be reached or
-  needs a newer extension.
+- The badge is a blue `ON` in cloud mode, a blue `...` while Tencil Cloud waits for you,
+  and `!` when Tencil Cloud can't be reached or needs a newer extension.
+- No new permission: the window is opened with `chrome.windows.create`, which needs none.
+  The extension may ask for `https` sites only (`optional_host_permissions`).
 - The icons in `public/` are `icon.svg` (the Tencil mark, as on tencil.dev) rendered at 16, 32, 48
   and 128 px (the 128 one with the store's 16 px border).
 
@@ -88,8 +114,10 @@ out.
 `pnpm test` covers the relay, the sign-in and the service worker with a fake `chrome`.
 `pnpm --filter @tencildev/extension test:e2e` (after `pnpm build`) loads the built
 extension into a real Chromium, against a fake Tencil Cloud (`e2e/fake-cloud.ts`), on a
-page with `connect-src 'none'`. It builds its own copy for that, in `node_modules/.cache`,
-and hides a daemon that runs on this machine from that browser only.
+page with `connect-src 'none'`. It also plays a hostile page: one that asks for windows in
+a stream, tries to sign you out, and listens for your repositories. It builds its own copy
+for that, in `node_modules/.cache`, with a certificate of its own for an `https` test site
+(it needs `openssl`), and hides a daemon that runs on this machine from that browser only.
 
 ## Releasing
 
