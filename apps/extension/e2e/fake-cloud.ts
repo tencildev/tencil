@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import type { ClientMessage, ServerMessage, SiteErrorCode } from '@tencildev/protocol';
 import { type WebSocket, WebSocketServer } from 'ws';
 
@@ -18,6 +19,8 @@ export interface FakeCloud {
     loggedIn: boolean;
     /** Seconds the access tokens it hands out last. */
     expiresIn: number;
+    /** Answer a refresh with this status instead (a 429, say), without touching the tokens. */
+    refreshStatus: number | undefined;
     repositories: string[];
     /** Where the GitHub App is installed from. */
     install: string | undefined;
@@ -37,6 +40,13 @@ export interface FakeCloud {
     readonly received: ClientMessage[];
     /** Close every open socket, as the runner does when a token ran out (4401). */
     closeSockets(code: number): void;
+    /** How many sockets are open. */
+    sockets(): number;
+    /**
+     * Stop taking the access tokens handed out so far, as "Sign out of the extension" in
+     * Tencil Cloud's settings does, whatever their expiry says. The refresh token stays.
+     */
+    revokeAccessTokens(): void;
     close(): Promise<void>;
 }
 
@@ -111,6 +121,7 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
                 const known = codes.delete(form.get('code') ?? '') && form.get('code_verifier');
                 return known ? json(200, issue()) : json(400, { error: 'invalid_grant' });
             }
+            if (cloud.refreshStatus) return json(cloud.refreshStatus, { error: 'slow_down' });
             // A refresh token works once.
             if (form.get('refresh_token') !== refreshToken) {
                 return json(400, { error: 'invalid_grant' });
@@ -218,6 +229,7 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
         runnerUrl: url,
         loggedIn: true,
         expiresIn: 7200,
+        refreshStatus: undefined,
         repositories: ['acme/storefront', 'acme/secret-plans'],
         install: 'https://github.com/apps/tencil-cloud/installations/new',
         branches: [
@@ -235,6 +247,8 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
         closeSockets(code) {
             for (const socket of sockets) socket.close(code);
         },
+        sockets: () => sockets.size,
+        revokeAccessTokens: () => accessTokens.clear(),
         close: () =>
             new Promise(resolve => {
                 for (const socket of sockets) socket.terminate();
@@ -247,9 +261,15 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
     return cloud;
 }
 
-/** A site that was never built for Tencil, behind a policy that lets it connect nowhere. */
-export async function startSite(port: number): Promise<{ close(): Promise<void> }> {
-    const server = createServer((_request, response) => {
+/**
+ * A site that was never built for Tencil, behind a policy that lets it connect nowhere.
+ * With `tls` it is served over `https`, as a deployed site is.
+ */
+export async function startSite(
+    port: number,
+    tls?: { key: Buffer; cert: Buffer },
+): Promise<{ close(): Promise<void> }> {
+    const serve = (_request: IncomingMessage, response: ServerResponse) => {
         response.writeHead(200, {
             'content-type': 'text/html',
             'content-security-policy': "connect-src 'none'",
@@ -266,7 +286,8 @@ export async function startSite(port: number): Promise<{ close(): Promise<void> 
     <p>A page with no Tencil in it.</p>
     <button type="button">Add to cart</button>
 </main>`);
-    });
+    };
+    const server = tls ? createSecureServer(tls, serve) : createServer(serve);
     await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
     return {
         close: () => new Promise(resolve => server.close(() => resolve())),
