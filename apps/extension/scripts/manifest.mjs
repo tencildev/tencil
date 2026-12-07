@@ -12,5 +12,21 @@ if (!/^\d+(\.\d+){0,3}$/.test(version)) {
 }
 
 const path = new URL('../dist/manifest.json', import.meta.url);
-const manifest = JSON.parse(readFileSync(path, 'utf8'));
-writeFileSync(path, `${JSON.stringify({ ...manifest, version }, null, 4)}\n`);
+const manifest = { ...JSON.parse(readFileSync(path, 'utf8')), version };
+
+// A Tencil Cloud of your own (`TENCIL_CLOUD_URL`, see the README): the service worker has
+// to reach it. This computer and cloud.tencil.dev are in the manifest already.
+const cloud = new URL(process.env.TENCIL_CLOUD_URL || 'https://cloud.tencil.dev');
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(cloud.hostname);
+if (
+    !local &&
+    !cloud.hostname.endsWith('.localhost') &&
+    cloud.origin !== 'https://cloud.tencil.dev'
+) {
+    manifest.host_permissions = [
+        ...manifest.host_permissions,
+        `${cloud.protocol}//${cloud.hostname}/*`,
+    ];
+}
+
+writeFileSync(path, `${JSON.stringify(manifest, null, 4)}\n`);

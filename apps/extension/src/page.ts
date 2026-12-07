@@ -8,6 +8,8 @@ type PageWindow = Window & {
     __TENCIL__?: { destroy(): void };
     /** Set when this extension put Tencil on the page. */
     __TENCIL_EXTENSION__?: boolean;
+    /** Set when the overlay reaches Tencil Cloud through the extension's relay. */
+    __TENCIL_RELAY__?: { version: 1 };
 };
 
 /** `blocked` when the page refused the tag, usually its Content-Security-Policy. */
@@ -31,13 +33,28 @@ export function loadScript(src: string): Promise<LoadResult> {
     });
 }
 
+/**
+ * Tells the bundled overlay, which loads right after, that there is no daemon here: it
+ * talks to Tencil Cloud through the relay, the content script that is already on the page.
+ */
+export function markRelay(): void {
+    const page = window as PageWindow;
+    page.__TENCIL_EXTENSION__ = true;
+    page.__TENCIL_RELAY__ = { version: 1 };
+}
+
 export function isLoaded(): boolean {
     return Boolean((window as PageWindow).__TENCIL_EXTENSION__);
 }
 
 export function unload(): void {
     const page = window as PageWindow;
+    // The overlay never closes the relay's socket itself: it only stops asking for one.
+    if (page.__TENCIL_RELAY__) {
+        window.postMessage({ tencilRelay: 1, dir: 'up', kind: 'close' }, location.origin);
+    }
     page.__TENCIL__?.destroy();
     page.__TENCIL_EXTENSION__ = undefined;
+    delete page.__TENCIL_RELAY__;
     document.querySelector('script[data-tencil-extension]')?.remove();
 }

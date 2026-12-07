@@ -15,8 +15,10 @@
         "http://127.0.0.1/*",
         "http://*.localhost/*",
         "https://localhost/*",
-        "https://*.localhost/*"
+        "https://*.localhost/*",
+        "https://cloud.tencil.dev/*"
     ],
+    "optional_host_permissions": ["https://*/*", "http://*/*"],
     "background": {
         "service_worker": "background.js"
     },
