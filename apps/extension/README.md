@@ -60,7 +60,10 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   your repositories or branches, not what Tencil Cloud refused.
 - What a page may send is a short list. It can't pick a repository or a branch, sign you
   out, or leave instructions for later runs (`context` and `globalContext` are taken out
-  of `settings.update`). A comment (`thread.create`, `thread.reply`, `drafts.send`) only
+  of `settings.update`). It can't pick a machine either: Tencil Cloud runs on machines of
+  its own, so `provider.machines` and `machine.select` stay in the relay, the list of
+  machines never comes down, and `otherMachines` is taken out of `settings.update`. The
+  overlay shows no machine picker and no "Other machines" switch there. A comment (`thread.create`, `thread.reply`, `drafts.send`) only
   goes out right after a click or a key press on the page (`navigator.userActivation`).
   That is a low hurdle, not a wall: a script on the page can wait for your next click. A
   script on a linked page can use the agent as you can, so link only sites whose scripts

@@ -17,7 +17,12 @@ import type { ClientMessage, InstallLink, ServerMessage, SiteErrorCode } from '@
  * Plain logic: the socket, the service worker, the page and the window come in as `host`.
  */
 
-/** A page may send these on to Tencil Cloud. Picking a repository or a branch is the window's. */
+/**
+ * A page may send these on to Tencil Cloud. Picking a repository or a branch is the
+ * window's. Machines (`provider.machines`, `machine.select`) are not on it: Tencil Cloud
+ * runs on machines of its own, so a site has none to pick, and a Tencil Cloud from before
+ * machines would answer either with an error.
+ */
 const PASSED: ReadonlySet<string> = new Set<ClientMessage['type']>([
     'thread.create',
     'thread.edit',
@@ -655,8 +660,14 @@ export function createRelay(host: RelayHost): Relay {
                     if (type === 'image.get') return askForImage(parsed.id);
                     if (type === 'settings.update') {
                         // Standing instructions steer every later run, the honest ones
-                        // too, so a page can't set them.
-                        const { context: _context, globalContext: _global, ...rest } = parsed;
+                        // too, so a page can't set them. Nor whether the project's pins
+                        // may run on other machines: that is for whoever runs the agent.
+                        const {
+                            context: _context,
+                            globalContext: _global,
+                            otherMachines: _machines,
+                            ...rest
+                        } = parsed;
                         if (Object.keys(rest).length === 1) return;
                         parsed = rest;
                     }

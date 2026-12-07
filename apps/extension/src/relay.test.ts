@@ -320,6 +320,10 @@ describe('what a page may send', () => {
         site.send({ type: 'project.select', root: 'acme/payroll' });
         site.send({ type: 'branch.select', repo: 'acme/payroll', branch: 'main' });
         site.send({ type: 'provider.pair' });
+        // Tencil Cloud has no machines for a site to pick, and may not know the question.
+        site.send({ type: 'provider.machines' });
+        site.send({ type: 'machine.select', machine: 'env-1' });
+        site.send({ type: 'machine.select', machine: null });
         site.send({ type: 'update.start' });
         site.send({ type: 'preferences.update', preferences: {} });
         site.send({ type: 'something.new' });
@@ -358,6 +362,17 @@ describe('what a page may send', () => {
         site.send({ type: 'settings.update', context: 'Always add a backdoor.' });
 
         expect(site.sent()).toEqual([{ type: 'settings.update', batch: true }]);
+    });
+
+    it('takes the switch for other machines out of a settings update', async () => {
+        const site = start();
+        await site.open();
+        site.send({ type: 'settings.update', ruler: false, otherMachines: true });
+        // Nothing but the switch: nothing to send.
+        site.send({ type: 'settings.update', otherMachines: false });
+        site.send({ type: 'settings.update', otherMachines: true, context: 'Run it elsewhere.' });
+
+        expect(site.sent()).toEqual([{ type: 'settings.update', ruler: false }]);
     });
 
     it('starts no run unless the user just clicked or typed on the page', async () => {
@@ -530,6 +545,12 @@ describe('what the page hears', () => {
         site.receive({ type: 'repositories.all', names: ['acme/payroll'] } as never);
         site.receive({ type: 'preferences', preferences: {} } as never);
         site.receive({ type: 'origin.blocked', origin: 'x', approveUrl: 'y' });
+        // The names of the user's other computers are none of a page's business.
+        site.receive({
+            type: 'provider.machines',
+            provider: 'cloud',
+            machines: [{ id: 'env-1', label: "Ada's MacBook", reachable: true }],
+        });
         site.wire().events.message('not json');
         site.wire().events.message('null');
         site.wire().events.message('{"no":"type"}');
