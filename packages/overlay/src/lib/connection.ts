@@ -13,8 +13,10 @@ import type {
     Thread,
     UpdateStatus,
 } from '@tencildev/protocol';
-import { forgetToken, signInRequired, storedToken, viewer } from './cloud-auth.ts';
+import { forgetToken, relaySetup, signInRequired, storedToken, viewer } from './cloud-auth.ts';
 import { newId } from './id.ts';
+import type { SetupStep } from './relay.ts';
+import { RelaySocket } from './relay-socket.ts';
 
 export type BridgeState = 'connecting' | 'open' | 'closed';
 
@@ -54,9 +56,18 @@ export const projectChoices = signal<Array<{ root: string; title: string }> | nu
 export const originBlocked = signal<{ origin: string; approveUrl: string } | null>(null);
 /** What to do when there are no project choices. */
 export const projectChoicesHint = signal<string | undefined>(undefined);
+/** Tencil Cloud, on a page without a build: the repository and branch this site is linked to. */
+export const siteLink = signal<{ origin: string; repo: string; branch: string } | null>(null);
 export const lastError = signal<{ message: string; threadId?: string; at: number } | null>(null);
 
-let socket: WebSocket | undefined;
+/** What the connection uses of a socket: the browser's, or the one the relay holds. */
+interface Socket extends EventTarget {
+    readonly readyState: number;
+    send(data: string): void;
+    close(): void;
+}
+
+let socket: Socket | undefined;
 let retry = 500;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let bridgeUrl = '';
@@ -64,11 +75,19 @@ let bridgeUrl = '';
 let pageBuild: BuildInfo | undefined;
 /** Repository root from the Vite or Next loader, so the daemon can find the project. */
 let pageRoot: string | undefined;
+/**
+ * The Tencil extension loaded the overlay on a page without a daemon or a build: its
+ * relay holds the socket to Tencil Cloud, the token and the sign-in (see `relay.ts`).
+ */
+let relay = false;
+let stopComingBack: (() => void) | undefined;
 
 export function connect(url: string, build?: BuildInfo, root?: string): void {
     bridgeUrl = url;
     pageBuild = build;
-    pageRoot = root;
+    relay = build === undefined && window.__TENCIL_RELAY__?.version === 1;
+    // Tencil Cloud finds a page without a build by its origin, not by a folder.
+    pageRoot = relay ? undefined : root;
     // Starting the daemon or allowing the site happens in a terminal or another tab:
     // try again as soon as the developer is back, rather than on the next retry.
     const comeBack = () => {
@@ -77,12 +96,32 @@ export function connect(url: string, build?: BuildInfo, root?: string): void {
     };
     window.addEventListener('focus', comeBack);
     document.addEventListener('visibilitychange', comeBack);
+    stopComingBack = () => {
+        window.removeEventListener('focus', comeBack);
+        document.removeEventListener('visibilitychange', comeBack);
+    };
     open();
+}
+
+/** Stop for good: the overlay is leaving the page. */
+export function disconnect(): void {
+    stopComingBack?.();
+    stopComingBack = undefined;
+    clearTimeout(retryTimer);
+    retry = 500;
+    const previous = socket;
+    socket = undefined;
+    previous?.close();
 }
 
 /** Tencil Cloud rather than the daemon on this machine. */
 export function isCloud(): boolean {
-    return pageBuild !== undefined;
+    return pageBuild !== undefined || relay;
+}
+
+/** Tencil Cloud through the extension's relay, on a page without a build. */
+export function isRelay(): boolean {
+    return relay;
 }
 
 export function cloudUrl(): string {
@@ -141,11 +180,15 @@ function open(): void {
     if (bridgeState.value !== 'closed' || update.value?.state === 'restarting') {
         bridgeState.value = 'connecting';
     }
-    const ws = new WebSocket(wsUrl);
+    // A relay socket that closed still listens, for the relay connecting again on its own.
+    if (relay) socket?.close();
+    const ws: Socket = relay ? new RelaySocket() : new WebSocket(wsUrl);
     socket = ws;
 
     sentToken = pageBuild ? storedToken(bridgeUrl) : undefined;
     ws.addEventListener('open', () => {
+        // The relay can be back before our own retry: that one isn't needed then.
+        if (relay) clearTimeout(retryTimer);
         retry = 500;
         ws.send(
             JSON.stringify({
@@ -160,7 +203,7 @@ function open(): void {
     });
     ws.addEventListener('message', event => {
         try {
-            handle(JSON.parse(String(event.data)) as ServerMessage);
+            handle(JSON.parse(String((event as MessageEvent).data)) as ServerMessage);
         } catch (error) {
             console.warn('[tencil] bad message', error);
         }
@@ -176,6 +219,23 @@ function open(): void {
         // The daemon on this machine is cheap to ask and often started by hand: keep it snappy.
         if (!restarting) retry = Math.min(retry * 2, isCloud() ? 10_000 : 2_000);
     });
+    if (relay) {
+        ws.addEventListener('setup', event => {
+            setUp((event as MessageEvent<SetupStep | null>).data);
+        });
+    }
+}
+
+/** The relay's panel needs the user for `step`, or (null) it's done. */
+function setUp(step: SetupStep | null): void {
+    batch(() => {
+        relaySetup.value = step;
+        // An error is the relay's to show; whether Tencil Cloud answers is the socket's to say.
+        if (!step || step === 'error') return;
+        // Like `auth.required` and `project.unknown`: Tencil Cloud answered and waits for the user.
+        bridgeState.value = 'open';
+        if (step === 'sign-in') viewer.value = null;
+    });
 }
 
 function handle(message: ServerMessage): void {
@@ -185,8 +245,11 @@ function handle(message: ServerMessage): void {
                 bridgeState.value = 'open';
                 originBlocked.value = null;
                 signInRequired.value = null;
+                relaySetup.value = null;
                 viewer.value = message.viewer ?? null;
                 projectChoices.value = null;
+                // Sent again right after, when this page is a linked site.
+                siteLink.value = null;
                 provider.value = message.provider;
                 settings.value = message.settings;
                 project.value = message.project;
@@ -224,6 +287,13 @@ function handle(message: ServerMessage): void {
             return;
         case 'project.source':
             projectSource.value = message.source;
+            return;
+        case 'site.linked':
+            siteLink.value = {
+                origin: message.origin,
+                repo: message.repo,
+                branch: message.branch,
+            };
             return;
         case 'preferences':
             preferences.value = message.preferences;

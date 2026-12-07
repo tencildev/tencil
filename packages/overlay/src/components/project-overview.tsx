@@ -1,6 +1,15 @@
 import type { ProjectSource } from '@tencildev/protocol';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { isCloud, project, projectSource, send, switchChoices } from '../lib/connection.ts';
+import {
+    isCloud,
+    isRelay,
+    project,
+    projectSource,
+    send,
+    siteLink,
+    switchChoices,
+} from '../lib/connection.ts';
+import { isLoopbackHost, LOOPBACK_NOTE, postRelay } from '../lib/relay.ts';
 
 /** Keeps a path's leading slash in place in a right-to-left box (cut from the start). */
 const LTR = '\u200e';
@@ -11,13 +20,41 @@ const LTR = '\u200e';
  */
 export function ProjectOverview() {
     const source = projectSource.value;
+    const link = siteLink.value;
     return (
         <div class="settings-section overview">
-            {source && !isCloud() ? (
+            {link && isRelay() ? (
+                <SiteLink repo={link.repo} branch={link.branch} />
+            ) : source && !isCloud() ? (
                 <Detection source={source} />
             ) : (
                 <p class="settings-help">Pins on this page go to this project.</p>
             )}
+        </div>
+    );
+}
+
+/**
+ * A page without a build: the repository and branch the user linked this site to on
+ * Tencil Cloud. Changing it happens in the extension's panel, out of the page's reach.
+ */
+function SiteLink({ repo, branch }: { repo: string; branch: string }) {
+    return (
+        <div class="overview-block">
+            <p class="settings-label site-link">
+                Linked to {repo} on {branch}.
+            </p>
+            <p class="settings-help">Changes arrive as pull requests.</p>
+            {isLoopbackHost(location.hostname) && <p class="settings-help">{LOOPBACK_NOTE}</p>}
+            <span class="detection-actions">
+                <button
+                    type="button"
+                    class="detection-button"
+                    onClick={() => postRelay('up', { kind: 'change-link' })}
+                >
+                    Change
+                </button>
+            </span>
         </div>
     );
 }

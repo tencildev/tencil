@@ -1,5 +1,5 @@
 import { useRef } from 'preact/hooks';
-import { pinBlocked, signIn, signInRequired, signingIn } from '../lib/cloud-auth.ts';
+import { pinBlocked, relaySetup, signIn, signInRequired, signingIn } from '../lib/cloud-auth.ts';
 import {
     bridgeState,
     cloudUrl,
@@ -15,6 +15,7 @@ import {
 } from '../lib/connection.ts';
 import { dock, moveDockBy, startDrag } from '../lib/dock.ts';
 import { besideIndicator, nextIndicator } from '../lib/next-devtools.ts';
+import { postRelay } from '../lib/relay.ts';
 import { labels } from '../lib/shortcuts.ts';
 import {
     draft,
@@ -246,6 +247,15 @@ function connectionStatus(): ConnectionStatus {
             action: signingIn.value
                 ? undefined
                 : { label: 'Sign in', run: () => startSignIn(required.signIn) },
+        };
+    }
+    // Signing in and picking the repository happen in the extension's panel, out of the page's reach.
+    if (relaySetup.value) {
+        return {
+            tone: 'warn',
+            title: 'Set up Tencil Cloud',
+            hint: 'Finish setting up Tencil Cloud in the panel.',
+            action: { label: 'Open', run: () => postRelay('up', { kind: 'panel' }) },
         };
     }
     if (projectChoices.value) return { tone: 'warn', title: "Pick this page's project" };

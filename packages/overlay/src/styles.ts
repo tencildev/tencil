@@ -639,6 +639,7 @@ kbd {
 .settings-scope { color: var(--n-600); font-size: 12px; overflow-wrap: anywhere; }
 .overview { gap: 18px; }
 .overview-block { display: grid; gap: 8px; }
+.site-link { overflow-wrap: anywhere; }
 .detection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .detection-badge {
   flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500;

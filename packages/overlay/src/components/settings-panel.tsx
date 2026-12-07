@@ -5,6 +5,7 @@ import { forgetToken, viewer } from '../lib/cloud-auth.ts';
 import {
     cloudUrl,
     isCloud,
+    isRelay,
     project,
     provider,
     reconnect,
@@ -12,6 +13,7 @@ import {
     settings,
 } from '../lib/connection.ts';
 import { getHost } from '../lib/overlay-host.ts';
+import { postRelay } from '../lib/relay.ts';
 import { labels } from '../lib/shortcuts.ts';
 import {
     dockHidden,
@@ -491,6 +493,8 @@ function AccountPage() {
                 type="button"
                 class="hint-action"
                 onClick={() => {
+                    // The extension holds the token: it forgets it and connects again itself.
+                    if (isRelay()) return postRelay('up', { kind: 'sign-out' });
                     forgetToken(cloudUrl());
                     reconnect();
                 }}

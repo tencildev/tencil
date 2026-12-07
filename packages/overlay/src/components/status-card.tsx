@@ -5,6 +5,7 @@ import {
     daemonHost,
     daemonVersion,
     isCloud,
+    isRelay,
     originBlocked,
     project,
     projectChoices,
@@ -107,7 +108,8 @@ export function statusRows(tone: Tone = defaultTone()): StatusRow[] {
                         ? 'Connecting…'
                         : 'Offline',
         },
-        { label: 'Address', value: daemonHost() },
+        // The extension's relay holds the socket: the overlay doesn't know where it goes.
+        ...(isRelay() ? [] : [{ label: 'Address', value: daemonHost() }]),
         {
             label: 'Project',
             value: projectChoices.value ? 'Not picked yet' : (project.value?.name ?? '…'),
