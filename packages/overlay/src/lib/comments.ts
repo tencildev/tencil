@@ -90,6 +90,14 @@ export function mentionParts(
     return parts;
 }
 
+/** What a highlighted mention does, for its tooltip. */
+export function mentionTitle(mention: string, kind: 'agent' | 'member', people: Member[]): string {
+    if (kind === 'agent') return 'Tencil: hands this pin to the agent';
+    const handle = mention.slice(1).toLowerCase();
+    const member = people.find(person => person.handle.toLowerCase() === handle);
+    return `${member?.name ?? mention}: gets an email`;
+}
+
 /** Initials for an avatar without a picture: "Ada Lovelace" → "AL". */
 export function initials(name: string): string {
     const words = name.trim().split(/\s+/).filter(Boolean);

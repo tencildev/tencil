@@ -2,7 +2,13 @@ import type { Delivery, MessageImage, Thread, ThreadMessage } from '@tencildev/p
 import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pinBlocked } from '../lib/cloud-auth.ts';
-import { COMMENT_PLACEHOLDER, commentsOn, members, mentionParts } from '../lib/comments.ts';
+import {
+    COMMENT_PLACEHOLDER,
+    commentsOn,
+    members,
+    mentionParts,
+    mentionTitle,
+} from '../lib/comments.ts';
 import { images, providerLabel, requestImage, send, threads } from '../lib/connection.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
@@ -313,7 +319,11 @@ function MessageText({ text }: { text: string }) {
         <>
             {mentionParts(text, handles).map((part, index) =>
                 part.mention ? (
-                    <span key={index} class={`mention mention-${part.mention}`}>
+                    <span
+                        key={index}
+                        class={`mention mention-${part.mention}`}
+                        title={mentionTitle(part.text, part.mention, members.value)}
+                    >
                         {part.text}
                     </span>
                 ) : (

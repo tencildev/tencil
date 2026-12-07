@@ -405,6 +405,25 @@ kbd {
   color: var(--n-950); font: inherit; letter-spacing: inherit; line-height: 1.5rem;
   white-space: pre-wrap; word-break: break-word;
 }
+/* Mentions are colored in a copy of the text laid out exactly under the textarea. */
+.prompt-field { display: grid; position: relative; }
+/* Above .prompt-input textarea, whose all: unset would drop the textarea out of the shared cell. */
+.prompt-input .prompt-field > * { grid-area: 1 / 1; }
+.prompt-highlight {
+  min-height: 20px; max-height: 200px; overflow: hidden;
+  color: var(--n-950); font: inherit; letter-spacing: inherit; line-height: 1.5rem;
+  white-space: pre-wrap; word-break: break-word; pointer-events: none;
+}
+/* Same weight and no padding, so the copy wraps exactly like the textarea above it. */
+.prompt-highlight mark { background: none; color: var(--primary); font-weight: inherit; }
+.prompt-highlight .mention-agent { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); padding: 0; }
+.prompt-input textarea.has-mentions { color: transparent; caret-color: var(--n-950); position: relative; }
+.prompt-input textarea.has-mentions::selection { color: var(--n-950); background: var(--accent-soft); }
+.mention-tip {
+  position: absolute; z-index: 2; transform: translateY(calc(-100% - 6px));
+  padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none;
+  background: var(--n-950); color: var(--n-50); font-size: 12px; line-height: 16px;
+}
 .prompt-input textarea::placeholder { color: var(--n-500); }
 .prompt-input textarea:disabled { opacity: 0.6; }
 .prompt-actions { display: flex; align-items: center; justify-content: space-between; }

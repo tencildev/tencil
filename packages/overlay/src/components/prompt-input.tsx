@@ -5,7 +5,9 @@ import {
     commentsOn,
     insertMention,
     members,
+    mentionParts,
     mentionQuery,
+    mentionTitle,
     type Suggestion,
     suggestionsFor,
 } from '../lib/comments.ts';
@@ -45,6 +47,9 @@ export function PromptInput({
     /** The `@` whose popup Escape closed; it stays closed until another one. */
     const [dismissed, setDismissed] = useState<number | null>(null);
     const ref = useRef<HTMLTextAreaElement>(null);
+    const highlightRef = useRef<HTMLDivElement>(null);
+    /** The mention under the pointer, shown above it. */
+    const [tip, setTip] = useState<{ text: string; left: number; top: number } | null>(null);
     const nextCaret = useRef<number | null>(null);
 
     useEffect(() => {
@@ -91,6 +96,35 @@ export function PromptInput({
         setActive(0);
     };
 
+    // Mentions are colored in a copy of the text behind the (transparent) textarea.
+    const marked = commentsOn.value
+        ? mentionParts(text, new Set(members.value.map(member => member.handle.toLowerCase())))
+        : null;
+    const hasMentions = marked?.some(part => part.mention) ?? false;
+
+    // The textarea sits on top, so find the mention under the pointer in the copy behind it.
+    const hover = (event: MouseEvent) => {
+        const marks = highlightRef.current?.querySelectorAll<HTMLElement>('[data-mention]') ?? [];
+        const box = (event.currentTarget as HTMLElement).closest('.prompt-input');
+        for (const mark of marks) {
+            for (const rect of mark.getClientRects()) {
+                const inside =
+                    event.clientX >= rect.left &&
+                    event.clientX <= rect.right &&
+                    event.clientY >= rect.top &&
+                    event.clientY <= rect.bottom;
+                if (!inside || !box) continue;
+                const origin = box.getBoundingClientRect();
+                const text = mark.dataset.title ?? '';
+                if (tip?.text !== text || tip.left !== rect.left - origin.left) {
+                    setTip({ text, left: rect.left - origin.left, top: rect.top - origin.top });
+                }
+                return;
+            }
+        }
+        if (tip) setTip(null);
+    };
+
     const track = (event: Event) => {
         const textarea = event.currentTarget as HTMLTextAreaElement;
         setCaret(textarea.selectionStart);
@@ -131,57 +165,99 @@ export function PromptInput({
                     ))}
                 </div>
             )}
-            <textarea
-                ref={ref}
-                rows={1}
-                value={text}
-                placeholder={placeholder}
-                disabled={disabled}
-                aria-autocomplete={commentsOn.value ? 'list' : undefined}
-                aria-controls={open ? 'tencil-mentions' : undefined}
-                aria-activedescendant={open ? `tencil-mention-${highlighted}` : undefined}
-                onInput={event => {
-                    const textarea = event.target as HTMLTextAreaElement;
-                    setText(textarea.value);
-                    setCaret(textarea.selectionStart);
-                    setActive(0);
-                    // A new `@` (or the same one typed again) opens the popup again.
-                    const typed = mentionQuery(textarea.value, textarea.selectionStart);
-                    if (typed?.start !== dismissed) setDismissed(null);
-                }}
-                onKeyUp={track}
-                onClick={track}
-                onKeyDown={event => {
-                    event.stopPropagation();
-                    if (open) {
-                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                            event.preventDefault();
-                            const step = event.key === 'ArrowDown' ? 1 : -1;
-                            setActive(
-                                (highlighted + step + suggestions.length) % suggestions.length,
-                            );
-                            return;
+            <div class="prompt-field">
+                {hasMentions && (
+                    <div ref={highlightRef} class="prompt-highlight" aria-hidden="true">
+                        {marked!.map((part, index) =>
+                            part.mention ? (
+                                <mark
+                                    key={index}
+                                    class={`mention mention-${part.mention}`}
+                                    data-mention
+                                    data-title={mentionTitle(
+                                        part.text,
+                                        part.mention,
+                                        members.value,
+                                    )}
+                                >
+                                    {part.text}
+                                </mark>
+                            ) : (
+                                part.text
+                            ),
+                        )}
+                        {/* A trailing newline needs something after it to take up its line. */}{' '}
+                    </div>
+                )}
+                <textarea
+                    ref={ref}
+                    class={hasMentions ? 'has-mentions' : undefined}
+                    onScroll={event => {
+                        if (highlightRef.current) {
+                            highlightRef.current.scrollTop = event.currentTarget.scrollTop;
                         }
-                        if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing) {
-                            event.preventDefault();
-                            pick(suggestions[highlighted]!);
-                            return;
+                        setTip(null);
+                    }}
+                    onMouseMove={hasMentions ? hover : undefined}
+                    onMouseLeave={() => setTip(null)}
+                    rows={1}
+                    value={text}
+                    placeholder={placeholder}
+                    disabled={disabled}
+                    aria-autocomplete={commentsOn.value ? 'list' : undefined}
+                    aria-controls={open ? 'tencil-mentions' : undefined}
+                    aria-activedescendant={open ? `tencil-mention-${highlighted}` : undefined}
+                    onInput={event => {
+                        const textarea = event.target as HTMLTextAreaElement;
+                        setText(textarea.value);
+                        setCaret(textarea.selectionStart);
+                        setActive(0);
+                        // A new `@` (or the same one typed again) opens the popup again.
+                        const typed = mentionQuery(textarea.value, textarea.selectionStart);
+                        if (typed?.start !== dismissed) setDismissed(null);
+                    }}
+                    onKeyUp={track}
+                    onClick={track}
+                    onKeyDown={event => {
+                        event.stopPropagation();
+                        if (open) {
+                            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                                event.preventDefault();
+                                const step = event.key === 'ArrowDown' ? 1 : -1;
+                                setActive(
+                                    (highlighted + step + suggestions.length) % suggestions.length,
+                                );
+                                return;
+                            }
+                            if (
+                                (event.key === 'Enter' || event.key === 'Tab') &&
+                                !event.isComposing
+                            ) {
+                                event.preventDefault();
+                                pick(suggestions[highlighted]!);
+                                return;
+                            }
+                            if (event.key === 'Escape') {
+                                event.preventDefault();
+                                setDismissed(query!.start);
+                                return;
+                            }
                         }
-                        if (event.key === 'Escape') {
+                        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                             event.preventDefault();
-                            setDismissed(query!.start);
-                            return;
+                            void submit();
+                        } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            onCancel?.();
                         }
-                    }
-                    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-                        event.preventDefault();
-                        void submit();
-                    } else if (event.key === 'Escape') {
-                        event.preventDefault();
-                        onCancel?.();
-                    }
-                }}
-            />
+                    }}
+                />
+            </div>
+            {tip && hasMentions && (
+                <div class="mention-tip" role="tooltip" style={{ left: tip.left, top: tip.top }}>
+                    {tip.text}
+                </div>
+            )}
             <div class="prompt-actions">
                 <div class="prompt-extras">{children}</div>
                 <button
