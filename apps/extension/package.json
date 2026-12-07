@@ -11,6 +11,7 @@
     },
     "devDependencies": {
         "@tencildev/overlay": "workspace:*",
+        "@tencildev/protocol": "workspace:*",
         "@tencildev/tsconfig": "workspace:*",
         "@types/chrome": "^0.1.0",
         "tencil": "workspace:*",

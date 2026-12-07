@@ -38,6 +38,9 @@ importers:
       '@tencildev/overlay':
         specifier: workspace:*
         version: link:../../packages/overlay
+      '@tencildev/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@tencildev/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
