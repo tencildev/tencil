@@ -57,6 +57,11 @@ export const originBlocked = signal<{ origin: string; approveUrl: string } | nul
 export const projectChoicesHint = signal<string | undefined>(undefined);
 /** Tencil Cloud, on a page without a build: the repository and branch this site is linked to. */
 export const siteLink = signal<{ origin: string; repo: string; branch: string } | null>(null);
+/**
+ * Images agent messages refer to, by id: a data URL once the bridge sent it,
+ * `null` while asked for, `false` when the bridge doesn't have it.
+ */
+export const images = signal<ReadonlyMap<string, string | null | false>>(new Map());
 export const lastError = signal<{ message: string; threadId?: string; at: number } | null>(null);
 
 /** What the connection uses of a socket: the browser's, or the one the relay holds. */
@@ -164,6 +169,30 @@ export function send(message: ClientMessageInput): boolean {
     return true;
 }
 
+/**
+ * Ask for an image over whatever holds the connection, the browser's socket or the
+ * extension's relay. Without one nothing is sent and nothing is said: the image is
+ * asked for again on the next `ready`.
+ */
+function askForImage(id: string): void {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({ type: 'image.get', id } satisfies ClientMessageInput));
+}
+
+/** Ask the bridge for an image a message shows, once. */
+export function requestImage(id: string): void {
+    if (images.value.has(id)) return;
+    images.value = new Map(images.value).set(id, null);
+    askForImage(id);
+}
+
+/** Ask again for images still on their way when the connection dropped. */
+function requestPendingImages(): void {
+    for (const [id, dataUrl] of images.value) {
+        if (dataUrl === null) askForImage(id);
+    }
+}
+
 /** Optimistic insert so a new pin renders before the bridge round-trips. */
 export function upsertLocal(thread: Thread): void {
     const next = new Map(threads.value);
@@ -257,6 +286,7 @@ function handle(message: ServerMessage): void {
                 update.value = message.update ?? null;
                 threads.value = new Map(message.threads.map(thread => [thread.id, thread]));
             });
+            requestPendingImages();
             return;
         case 'origin.blocked':
             originBlocked.value = { origin: message.origin, approveUrl: message.approveUrl };
@@ -313,6 +343,9 @@ function handle(message: ServerMessage): void {
             return;
         case 'thread.upsert':
             upsertLocal(message.thread);
+            return;
+        case 'image':
+            images.value = new Map(images.value).set(message.id, message.dataUrl ?? false);
             return;
         case 'thread.removed': {
             const next = new Map(threads.value);
