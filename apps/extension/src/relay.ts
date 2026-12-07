@@ -80,6 +80,14 @@ const TOKEN_REFUSED = 4401;
 const LINKED_MS = 4000;
 /** A page may ask for a socket this often. Each one is a `hello` with the user's token. */
 const OPEN_GAP_MS = 2000;
+/**
+ * A press on the page is good for one comment for this long. The overlay renders its
+ * screenshot between the press on Send and the message, and on a heavy page that outlasts
+ * what Chrome keeps of a click (about 5 seconds): it waits up to 4 seconds for each image
+ * and font it has to fetch. Half a minute covers a handful of those in a row, and is still
+ * the same visit to the page.
+ */
+const PRESS_MS = 30_000;
 
 export const UNREACHABLE = "Can't reach Tencil Cloud from this page.";
 export const SIGNED_OUT =
@@ -187,7 +195,8 @@ export interface RelayHost {
         /**
          * The user clicked or typed on this page a moment ago
          * (`navigator.userActivation.isActive`). A cheap hurdle, no proof: after any
-         * real click, a script on the page passes for a few seconds too.
+         * real click, a script on the page passes for a few seconds too. A comment has
+         * `Relay.input` next to it, which lasts longer.
          */
         active(): boolean;
     };
@@ -198,6 +207,11 @@ export interface Relay {
     up(message: RelayUp): void;
     /** From the window, through the service worker. */
     act(action: SetupAction): void;
+    /**
+     * The user pressed a key or a button on the page: a trusted event, heard in the
+     * extension's own world, where a script of the page can't make one up.
+     */
+    input(): void;
     /** The tab is in view again. */
     visible(): void;
     /** Tencil was turned off, from the extension's side. Nothing a page posts brings it back. */
@@ -273,6 +287,9 @@ export function createRelay(host: RelayHost): Relay {
      * this socket. A page may ask for these and no other.
      */
     const offered = new Set<string>();
+
+    /** The last press on the page that no comment went out on yet (`input`). */
+    let pressedAt = Number.NEGATIVE_INFINITY;
 
     let view: SetupView | null = null;
     /** The overlay was told that setup is going on, since its socket last opened. */
@@ -626,8 +643,21 @@ export function createRelay(host: RelayHost): Relay {
         if (reached) host.down({ kind: 'message', data: JSON.stringify(error) });
     }
 
+    /**
+     * Whether a comment may go out: the user clicked or typed just now, as Chrome tells it,
+     * or pressed something on the page in the last half minute. That press is then used
+     * up: the longer wait is there for one slow comment, not for a stream behind it.
+     */
+    function pressed(): boolean {
+        const recent = Date.now() - pressedAt < PRESS_MS;
+        if (!recent && !host.page.active()) return false;
+        pressedAt = Number.NEGATIVE_INFINITY;
+        return true;
+    }
+
     function reset(): void {
         drop();
+        pressedAt = Number.NEGATIVE_INFINITY;
         clearTimeout(linkedTimer);
         clearTimeout(openTimer);
         openTimer = undefined;
@@ -665,7 +695,7 @@ export function createRelay(host: RelayHost): Relay {
                     // A page's `hello` is not on the list either: the relay says its own.
                     if (!parsed || typeof type !== 'string' || !PASSED.has(type)) return;
                     if (STARTS_A_RUN.has(type)) {
-                        if (!host.page.active()) return refuseRun(parsed, NO_GESTURE);
+                        if (!pressed()) return refuseRun(parsed, NO_GESTURE);
                         // The relay replaces its socket without a word to the overlay (a
                         // token that ran out), so a comment can come while none serves this
                         // page. It is not kept for later: the overlay hears that it never
@@ -785,6 +815,10 @@ export function createRelay(host: RelayHost): Relay {
                     if (view) finish();
                     return;
             }
+        },
+
+        input() {
+            pressedAt = Date.now();
         },
 
         visible() {

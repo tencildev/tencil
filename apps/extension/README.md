@@ -70,10 +70,16 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   its own, so `provider.machines` and `machine.select` stay in the relay, the list of
   machines never comes down, and `otherMachines` is taken out of `settings.update`. The
   overlay shows no machine picker and no "Other machines" switch there. A comment (`thread.create`, `thread.reply`, `drafts.send`) only
-  goes out right after a click or a key press on the page (`navigator.userActivation`).
-  That is a low hurdle, not a wall: a script on the page can wait for your next click. A
-  script on a linked page can use the agent as you can, so link only sites whose scripts
-  you trust.
+  goes out after a click or a key press on the page: right after one, as Chrome tells it
+  (`navigator.userActivation`, about 5 seconds), or within 30 seconds of a press the relay
+  heard itself (`pointerdown` and `keydown` with `isTrusted`, which a script can't make
+  up), and then one comment per press. The longer wait is there because the overlay renders
+  its screenshot between your press on Send and the comment, which on a heavy page takes
+  longer than Chrome remembers the click.
+  That is a low hurdle, not a wall: a script on the page can't press for you, but it can
+  wait for your next click or key press, anywhere on the page, and send a comment of its
+  own behind it. A script on a linked page can use the agent as you can, so link only
+  sites whose scripts you trust.
 - Nothing a page sends goes out before the relay's own `hello`. The relay replaces its
   socket without a word to the overlay when a token ran out, so a comment can come while no
   socket serves the page: it is not kept for later, and the overlay says "Tencil Cloud

@@ -82,6 +82,14 @@ if (installed?.alive()) {
         relay.up(message);
     };
     window.addEventListener('message', listen);
+    // Presses, for the comment that follows one (`Relay.input`). On `window`, while the
+    // event is still on its way down, and from before the overlay is on the page: the
+    // overlay stops presses on its own buttons right there, for the listeners after it.
+    const pressed = (event: Event): void => {
+        if (event.isTrusted) relay.input();
+    };
+    window.addEventListener('pointerdown', pressed, true);
+    window.addEventListener('keydown', pressed, true);
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') relay.visible();
     });

@@ -212,6 +212,35 @@ test('passes on only what a page may send', async ({ page, worker, cloud, contex
     await expect.poll(() => cloud.received.at(-1)).toEqual(reply);
 });
 
+test('takes one comment that was held up after a press in the overlay', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    await link(page, context, 'acme/storefront', 'preview');
+    cloud.received.length = 0;
+    const reply = { type: 'thread.reply', threadId: 'thread-1', prompt: 'Make it blue' };
+    const send = () => forge(page, { kind: 'send', data: JSON.stringify(reply) });
+
+    // A press on a button of the overlay's own. The overlay keeps those from the page's
+    // listeners, and the relay hears it all the same.
+    await overlay(page).getByRole('button', { name: 'Settings' }).click();
+    // The screenshot of a heavy page outlasts what Chrome keeps of a click.
+    await untouched(page);
+    await send();
+    await expect.poll(() => cloud.received).toEqual([reply]);
+
+    // The press is used up: a script can't send a second comment behind it.
+    await send();
+    await expect(overlay(page).locator('.toast')).toContainText(
+        'only takes a comment right after a click',
+    );
+    expect(cloud.received).toEqual([reply]);
+});
+
 test('lets a page open one window now and then, and never sign out or see a repository', async ({
     page,
     worker,
