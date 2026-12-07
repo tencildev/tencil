@@ -4,10 +4,13 @@ import {
     bridgeState,
     connect,
     disconnect,
+    images,
     isCloud,
     isRelay,
+    lastError,
     project,
     reconnect,
+    requestImage,
     siteLink,
     update,
 } from './connection.ts';
@@ -96,6 +99,98 @@ describe('connection', () => {
     });
 });
 
+/** The daemon's socket, with the daemon's side played by the test. */
+class DaemonSocket extends EventTarget {
+    static readonly OPEN = 1;
+    static last: DaemonSocket;
+    readyState = 0;
+    /** The `ClientMessage`s the overlay sent after its `hello`, parsed. */
+    sent: Array<{ type: string }> = [];
+
+    constructor() {
+        super();
+        DaemonSocket.last = this;
+    }
+
+    send(data: string): void {
+        if (this.readyState !== DaemonSocket.OPEN) throw new Error('The socket is not open');
+        const message = JSON.parse(data) as { type: string };
+        if (message.type !== 'hello') this.sent.push(message);
+    }
+
+    close(): void {
+        this.readyState = 3;
+    }
+
+    open(): void {
+        this.readyState = DaemonSocket.OPEN;
+        this.dispatchEvent(new Event('open'));
+    }
+
+    drop(): void {
+        this.readyState = 3;
+        this.dispatchEvent(new Event('close'));
+    }
+
+    server(message: object): void {
+        this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    }
+}
+
+const SHOT = 'a'.repeat(32);
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+
+describe('images on a page with a daemon', () => {
+    beforeEach(() => {
+        vi.stubGlobal('WebSocket', DaemonSocket);
+    });
+
+    afterEach(() => {
+        disconnect();
+        images.value = new Map();
+        lastError.value = null;
+        bridgeState.value = 'connecting';
+        project.value = null;
+    });
+
+    it('asks the daemon for an image once, and keeps what it answers', () => {
+        connect('http://localhost:4747');
+        const socket = DaemonSocket.last;
+        socket.open();
+        socket.server(ready);
+
+        requestImage(SHOT);
+        requestImage(SHOT);
+        expect(socket.sent).toEqual([{ type: 'image.get', id: SHOT }]);
+        expect(images.value.get(SHOT)).toBeNull();
+
+        socket.server({ type: 'image', id: SHOT, dataUrl: PNG });
+        expect(images.value.get(SHOT)).toBe(PNG);
+    });
+
+    it('asks again for an image that was on its way when the daemon went away', async () => {
+        connect('http://localhost:4747');
+        DaemonSocket.last.open();
+        DaemonSocket.last.server(ready);
+        requestImage(SHOT);
+        DaemonSocket.last.drop();
+
+        // Not connected: nothing is sent, nothing is thrown, and no error is shown.
+        requestImage('b'.repeat(32));
+        expect(lastError.value).toBeNull();
+
+        await vi.advanceTimersByTimeAsync(500);
+        const socket = DaemonSocket.last;
+        socket.open();
+        expect(socket.sent).toEqual([]);
+        socket.server(ready);
+        expect(socket.sent).toEqual([
+            { type: 'image.get', id: SHOT },
+            { type: 'image.get', id: 'b'.repeat(32) },
+        ]);
+    });
+});
+
 /** A page the extension loaded the overlay into, with the relay's side played by the test. */
 class RelayPage extends EventTarget {
     __TENCIL_RELAY__ = { version: 1 };
@@ -176,6 +271,8 @@ describe('connection through the extension relay', () => {
         viewer.value = null;
         relaySetup.value = false;
         siteLink.value = null;
+        images.value = new Map();
+        lastError.value = null;
     });
 
     it('asks the relay for a socket instead of opening one', () => {
@@ -239,6 +336,54 @@ describe('connection through the extension relay', () => {
         expect(siteLink.value).toBeNull();
         site.server({ type: 'site.linked', ...linked, branch: 'next' });
         expect(siteLink.value?.branch).toBe('next');
+    });
+
+    it('asks for an image through the relay, never over a socket of its own', () => {
+        connect('http://localhost:4747');
+        site.down({ kind: 'open' });
+        site.server(ready);
+        requestImage(SHOT);
+
+        expect(site.sent().at(-1)).toEqual({ type: 'image.get', id: SHOT });
+        expect(RefusedSocket.attempts).toBe(0);
+
+        site.server({ type: 'image', id: SHOT, dataUrl: PNG });
+        expect(images.value.get(SHOT)).toBe(PNG);
+    });
+
+    it('shows an image as missing when the relay says there is none', () => {
+        connect('http://localhost:4747');
+        site.down({ kind: 'open' });
+        site.server(ready);
+        requestImage(SHOT);
+        site.server({ type: 'image', id: SHOT });
+
+        expect(images.value.get(SHOT)).toBe(false);
+        // Answered: a later `ready` doesn't ask for it again.
+        const before = site.sent().length;
+        site.server(ready);
+        expect(site.sent()).toHaveLength(before);
+    });
+
+    it('waits with an image while the relay has no socket, and asks on the next `ready`', () => {
+        connect('http://localhost:4747');
+        // Before the relay's socket opened, and after it closed.
+        expect(() => requestImage(SHOT)).not.toThrow();
+        site.down({ kind: 'open' });
+        site.down({ kind: 'close', code: 1006 });
+        expect(() => requestImage('b'.repeat(32))).not.toThrow();
+        expect(
+            site.sent().filter(message => (message as { type: string }).type !== 'hello'),
+        ).toEqual([]);
+        expect(lastError.value).toBeNull();
+
+        // The relay is back by itself.
+        site.down({ kind: 'open' });
+        site.server(ready);
+        expect(site.sent().slice(-2)).toEqual([
+            { type: 'image.get', id: SHOT },
+            { type: 'image.get', id: 'b'.repeat(32) },
+        ]);
     });
 
     it('ignores messages that are not the relay talking to it', () => {
