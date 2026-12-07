@@ -173,6 +173,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
         provider: z.string().min(1).optional(),
         batch: z.boolean().optional(),
         ruler: z.boolean().optional(),
+        otherMachines: z.boolean().optional(),
         /** Instructions for every pin of this project; empty clears them. */
         context: z.string().max(CONTEXT_MAX).optional(),
         /** Instructions for every pin of every project (where the host keeps them). */
@@ -221,6 +222,11 @@ export const ProjectSettings = z.object({
     batch: z.boolean(),
     /** The toolbar offers the ruler: spacing while picking, distances with Alt. */
     ruler: z.boolean(),
+    /**
+     * New threads can run on other machines the provider links to; off keeps them on this
+     * one and leaves the picker out. Older bridges leave it out: treat that as on.
+     */
+    otherMachines: z.boolean().optional(),
     /** Instructions that go with every pin of this project; empty when there are none. */
     context: z.string(),
     /**

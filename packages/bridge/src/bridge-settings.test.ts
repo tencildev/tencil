@@ -1,6 +1,6 @@
 import type { ServerMessage } from '@tencildev/protocol';
 import { FakeAgentProvider } from '@tencildev/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Bridge, type BridgeClient } from './bridge.ts';
 import { type GlobalContextStore, MemoryGlobalContext } from './global-context.ts';
 import { ProjectProviders } from './project-providers.ts';
@@ -164,6 +164,44 @@ describe('project settings', () => {
         await bridge.handle(client, { type: 'machine.select', machine: null });
         await bridge.handle(client, pin('c'));
         expect(fakes.get('t3code')?.created.at(-1)?.machine).toBeUndefined();
+    });
+
+    it('keeps new threads on this machine while other machines are off', async () => {
+        const { bridge, client, received, fakes } = setup();
+        await bridge.handle(client, { type: 'provider.machines' });
+        const listMachines = vi.fn(async () => ({
+            machines: [
+                { id: 'local', label: 'This machine', reachable: true },
+                { id: 'env-mac', label: 'MacBook Pro', reachable: true },
+            ],
+            defaultMachine: 'local',
+        }));
+        Object.assign(fakes.get('t3code') ?? {}, { listMachines });
+        await bridge.handle(client, { type: 'machine.select', machine: 'env-mac' });
+
+        await bridge.handle(client, { type: 'settings.update', otherMachines: false });
+        expect(received.at(-1)).toEqual({
+            type: 'settings',
+            settings: expect.objectContaining({ otherMachines: false }),
+        });
+        expect((received.at(-1) as { settings: object }).settings).not.toHaveProperty('machine');
+        await bridge.handle(client, { type: 'provider.machines' });
+        // Off: the provider isn't asked, so the overlay shows no picker.
+        expect(listMachines).not.toHaveBeenCalled();
+        expect(received.at(-1)).toEqual({
+            type: 'provider.machines',
+            provider: 't3code',
+            machines: [],
+        });
+        await bridge.handle(client, pin('a'));
+        expect(fakes.get('t3code')?.created.at(-1)?.machine).toBeUndefined();
+
+        // Back on, the earlier pick still holds.
+        await bridge.handle(client, { type: 'settings.update', otherMachines: true });
+        await bridge.handle(client, { type: 'provider.machines' });
+        expect(listMachines).toHaveBeenCalledOnce();
+        await bridge.handle(client, pin('b'));
+        expect(fakes.get('t3code')?.created.at(-1)?.machine).toBe('env-mac');
     });
 
     it('turns batching on and off for the project', async () => {

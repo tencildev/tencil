@@ -164,6 +164,9 @@ export class Bridge {
                     if (message.provider) await providers.setDefault(message.provider);
                     if (message.batch !== undefined) await providers.setBatch(message.batch);
                     if (message.ruler !== undefined) await providers.setRuler(message.ruler);
+                    if (message.otherMachines !== undefined) {
+                        await providers.setOtherMachines(message.otherMachines);
+                    }
                     if (message.context !== undefined) await providers.setContext(message.context);
                     if (message.globalContext !== undefined) {
                         const { globalContext } = this.#options;
@@ -190,10 +193,14 @@ export class Bridge {
                 }
                 case 'provider.machines': {
                     const provider = this.#provider();
+                    // Off: don't ask the provider at all (T3 Code would sign in to its MCP for it).
+                    const listed = this.#options.providers.otherMachines
+                        ? await provider.listMachines?.()
+                        : undefined;
                     client.send({
                         type: 'provider.machines',
                         provider: provider.id,
-                        ...((await provider.listMachines?.()) ?? { machines: [] }),
+                        ...(listed ?? { machines: [] }),
                     });
                     return;
                 }
@@ -673,6 +680,7 @@ export class Bridge {
             ...(machine ? { machine } : {}),
             batch: providers.batch,
             ruler: providers.ruler,
+            otherMachines: providers.otherMachines,
             context: providers.context,
             ...(this.#options.globalContext && {
                 globalContext: this.#options.globalContext.get(),

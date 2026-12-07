@@ -364,6 +364,38 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await expect(composer.locator('.model-toggle')).toBeVisible();
 });
 
+test('turns other machines off in settings', async ({ page }) => {
+    await openPlayground(page);
+    const settings = overlay(page).locator('.settings-panel');
+    const otherMachines = settings.getByRole('switch', { name: /Other machines/ });
+    const composer = overlay(page).locator('.composer');
+    const openSettings = async () => {
+        await overlay(page).locator('.tool[title="Settings"]').click();
+        await settings.getByRole('button', { name: 'Agent', exact: true }).click();
+    };
+
+    await openSettings();
+    await expect(otherMachines).toBeChecked();
+    await otherMachines.click();
+    await expect(otherMachines).not.toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(composer.locator('.model-toggle')).toBeVisible();
+    await expect(composer.locator('.machine-toggle')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // On again for the tests after this one.
+    await openSettings();
+    await otherMachines.click();
+    await expect(otherMachines).toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(composer.locator('.machine-toggle')).toHaveText('Studio');
+});
+
 test('queues several comments and sends them as one thread', async ({ page }) => {
     await openPlayground(page);
     const composer = overlay(page).locator('.composer');

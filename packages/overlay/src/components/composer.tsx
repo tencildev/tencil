@@ -36,6 +36,7 @@ import {
     draft,
     layoutTick,
     openThreadId,
+    otherMachinesAvailable,
     queuedThreads,
     rulerOn,
     startPicking,
@@ -66,12 +67,15 @@ export function Composer() {
 
     const providerReady = provider.value?.state === 'ready';
     const providerId = provider.value?.id;
+    const otherMachines = otherMachinesAvailable.value;
     useEffect(() => {
         if (!pending || !providerReady) return;
         refreshProviderThreads();
         refreshProviderModels();
-        refreshProviderMachines();
     }, [pending, providerReady, providerId]);
+    useEffect(() => {
+        if (pending && providerReady && otherMachines) refreshProviderMachines();
+    }, [pending, providerReady, providerId, otherMachines]);
     // A thread picked from the previous provider's list can't take the pin.
     useEffect(() => {
         composerTarget.value = null;
@@ -92,7 +96,7 @@ export function Composer() {
     // A batch always starts its own thread.
     const existing = batching ? null : composerTarget.value;
     // A continued thread keeps its own machine and model; only new threads can pick them.
-    const machines = existing ? undefined : machineChoices(target?.id);
+    const machines = existing || !otherMachines ? undefined : machineChoices(target?.id);
     // Models are this machine's; another machine runs its project's default.
     const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
     const models = existing || elsewhere ? undefined : modelChoices(target?.id);

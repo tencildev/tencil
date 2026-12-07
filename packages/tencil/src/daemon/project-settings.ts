@@ -16,6 +16,8 @@ const SettingsFile = z.object({
     batch: z.boolean().optional(),
     /** Offer the ruler in the overlay's toolbar. */
     ruler: z.boolean().optional(),
+    /** Offer other machines for new threads. */
+    otherMachines: z.boolean().optional(),
     /** Instructions that go with every pin of this project. */
     context: z.string().optional(),
 });
@@ -48,6 +50,7 @@ export class FileProjectSettings implements ProjectSettingsStore {
                     machines: settings.machines,
                     batch: settings.batch,
                     ruler: settings.ruler,
+                    otherMachines: settings.otherMachines,
                     context: settings.context,
                 },
                 null,
