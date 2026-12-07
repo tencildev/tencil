@@ -32,6 +32,7 @@ const PASSED: ReadonlySet<string> = new Set<ClientMessage['type']>([
     'provider.models',
     'settings.update',
     'model.select',
+    'image.get',
 ]);
 
 /** These start a run of the agent, on the user's repository and the owner's credits. */
@@ -50,12 +51,24 @@ const FOR_THE_OVERLAY: ReadonlySet<string> = new Set<ServerMessage['type']>([
     'site.linked',
     'thread.upsert',
     'thread.removed',
+    'image',
     'provider.status',
     'provider.threads',
     'provider.models',
     'settings',
     'error',
 ]);
+
+/** How Tencil Cloud names an image a message shows (`MessageImage`): a hash of it. */
+const IMAGE_ID = /^[a-f0-9]{32}$/;
+/**
+ * A picture as the protocol makes them (`agentImage`): a raster type, as a base64 data
+ * URL, no larger than a message carries. Written out here, and held to the protocol's own
+ * `AGENT_IMAGE_TYPES` and `MAX_AGENT_IMAGE_CHARS` by a test: importing them would put the
+ * whole schema library into a script that loads on every page Tencil Cloud is on.
+ */
+export const PICTURE = /^data:image\/(?:png|jpeg|webp|gif);base64,/;
+export const MAX_PICTURE_CHARS = 14_000_000;
 
 /** Tencil Cloud closes with this when the token ran out or was refused during a session. */
 const TOKEN_REFUSED = 4401;
@@ -187,6 +200,7 @@ export interface Relay {
 }
 
 type Unknown = Extract<ServerMessage, { type: 'project.unknown' }>;
+type Image = Extract<ServerMessage, { type: 'image' }>;
 type Failure = Extract<ServerMessage, { type: 'error' }>;
 type Branches = Extract<SetupView, { step: 'branch' }>;
 
@@ -203,6 +217,30 @@ function notice(message: Unknown): string | undefined {
         default:
             return undefined;
     }
+}
+
+function list(value: unknown): unknown[] {
+    return Array.isArray(value) ? value : [];
+}
+
+/** The ids of the images the messages of `threads` show. */
+function imageIds(threads: unknown): string[] {
+    const ids: string[] = [];
+    for (const thread of list(threads)) {
+        for (const message of list((thread as { messages?: unknown } | null)?.messages)) {
+            for (const image of list((message as { images?: unknown } | null)?.images)) {
+                const id = (image as { id?: unknown } | null)?.id;
+                if (typeof id === 'string' && IMAGE_ID.test(id)) ids.push(id);
+            }
+        }
+    }
+    return ids;
+}
+
+function isPicture(dataUrl: unknown): boolean {
+    return (
+        typeof dataUrl === 'string' && dataUrl.length <= MAX_PICTURE_CHARS && PICTURE.test(dataUrl)
+    );
 }
 
 export function createRelay(host: RelayHost): Relay {
@@ -222,6 +260,11 @@ export function createRelay(host: RelayHost): Relay {
     /** Tencil Cloud served this page (`ready`) since Tencil was turned on. */
     let reached = false;
     let refusedOnce = false;
+    /**
+     * The images Tencil Cloud named in the threads it sent this page, since `ready` on
+     * this socket. A page may ask for these and no other.
+     */
+    const offered = new Set<string>();
 
     let view: SetupView | null = null;
     /** The overlay was told that setup is going on, since its socket last opened. */
@@ -282,6 +325,7 @@ export function createRelay(host: RelayHost): Relay {
         live = false;
         serving = false;
         awaiting = false;
+        offered.clear();
     }
 
     /**
@@ -486,6 +530,17 @@ export function createRelay(host: RelayHost): Relay {
         if (message.type === 'ready') serving = true;
         // Nothing but `ready` starts serving a page.
         if (!serving) return;
+        if (message.type === 'image') {
+            image(message, data);
+            return;
+        }
+        if (message.type === 'ready') {
+            offered.clear();
+            for (const id of imageIds(message.threads)) offered.add(id);
+        }
+        if (message.type === 'thread.upsert') {
+            for (const id of imageIds([message.thread])) offered.add(id);
+        }
         host.down({ kind: 'message', data });
         if (message.type === 'ready') {
             reached = true;
@@ -511,6 +566,30 @@ export function createRelay(host: RelayHost): Relay {
             show({ step: 'linked', ...link, note: note() }, false);
             linkedTimer = setTimeout(finish, LINKED_MS);
         }
+    }
+
+    /**
+     * An image is read, it starts nothing, so it needs no click. It has to be one Tencil
+     * Cloud named in a thread it sent this page: a page can't go through ids of its own,
+     * and a Tencil Cloud from before images names none, so it never hears a question it
+     * would answer with an error. Any other image is answered here, the way Tencil Cloud
+     * answers for one it doesn't have, so the overlay stops waiting for it.
+     */
+    function askForImage(id: unknown): void {
+        if (!serving || typeof id !== 'string' || !IMAGE_ID.test(id)) return;
+        if (offered.has(id)) return void toRunner({ type: 'image.get', id });
+        const missing: Image = { type: 'image', id };
+        host.down({ kind: 'message', data: JSON.stringify(missing) });
+    }
+
+    /** An image for the overlay: as it came when it is a picture, else as one that is missing. */
+    function image(message: Image, data: string): void {
+        if (typeof message.id !== 'string' || !IMAGE_ID.test(message.id)) return;
+        const missing: Image = { type: 'image', id: message.id };
+        host.down({
+            kind: 'message',
+            data: isPicture(message.dataUrl) ? data : JSON.stringify(missing),
+        });
     }
 
     function pick(message: ClientMessage, busy: SetupView): boolean {
@@ -573,6 +652,7 @@ export function createRelay(host: RelayHost): Relay {
                     // A page's `hello` is not on the list either: the relay says its own.
                     if (!parsed || typeof type !== 'string' || !PASSED.has(type)) return;
                     if (STARTS_A_RUN.has(type) && !host.page.active()) return refuseRun(parsed);
+                    if (type === 'image.get') return askForImage(parsed.id);
                     if (type === 'settings.update') {
                         // Standing instructions steer every later run, the honest ones
                         // too, so a page can't set them.

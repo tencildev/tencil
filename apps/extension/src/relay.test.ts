@@ -1,11 +1,14 @@
 import type { RelayDown } from '@tencildev/overlay/relay';
 import { LOOPBACK_NOTE } from '@tencildev/overlay/relay';
-import type { ServerMessage } from '@tencildev/protocol';
+import type { ServerMessage, Thread } from '@tencildev/protocol';
+import { AGENT_IMAGE_TYPES, MAX_AGENT_IMAGE_CHARS } from '@tencildev/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     type CloudRequest,
     createRelay,
+    MAX_PICTURE_CHARS,
     NO_GESTURE,
+    PICTURE,
     type RelayHost,
     type SetupView,
     SIGNED_OUT,
@@ -607,6 +610,176 @@ describe('what the page hears', () => {
         site.receive(unknown);
 
         expect(site.down).toEqual([{ kind: 'setup', pending: true }]);
+    });
+});
+
+describe('images in a thread', () => {
+    const SHOT = 'a'.repeat(32);
+    const OTHER = 'b'.repeat(32);
+    const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+    /** A pin whose agent took the screenshots `ids`. */
+    const pin = (...ids: string[]): Thread => ({
+        id: 't1',
+        title: 'Make the button blue',
+        pageUrl: 'https://shop.example/cart',
+        status: 'idle',
+        provider: { id: 'cloud' },
+        resolved: false,
+        messages: [
+            {
+                id: 'm1',
+                role: 'assistant',
+                text: 'Done.',
+                streaming: false,
+                createdAt: '2026-12-07T10:00:00.000Z',
+                images: ids.map(id => ({ id, mimeType: 'image/png' })),
+            },
+        ],
+        createdAt: '2026-12-07T10:00:00.000Z',
+        updatedAt: '2026-12-07T10:00:00.000Z',
+    });
+    const missing = (id: string) => ({
+        kind: 'message',
+        data: JSON.stringify({ type: 'image', id }),
+    });
+
+    async function served(...threads: Thread[]) {
+        const site = start();
+        await site.open();
+        site.receive({ ...ready, threads } as ServerMessage);
+        site.down.length = 0;
+        return site;
+    }
+
+    it('asks for an image Tencil Cloud named in a thread, without a click', async () => {
+        const site = await served(pin(SHOT));
+        site.page.active = false;
+        site.send({ type: 'image.get', id: SHOT, threadId: 't1', more: 'of the page' });
+
+        // What was checked goes out, and nothing the page put next to it.
+        expect(site.sent()).toEqual([{ type: 'image.get', id: SHOT }]);
+        expect(site.down).toEqual([]);
+    });
+
+    it('asks for one a later message named too', async () => {
+        const site = await served();
+        const upsert: ServerMessage = { type: 'thread.upsert', thread: pin(SHOT) };
+        site.receive(upsert);
+        site.send({ type: 'image.get', id: SHOT });
+
+        expect(site.sent()).toEqual([{ type: 'image.get', id: SHOT }]);
+        expect(site.down).toEqual([{ kind: 'message', data: JSON.stringify(upsert) }]);
+    });
+
+    it('answers by itself for an image no thread of this page named', async () => {
+        const site = await served(pin(SHOT));
+        site.send({ type: 'image.get', id: OTHER });
+
+        expect(site.sent()).toEqual([]);
+        expect(site.down).toEqual([missing(OTHER)]);
+    });
+
+    it('never asks a Tencil Cloud from before images, which names none', async () => {
+        // It would answer `image.get` with an error, and the image would wait forever.
+        const site = await served({ ...pin(), messages: [] });
+        site.send({ type: 'image.get', id: SHOT });
+
+        expect(site.sent()).toEqual([]);
+        expect(site.down).toEqual([missing(SHOT)]);
+    });
+
+    it('drops what is not the id of an image, and everything before the page is served', async () => {
+        const site = await served(pin(SHOT));
+        site.send({ type: 'image.get' });
+        site.send({ type: 'image.get', id: 42 });
+        site.send({ type: 'image.get', id: '../../etc/passwd' });
+        site.send({ type: 'image.get', id: SHOT.toUpperCase() });
+        site.send({ type: 'image.get', id: `${SHOT}a` });
+
+        const early = start();
+        await early.open();
+        early.down.length = 0;
+        early.send({ type: 'image.get', id: SHOT });
+
+        expect(site.sent()).toEqual([]);
+        expect(site.down).toEqual([]);
+        expect(early.sent()).toEqual([]);
+        expect(early.down).toEqual([]);
+    });
+
+    it('forgets the images of a socket that is gone, and of the list before a new `ready`', async () => {
+        const site = await served(pin(SHOT));
+        // Linked to another branch on the same socket: its threads are the ones that count.
+        site.receive({ ...ready, threads: [pin(OTHER)] } as ServerMessage);
+        site.send({ type: 'image.get', id: SHOT });
+        site.send({ type: 'image.get', id: OTHER });
+        expect(site.sent()).toEqual([{ type: 'image.get', id: OTHER }]);
+
+        await site.open();
+        site.send({ type: 'image.get', id: OTHER });
+        expect(site.sent()).toEqual([]);
+    });
+
+    it('passes the image on to the overlay as it came', async () => {
+        const site = await served(pin(SHOT));
+        const image: ServerMessage = { type: 'image', id: SHOT, dataUrl: PNG };
+        const gone: ServerMessage = { type: 'image', id: OTHER };
+        site.receive(image);
+        site.receive(gone);
+
+        expect(site.down).toEqual([
+            { kind: 'message', data: JSON.stringify(image) },
+            { kind: 'message', data: JSON.stringify(gone) },
+        ]);
+    });
+
+    it('passes on only a picture: anything else arrives as a missing image', async () => {
+        const site = await served(pin(SHOT));
+        const not = [
+            'https://elsewhere.example/pixel.png',
+            'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+            'data:text/html;base64,PGI+',
+            'data:image/png,not-base64',
+            `data:image/png;base64,${'A'.repeat(MAX_PICTURE_CHARS)}`,
+            42,
+            null,
+        ];
+        for (const dataUrl of not) site.receive({ type: 'image', id: SHOT, dataUrl } as never);
+
+        expect(site.down).toEqual(not.map(() => missing(SHOT)));
+    });
+
+    it('drops an image without the id of one, and any image before the page is served', async () => {
+        const site = await served(pin(SHOT));
+        site.receive({ type: 'image', dataUrl: PNG } as never);
+        site.receive({ type: 'image', id: 'acme/payroll', dataUrl: PNG });
+
+        const early = start();
+        await early.open();
+        early.down.length = 0;
+        early.receive({ type: 'image', id: SHOT, dataUrl: PNG });
+
+        expect(site.down).toEqual([]);
+        expect(early.down).toEqual([]);
+    });
+
+    it('survives threads that are not what they should be', async () => {
+        const site = start();
+        await site.open();
+        const odd = [null, 7, { messages: 'none' }, { messages: [null, { images: [null, {}] }] }];
+        site.receive({ ...ready, threads: odd } as never);
+        site.receive({ ...ready, threads: undefined } as never);
+        site.receive({ type: 'thread.upsert', thread: null } as never);
+        site.send({ type: 'image.get', id: SHOT });
+
+        expect(site.sent()).toEqual([]);
+    });
+
+    it("knows a picture by the protocol's own types and size", () => {
+        for (const type of AGENT_IMAGE_TYPES)
+            expect(PICTURE.test(`data:${type};base64,AA==`)).toBe(true);
+        expect(PICTURE.source.match(/png|jpeg|webp|gif/g)).toHaveLength(AGENT_IMAGE_TYPES.length);
+        expect(MAX_PICTURE_CHARS).toBe(MAX_AGENT_IMAGE_CHARS);
     });
 });
 

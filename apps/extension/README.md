@@ -65,6 +65,12 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   That is a low hurdle, not a wall: a script on the page can wait for your next click. A
   script on a linked page can use the agent as you can, so link only sites whose scripts
   you trust.
+- Screenshots the agent took show in the thread. The overlay asks for each one
+  (`image.get`), without a click: looking at an image starts nothing. The relay passes the
+  question on only for an image Tencil Cloud named in a thread it sent this page, and the
+  answer only when it is a picture (PNG, JPEG, WebP or GIF, as a data URL). Anything else
+  shows as "Image not available". A Tencil Cloud from before images names none, so it is
+  never asked.
 - Turning Tencil off is the extension's: the toolbar button, or "Turn off Tencil for this
   site" in the window. The service worker keeps what is on per tab
   (`chrome.storage.session`) and tells the relay itself, so a page can't keep it on.
