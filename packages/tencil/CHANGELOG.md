@@ -1,5 +1,39 @@
 # tencil
 
+## 0.16.0
+
+### Minor Changes
+
+- [#34](https://github.com/tencildev/tencil/pull/34) [`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - See what the agent is doing while a pin works. The thread shows a live clock, Stop and the
+  newest tool calls ("Reading app.tsx", "Ran pnpm test") as they happen; once the turn is done
+  they fold into one line, such as "Read 3 files, edited 2 files · 13s", that opens the full
+  list. Hover a working pin to see the same activity without opening it. Claude Code and T3 Code
+  report their tool calls. `ThreadStep` gains an optional `kind` (`read`, `search`, `edit`,
+  `command`, `web`, `agent` or `tool`) for its icon, and `FakeT3Server` takes `tools`: tool calls
+  each V2 turn makes before it replies.
+
+## 0.15.2
+
+### Patch Changes
+
+- [#59](https://github.com/tencildev/tencil/pull/59) [`5da1513`](https://github.com/tencildev/tencil/commit/5da1513e11e40aef7f95ba88d3cd03d163876754) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Using Tencil no longer closes an open combobox on the page, like a Base UI or shadcn searchable select. You can click the toolbar, comment on an option and type while it stays open.
+
+## 0.15.1
+
+### Patch Changes
+
+- [#57](https://github.com/tencildev/tencil/pull/57) [`1e760c3`](https://github.com/tencildev/tencil/commit/1e760c3ebb19f73892f4a3a824ff2bed3946ebcd) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Comment on disabled buttons and form fields: browsers send them no click, so comment mode now picks them when the pointer is released.
+
+## 0.15.0
+
+### Minor Changes
+
+- [#53](https://github.com/tencildev/tencil/pull/53) [`7aba640`](https://github.com/tencildev/tencil/commit/7aba64024b3beff767097e2ec9a4c241f2456672) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Drag the composer or a thread by its header to move it off the part of the page you're commenting on. It stays there until it closes; double-click the header to put it back beside its pin.
+
+### Patch Changes
+
+- [#52](https://github.com/tencildev/tencil/pull/52) [`0c08d4e`](https://github.com/tencildev/tencil/commit/0c08d4e76dc714ed92ee24d1aa3ba0f0026f141d) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - You can type in the composer while a native modal `<dialog>` or a React Native Web `Modal` is open on the page. A modal dialog made everything outside it unusable, Tencil included, so Tencil now moves into the open dialog and back out when it closes. React Native Web's `Modal` pulled focus out of the composer as soon as it got it.
+
 ## 0.14.2
 
 ### Patch Changes
