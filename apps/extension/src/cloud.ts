@@ -1,3 +1,5 @@
+import { isLoopbackHost } from '@tencildev/overlay/relay';
+
 declare const __TENCIL_CLOUD_URL__: string | undefined;
 
 /** Where Tencil Cloud lives. Compiled in (`TENCIL_CLOUD_URL`): only developers change it. */
@@ -31,6 +33,17 @@ export type Discovery =
 
 let cached: { config: CloudConfig; until: number } | undefined;
 
+/** `https`, or `http` on this computer for a Tencil Cloud a developer runs there. */
+function safe(url: string): URL | undefined {
+    try {
+        const parsed = new URL(url);
+        const local = parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname);
+        return parsed.protocol === 'https:' || local ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 function read(body: unknown): Discovery {
     const answer = (body ?? {}) as Record<string, unknown>;
     const features = Array.isArray(answer.features) ? answer.features : [];
@@ -41,6 +54,18 @@ function read(body: unknown): Discovery {
         typeof authorizeUrl !== 'string' ||
         typeof tokenUrl !== 'string' ||
         typeof runnerUrl !== 'string'
+    ) {
+        return { state: 'unreachable' };
+    }
+    // The sign-in and the tokens stay on the Tencil Cloud this build was made for, and
+    // nothing, the socket with the token included, travels in the clear. An answer that
+    // says otherwise is no answer.
+    const cloud = safe(CLOUD_URL)?.origin;
+    if (
+        !cloud ||
+        safe(authorizeUrl)?.origin !== cloud ||
+        safe(tokenUrl)?.origin !== cloud ||
+        !safe(runnerUrl)
     ) {
         return { state: 'unreachable' };
     }
