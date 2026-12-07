@@ -333,6 +333,37 @@ test('says so when the sign-in window is closed', async ({ page, worker, cloud, 
     await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
 });
 
+test('says so when the service worker is stopped while the sign-in window is open', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    cloud.loggedIn = false;
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    const setup = await setupWindow(context);
+    const signIn = context.waitForEvent('page');
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await expect(setup.locator('.text')).toHaveText('Finish signing in in the window that opened.');
+    const stale = await signIn;
+
+    // Chrome may stop a worker. The one that waited for this sign-in is gone, and with it
+    // whatever the sign-in window would have brought back.
+    const session = await context.newCDPSession(page);
+    await session.send('ServiceWorker.enable');
+    await session.send('ServiceWorker.stopAllWorkers');
+
+    // Not left waiting for good: the window says so.
+    await expect(setup.locator('.error')).toHaveText('Sign-in did not finish. Try again.');
+    // Chrome takes one sign-in at a time, and the old window is still its. Once that is
+    // closed, a new try signs in.
+    await stale.close();
+    cloud.loggedIn = true;
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+});
+
 test('opens the window again from the toolbar button and from the overlay', async ({
     page,
     worker,

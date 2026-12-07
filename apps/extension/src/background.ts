@@ -471,6 +471,10 @@ async function answerWindow(
             await tell({ kind: 'signed-in', ok: answer.ok });
             break;
         }
+        case 'sign-in-lost':
+            // The worker that held the sign-in was stopped. This one knows nothing of it.
+            await tell({ kind: 'signed-in', ok: false });
+            break;
         case 'sign-out':
             await signOut();
             await tell({ kind: 'signed-out' });

@@ -28,6 +28,18 @@ async function ask(request: WindowRequest): Promise<unknown> {
     }
 }
 
+/**
+ * The service worker holds a sign-in for as long as its window is open. A worker Chrome
+ * stopped meanwhile never answers, and what the sign-in brings back has nobody left to go
+ * to. Said at once, so the user can sign in again and isn't left waiting for good.
+ */
+async function act(action: WindowAction): Promise<void> {
+    const answer = await ask({ type: 'setup.act', tabId, action });
+    if (action.kind === 'sign-in' && !answer) {
+        await ask({ type: 'setup.act', tabId, action: { kind: 'sign-in-lost' } });
+    }
+}
+
 let setup: Setup | undefined;
 let seq = -1;
 /** An update that got here before the first answer did. */
@@ -59,7 +71,7 @@ async function start(): Promise<void> {
     const host = new URL(hello.origin).host;
     document.title = `Tencil Cloud: ${host}`;
     setup = createSetup(document.body, { origin: hello.origin, host }, action => {
-        void ask({ type: 'setup.act', tabId, action });
+        void act(action);
     });
     draw(early && early.seq > hello.seq ? early : hello);
 }

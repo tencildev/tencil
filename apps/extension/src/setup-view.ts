@@ -125,6 +125,8 @@ function button(className: string, label: Children[number], run: () => void): HT
 export type WindowAction =
     | Exclude<SetupAction, { kind: 'signed-in' | 'signed-out' | 'close' }>
     | { kind: 'sign-out' }
+    /** The sign-in this window asked for never got an answer: the service worker was stopped. */
+    | { kind: 'sign-in-lost' }
     | { kind: 'off' };
 
 /** The tab this window belongs to, as the service worker knows it: never as a page says. */

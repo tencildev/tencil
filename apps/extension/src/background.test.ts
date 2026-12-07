@@ -1104,6 +1104,16 @@ describe('what a setup window asks', () => {
         ]);
     });
 
+    it('tells the relay when the worker that held a sign-in is gone', async () => {
+        await setUp();
+        // The window's request for the sign-in got no answer: it says so to the next worker.
+        expect(await fromWindow({ type: 'setup.act', action: { kind: 'sign-in-lost' } })).toEqual({
+            ok: true,
+        });
+
+        expect(told()).toEqual([{ type: 'relay.act', action: { kind: 'signed-in', ok: false } }]);
+    });
+
     it('signs out from here: the tokens are gone before the relay hears of it', async () => {
         await setUp();
         chromeWorld.relay = () => {
