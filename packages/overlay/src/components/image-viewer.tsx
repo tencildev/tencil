@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { viewedImage } from '../lib/state.ts';
 import { CloseIcon } from './icons.tsx';
 
@@ -6,7 +6,8 @@ import { CloseIcon } from './icons.tsx';
 export function ImageViewer() {
     const image = viewedImage.value;
     const close = useRef<HTMLButtonElement>(null);
-    useEffect(() => {
+    // Before paint, so an Escape pressed right after opening still closes it.
+    useLayoutEffect(() => {
         if (!image) return;
         close.current?.focus();
         // Wherever focus is: the page's own Escape handling never sees it.
