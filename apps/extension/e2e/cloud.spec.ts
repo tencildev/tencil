@@ -427,6 +427,36 @@ test('says so when the sign-in window is closed', async ({ page, worker, cloud, 
     await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
 });
 
+test('offers the sign-in again in a window that was closed while it waited', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    cloud.loggedIn = false;
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    const setup = await setupWindow(context);
+    const signIn = context.waitForEvent('page');
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await expect(setup.locator('.text')).toHaveText('Finish signing in in the window that opened.');
+    const stale = await signIn;
+
+    // The user closes the setup window, not the sign-in, and asks for it again.
+    await setup.close();
+    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await clickTencil(worker, page);
+    const again = await setupWindow(context);
+
+    // Not "finish signing in" with nothing to press.
+    await expect(again.getByRole('heading')).toHaveText('Sign in to Tencil Cloud');
+    await expect(again.getByRole('button', { name: 'Sign in with GitHub' })).toBeVisible();
+    await expect(again.locator('.text')).toHaveText(
+        'Sign in with GitHub to change this site with Tencil Cloud.',
+    );
+    await stale.close();
+});
+
 test('says so when the service worker is stopped while the sign-in window is open', async ({
     page,
     worker,

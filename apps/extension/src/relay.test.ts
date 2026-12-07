@@ -1072,6 +1072,9 @@ describe('signing in and out', () => {
         site.relay.act({ kind: 'sign-in' });
         site.relay.act({ kind: 'close' });
 
+        // The window that comes back draws what the relay last said: the button again.
+        expect(site.view()).toEqual({ step: 'sign-in', state: undefined });
+        expect(site.pending()).toBe(true);
         site.relay.act({ kind: 'sign-in' });
         expect(site.view()).toMatchObject({ step: 'sign-in', state: 'waiting' });
     });

@@ -805,9 +805,10 @@ export function createRelay(host: RelayHost): Relay {
                     }
                     return;
                 case 'close':
-                    // The sign-in can be asked for again when the window comes back.
+                    // The sign-in can be asked for again when the window comes back. Said
+                    // like any other change: that window draws what was last shown.
                     if (view?.step === 'sign-in' && view.state === 'waiting') {
-                        view = { ...view, state: undefined };
+                        show({ ...view, state: undefined });
                     }
                     // A linked site keeps its link: closing the window calls the change off.
                     if (!link) return;
