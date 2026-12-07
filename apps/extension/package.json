@@ -7,14 +7,18 @@
         "build": "tsdown && node scripts/manifest.mjs",
         "dev": "tsdown --watch",
         "typecheck": "tsc -p .",
-        "zip": "rm -f tencil-extension.zip && cd dist && zip -qr ../tencil-extension.zip ."
+        "zip": "rm -f tencil-extension.zip && cd dist && zip -qr ../tencil-extension.zip .",
+        "test:e2e": "playwright test"
     },
     "devDependencies": {
+        "@playwright/test": "^1.64.0",
         "@tencildev/overlay": "workspace:*",
         "@tencildev/protocol": "workspace:*",
         "@tencildev/tsconfig": "workspace:*",
         "@types/chrome": "^0.1.0",
+        "@types/ws": "^8.18.2",
         "tencil": "workspace:*",
-        "tsdown": "^0.23.0"
+        "tsdown": "^0.23.0",
+        "ws": "^8.22.0"
     }
 }

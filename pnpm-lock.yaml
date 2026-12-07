@@ -35,6 +35,9 @@ importers:
 
   apps/extension:
     devDependencies:
+      '@playwright/test':
+        specifier: ^1.64.0
+        version: 1.64.0
       '@tencildev/overlay':
         specifier: workspace:*
         version: link:../../packages/overlay
@@ -47,12 +50,18 @@ importers:
       '@types/chrome':
         specifier: ^0.1.0
         version: 0.1.43
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       tencil:
         specifier: workspace:*
         version: link:../../packages/tencil
       tsdown:
         specifier: ^0.23.0
         version: 0.23.0(typescript@6.0.3)
+      ws:
+        specifier: ^8.22.0
+        version: 8.22.0
 
   apps/playground:
     dependencies:

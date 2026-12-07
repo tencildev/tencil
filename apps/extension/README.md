@@ -83,6 +83,14 @@ and the console shows it ("Tencil Cloud signs in through
 `https://<extension id>.chromiumapp.org/`"). Tokens of another Tencil Cloud count as signed
 out.
 
+## Tests
+
+`pnpm test` covers the relay, the sign-in and the service worker with a fake `chrome`.
+`pnpm --filter @tencildev/extension test:e2e` (after `pnpm build`) loads the built
+extension into a real Chromium, against a fake Tencil Cloud (`e2e/fake-cloud.ts`), on a
+page with `connect-src 'none'`. It builds its own copy for that, in `node_modules/.cache`,
+and hides a daemon that runs on this machine from that browser only.
+
 ## Releasing
 
 The extension has the same version as `tencil` (`scripts/manifest.mjs` sets it in
