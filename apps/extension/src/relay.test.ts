@@ -665,6 +665,52 @@ describe('signing in and out', () => {
         expect(site.wires[0]?.closed).toBe(true);
     });
 
+    it('keeps the sign-in up when Tencil Cloud closes the socket of someone it does not know', async () => {
+        const site = start();
+        await site.open();
+        site.receive(required);
+        site.relay.act({ kind: 'sign-in' });
+        const heard = site.down.length;
+
+        // The runner waits ten seconds for someone to be signed in, then hangs up.
+        site.wire().events.close(1008);
+
+        // The window still waits for the sign-in, and the overlay is not sent off to retry.
+        expect(site.view()).toEqual({ step: 'sign-in', text: undefined, state: 'waiting' });
+        expect(site.pending()).toBe(true);
+        expect(site.down).toHaveLength(heard);
+
+        site.relay.act({ kind: 'signed-in', ok: true });
+        await site.settle();
+        expect(site.wires).toHaveLength(2);
+        site.wire().events.open();
+        await site.settle();
+        expect(site.wire().sent[0]).toMatchObject({ type: 'hello', token: TOKEN });
+    });
+
+    it('asks again when the tab is back in view, for a sign-in made in another tab', async () => {
+        const site = start();
+        site.answers['cloud.token'] = { token: null };
+        await site.open();
+        site.receive(required);
+        site.wire().events.close(1008);
+
+        // While the sign-in window is open this tab comes into view too: nothing to ask.
+        site.relay.act({ kind: 'sign-in' });
+        site.relay.visible();
+        await site.settle();
+        expect(site.wires).toHaveLength(1);
+        site.relay.act({ kind: 'signed-in', ok: false });
+
+        site.answers['cloud.token'] = { token: TOKEN };
+        site.relay.visible();
+        await site.settle();
+        expect(site.wires).toHaveLength(2);
+        site.wire().events.open();
+        await site.settle();
+        expect(site.wire().sent[0]).toMatchObject({ type: 'hello', token: TOKEN });
+    });
+
     it('says so when the sign-in did not finish, and offers it again', async () => {
         const site = start();
         await site.open();

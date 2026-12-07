@@ -331,6 +331,10 @@ export function createRelay(host: RelayHost): Relay {
                         });
                     return;
                 }
+                // Tencil Cloud keeps no socket for someone it doesn't know: one that was only
+                // told to sign in is closed after a few seconds. Nothing is lost by it. The
+                // sign-in is the window's, and the socket that follows it is opened here.
+                if (view?.step === 'sign-in') return;
                 closed(code);
             },
         });
@@ -678,6 +682,9 @@ export function createRelay(host: RelayHost): Relay {
         },
 
         visible() {
+            // Signed in from another tab meanwhile, perhaps: the socket Tencil Cloud closed
+            // while it waited for a sign-in is asked for again, and has a token to say then.
+            if (view?.step === 'sign-in' && view.state !== 'waiting' && !wire) return void open();
             // Back from GitHub: the repository may be there now. Once, not on every return.
             if (!installOpened) return;
             installOpened = false;
