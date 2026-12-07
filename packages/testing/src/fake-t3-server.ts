@@ -143,6 +143,8 @@ export class FakeT3Server {
     providers: FakeProvider[];
     settings: Record<string, unknown>;
     stall: boolean;
+    /** Hold a `/mcp` tool's answer back after it was made up, as a slow machine would. */
+    holdMcpReply?: (tool: string) => Promise<void> | undefined;
 
     readonly #options: Required<
         Pick<FakeT3Options, 'protocol' | 'serverVersion' | 'token' | 'chunkDelayMs'>
@@ -401,6 +403,7 @@ export class FakeT3Server {
             };
         }
         const reply = JSON.stringify({ jsonrpc: '2.0', id: message.id, result });
+        await this.holdMcpReply?.(name);
         // T3 Code answers a call still running when first flushed as SSE; reads take that path.
         if (name === 't3_thread_read') {
             response.writeHead(200, { 'content-type': 'text/event-stream' });

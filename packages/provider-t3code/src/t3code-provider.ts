@@ -770,7 +770,7 @@ export class T3CodeProvider implements Provider {
     async #remoteProject(connection: Connection, link: WireLink): Promise<string> {
         const known = this.#remoteProjects.get(link.environmentId);
         if (known) return known;
-        const key = repositoryKey(connection.project);
+        const key = await this.#repositoryKey(connection);
         if (!key) {
             throw new Error(
                 `"${connection.project.title}" has no git remote, so Tencil can't find it on ${link.label}.`,
@@ -793,6 +793,21 @@ export class T3CodeProvider implements Provider {
         throw new Error(`${link.label} has no T3 Code project for ${key}. Add it there first.`);
     }
 
+    /** The repository of this machine's project, as T3 Code reads it from the git remote. */
+    async #repositoryKey(connection: Connection): Promise<string | undefined> {
+        const known = repositoryKey(connection.project);
+        if (known) return known;
+        // A project Tencil added itself has none yet; T3 Code's own copy does.
+        const shell = await this.#fetchJson<{ projects: WireProject[] }>(
+            '/api/orchestration/shell',
+            connection.token,
+        );
+        const { repositoryIdentity } =
+            shell.projects.find(project => project.id === connection.project.id) ?? {};
+        if (repositoryIdentity) connection.project = { ...connection.project, repositoryIdentity };
+        return repositoryKey(connection.project);
+    }
+
     /**
      * Polls a linked machine's thread: T3 Code forwards reads to it, but no
      * subscription. Fast while it works, slower when idle, again fast after a send.
@@ -811,6 +826,10 @@ export class T3CodeProvider implements Provider {
         let stopped = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let delay = this.#timeouts.remoteBusyMs;
+        /** Counts sends, so a read can tell one happened while it was under way. */
+        let pokes = 0;
+        /** How long after a send the thread is read. */
+        const soon = Math.min(500, this.#timeouts.remoteBusyMs);
 
         const read = (args: Record<string, unknown>) =>
             this.#requireMcp().call<WireRead>('t3_thread_read', {
@@ -825,6 +844,7 @@ export class T3CodeProvider implements Provider {
         const tick = async () => {
             timer = undefined;
             if (stopped) return;
+            const pokesBefore = pokes;
             try {
                 if (!this.#connection) throw new Error('T3 Code is not connected yet');
                 // Pages come oldest first; the first read starts at the beginning.
@@ -852,13 +872,18 @@ export class T3CodeProvider implements Provider {
                     sent.set(message.id, fingerprint);
                     sink.message(message);
                 }
-                const status = remoteStatus(result.thread);
-                if (status !== lastStatus) {
-                    lastStatus = status;
-                    sink.status(status);
+                // A read that a send overtook may show the thread from before it: read again.
+                if (pokes === pokesBefore) {
+                    const status = remoteStatus(result.thread);
+                    if (status !== lastStatus) {
+                        lastStatus = status;
+                        sink.status(status);
+                    }
+                    delay =
+                        status === 'idle'
+                            ? this.#timeouts.remoteIdleMs
+                            : this.#timeouts.remoteBusyMs;
                 }
-                delay =
-                    status === 'idle' ? this.#timeouts.remoteIdleMs : this.#timeouts.remoteBusyMs;
             } catch (error) {
                 if (error instanceof McpToolError && error.code === 'thread_not_found') {
                     stopped = true;
@@ -872,19 +897,21 @@ export class T3CodeProvider implements Provider {
                 failing = true;
                 delay = Math.min(delay * 2, this.#timeouts.retryMaxMs);
             }
-            if (!stopped) timer = setTimeout(() => void tick(), delay);
+            if (!stopped) {
+                timer = setTimeout(() => void tick(), pokes === pokesBefore ? delay : soon);
+            }
         };
 
         const watcher: RemoteWatcher = {
             sink,
             poke: () => {
+                pokes++;
+                // A pin shows as working once it's answered, so the next read says where it is.
+                lastStatus = '';
                 delay = this.#timeouts.remoteBusyMs;
                 if (timer) {
                     clearTimeout(timer);
-                    timer = setTimeout(
-                        () => void tick(),
-                        Math.min(500, this.#timeouts.remoteBusyMs),
-                    );
+                    timer = setTimeout(() => void tick(), soon);
                 }
             },
             stop: () => {

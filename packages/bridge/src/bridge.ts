@@ -4,6 +4,7 @@ import {
     PROTOCOL_VERSION,
     type ProjectSettings,
     type Provider,
+    type ProviderMachines,
     type ProviderMessage,
     type ServerMessage,
     type Thread,
@@ -194,14 +195,24 @@ export class Bridge {
                 case 'provider.machines': {
                     const provider = this.#provider();
                     // Off: don't ask the provider at all (T3 Code would sign in to its MCP for it).
-                    const listed = this.#options.providers.otherMachines
-                        ? await provider.listMachines?.()
+                    const listing = this.#options.providers.otherMachines
+                        ? provider.listMachines?.()
                         : undefined;
-                    client.send({
-                        type: 'provider.machines',
-                        provider: provider.id,
-                        ...(listed ?? { machines: [] }),
-                    });
+                    const answer = (listed?: ProviderMachines) =>
+                        client.send({
+                            type: 'provider.machines',
+                            provider: provider.id,
+                            ...(listed ?? { machines: [] }),
+                        });
+                    if (!listing) return answer();
+                    // Not waited for: T3 Code signs in for this, and a comment sent meanwhile
+                    // would wait behind it.
+                    void listing.then(answer, (error: unknown) =>
+                        client.send({
+                            type: 'error',
+                            message: error instanceof Error ? error.message : String(error),
+                        }),
+                    );
                     return;
                 }
                 case 'machine.select': {

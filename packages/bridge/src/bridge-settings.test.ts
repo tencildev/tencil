@@ -204,6 +204,41 @@ describe('project settings', () => {
         expect(fakes.get('t3code')?.created.at(-1)?.machine).toBe('env-mac');
     });
 
+    it('answers other messages while the provider lists its machines', async () => {
+        const { bridge, client, received, fakes } = setup();
+        const machines = { machines: [{ id: 'local', label: 'This machine', reachable: true }] };
+        let finish = (_: typeof machines) => {};
+        let fail = (_: Error) => {};
+        const listMachines = vi
+            .fn()
+            .mockReturnValueOnce(new Promise<typeof machines>(resolve => (finish = resolve)))
+            .mockReturnValueOnce(new Promise<never>((_, reject) => (fail = reject)));
+        Object.assign(fakes.get('t3code') ?? {}, { listMachines });
+
+        // T3 Code signs in for its machines; a comment sent meanwhile doesn't wait for that.
+        await bridge.handle(client, { type: 'provider.machines' });
+        await bridge.handle(client, pin('a'));
+        expect(fakes.get('t3code')?.created).toHaveLength(1);
+        expect(received.some(message => message.type === 'provider.machines')).toBe(false);
+        finish(machines);
+        await vi.waitFor(() =>
+            expect(received).toContainEqual({
+                type: 'provider.machines',
+                provider: 't3code',
+                ...machines,
+            }),
+        );
+
+        await bridge.handle(client, { type: 'provider.machines' });
+        fail(new Error('T3 Code is not connected yet'));
+        await vi.waitFor(() =>
+            expect(received).toContainEqual({
+                type: 'error',
+                message: 'T3 Code is not connected yet',
+            }),
+        );
+    });
+
     it('turns batching on and off for the project', async () => {
         const { bridge, client, received } = setup();
         await bridge.handle(client, { type: 'hello', protocol: 1, pageUrl: 'http://x/' });

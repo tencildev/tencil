@@ -502,6 +502,77 @@ describe('T3 Code provider, linked machines', () => {
         });
     });
 
+    it('says where the thread is after a reply sent while it was being read', async () => {
+        const { provider, server } = await linked();
+        const created = await provider.createThread({
+            title: 't',
+            text: 'one',
+            attachments: [],
+            machine: 'env/mac',
+        });
+        const { sink, messages, statuses } = recordingSink();
+        provider.watch(created.providerThreadId, sink);
+        await waitFor(() => statuses.at(-1) === 'idle' && messages.size === 2, {
+            message: 'first reply',
+        });
+
+        // The next read is answered late: it saw the thread before the reply below.
+        let held = false;
+        let release = () => {};
+        server.holdMcpReply = tool => {
+            if (tool !== 't3_thread_read' || held) return undefined;
+            held = true;
+            return new Promise<void>(resolve => {
+                release = resolve;
+            });
+        };
+        await waitFor(() => held, { message: 'a read under way' });
+        const before = statuses.length;
+        await provider.sendMessage({
+            providerThreadId: created.providerThreadId,
+            text: 'two',
+            attachments: [],
+        });
+        const [remote] = server.remoteThreads.values();
+        await waitFor(() => remote?.activeRunId === null, { message: 'second turn done' });
+        release();
+        // The bridge shows a pin as working once it's answered, so it has to hear idle again.
+        await waitFor(() => statuses.length > before && messages.size === 4, {
+            message: 'status after the reply',
+        });
+        expect(statuses.slice(before)).toEqual(['idle']);
+    });
+
+    it('finds the repository of a project it just added to T3 Code', async () => {
+        let server: FakeT3Server | undefined;
+        const context = await setup(2, {
+            seedProject: false,
+            createPairingCode: async () => server?.issuePairingCode(),
+        });
+        server = context.server;
+        server.linkedMachines.push({
+            environmentId: 'env/mac',
+            label: 'MacBook',
+            projects: [
+                {
+                    id: 'mac-site',
+                    title: 'site',
+                    workspaceRoot: '/Users/me/site',
+                    repositoryIdentity: { canonicalKey: REPO },
+                },
+            ],
+        });
+        await context.provider.start();
+        await ready(context.provider);
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        await expect(context.provider.createThread(input)).rejects.toThrow(/no git remote/);
+
+        // T3 Code reads the git remote itself; the project Tencil added doesn't carry it.
+        server.projects[0]!.repositoryIdentity = { canonicalKey: REPO };
+        await context.provider.createThread(input);
+        expect([...server.remoteThreads.values()]).toMatchObject([{ projectId: 'mac-site' }]);
+    });
+
     it('re-opens a lost MCP session and signs in again when the token is refused', async () => {
         const { provider, server, credentials } = await linked();
         await provider.listMachines();

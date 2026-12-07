@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -176,24 +178,37 @@ export async function createLocalPairingCode(
     if (!response?.ok) return undefined;
     const { serverVersion } = (await response.json()) as { serverVersion?: string };
     if (!serverVersion) return undefined;
-    const { spawnSync } = await import('node:child_process');
     const args = ['auth', 'pairing', 'create', '--base-dir', baseDir];
     // T3 Code installs its runtime here (desktop app, SSH launch); fall back to npm.
     const installed = join(baseDir, 'runtime', 'versions', serverVersion, 't3');
-    const result = existsSync(installed)
-        ? spawnSync(installed, args, { encoding: 'utf8', timeout: 30_000, env: withoutNpmEnv() })
-        : spawnSync(
+    const output = existsSync(installed)
+        ? await run(installed, args, { timeout: 30_000 })
+        : await run(
               process.platform === 'win32' ? 'npx.cmd' : 'npx',
               ['-y', `t3@${serverVersion}`, ...args],
               // Windows needs a shell to run .cmd shims.
-              {
-                  encoding: 'utf8',
-                  timeout: 120_000,
-                  shell: process.platform === 'win32',
-                  env: withoutNpmEnv(),
-              },
+              { timeout: 120_000, shell: process.platform === 'win32' },
           );
-    return `${result.stdout ?? ''}\n${result.stderr ?? ''}`.match(/^Token:\s*(\S+)/m)?.[1];
+    return output.match(/^Token:\s*(\S+)/m)?.[1];
+}
+
+/**
+ * What a command printed, whether or not it succeeded. Never the blocking kind:
+ * the daemon serves every project from the one loop while this runs.
+ */
+function run(
+    command: string,
+    args: string[],
+    options: { timeout: number; shell?: boolean },
+): Promise<string> {
+    return new Promise(resolve => {
+        execFile(
+            command,
+            args,
+            { ...options, encoding: 'utf8', env: withoutNpmEnv() },
+            (_error, stdout, stderr) => resolve(`${stdout}\n${stderr}`),
+        );
+    });
 }
 
 export async function requestWebSocketTicket(
@@ -220,6 +235,9 @@ export class UnauthorizedError extends Error {
         this.name = 'UnauthorizedError';
     }
 }
+
+/** One change to a credentials file at a time: each project's provider has its own store on it. */
+const changes = new Map<string, Promise<unknown>>();
 
 interface CredentialFile {
     /** Server most recently paired with; used when no URL is configured. */
@@ -252,10 +270,10 @@ export class CredentialStore {
     }
 
     async set(baseUrl: string, credential: StoredCredential): Promise<void> {
-        const file = await this.#read();
-        file.servers[credentialKey(baseUrl)] = credential;
-        file.lastBaseUrl = normalizeBaseUrl(baseUrl);
-        await this.#write(file);
+        await this.#change(file => {
+            file.servers[credentialKey(baseUrl)] = credential;
+            file.lastBaseUrl = normalizeBaseUrl(baseUrl);
+        });
     }
 
     /** The token for a server's `/mcp`, while it's valid. */
@@ -267,16 +285,41 @@ export class CredentialStore {
 
     /** Saves (or with undefined, forgets) a server's `/mcp` token; `lastBaseUrl` stays. */
     async setMcp(baseUrl: string, credential: StoredCredential | undefined): Promise<void> {
-        const file = await this.#read();
-        const { [credentialKey(baseUrl)]: _previous, ...rest } = file.mcp ?? {};
-        file.mcp = credential ? { ...rest, [credentialKey(baseUrl)]: credential } : rest;
-        await this.#write(file);
+        await this.#change(file => {
+            const { [credentialKey(baseUrl)]: _previous, ...rest } = file.mcp ?? {};
+            file.mcp = credential ? { ...rest, [credentialKey(baseUrl)]: credential } : rest;
+        });
     }
 
+    /** Reads, changes and saves in one go, after any change already under way. */
+    #change(apply: (file: CredentialFile) => void): Promise<void> {
+        const change = (changes.get(this.path) ?? Promise.resolve())
+            // A change that failed doesn't hold up the next one.
+            .catch(() => undefined)
+            .then(async () => {
+                const file = await this.#read();
+                apply(file);
+                await this.#write(file);
+            });
+        changes.set(this.path, change);
+        const settled = () => {
+            if (changes.get(this.path) === change) changes.delete(this.path);
+        };
+        change.then(settled, settled);
+        return change;
+    }
+
+    /** Saved under another name first, so nothing reads half a file and takes it for empty. */
     async #write(file: CredentialFile): Promise<void> {
         await mkdir(dirname(this.path), { recursive: true });
-        await writeFile(this.path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-        await chmod(this.path, 0o600);
+        const temp = `${this.path}.${randomUUID()}.tmp`;
+        try {
+            await writeFile(temp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+            await rename(temp, this.path);
+        } catch (error) {
+            await rm(temp, { force: true });
+            throw error;
+        }
     }
 
     async #read(): Promise<CredentialFile> {
