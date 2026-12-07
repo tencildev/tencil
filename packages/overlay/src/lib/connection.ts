@@ -177,13 +177,18 @@ export function send(message: ClientMessageInput): boolean {
 }
 
 /**
- * Ask for an image over whatever holds the connection, the browser's socket or the
- * extension's relay. Without one nothing is sent and nothing is said: the image is
- * asked for again on the next `ready`.
+ * Ask for something the overlay only shows, over whatever holds the connection: the
+ * browser's socket or the extension's relay. Without one nothing is sent and nothing is
+ * said, unlike `send`: what is asked for is asked for again later.
  */
-function askForImage(id: string): void {
+function ask(message: ClientMessageInput): void {
     if (socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: 'image.get', id } satisfies ClientMessageInput));
+    socket.send(JSON.stringify(message));
+}
+
+/** An image that could not be asked for is asked for again on the next `ready`. */
+function askForImage(id: string): void {
+    ask({ type: 'image.get', id });
 }
 
 /** Ask the bridge for an image a message shows, once. */
@@ -397,21 +402,21 @@ export function providerLabel(id: string): string {
 }
 
 export function refreshProviderThreads(): void {
-    if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'provider.threads' }));
-    }
+    ask({ type: 'provider.threads' });
 }
 
 export function refreshProviderModels(): void {
-    if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'provider.models' }));
-    }
+    ask({ type: 'provider.models' });
 }
 
+/**
+ * Not through the extension's relay: Tencil Cloud runs on machines of its own, so a
+ * site has none to pick, and a Tencil Cloud from before machines would answer the
+ * question with an error. The list stays empty there, and with it the picker.
+ */
 export function refreshProviderMachines(): void {
-    if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'provider.machines' }));
-    }
+    if (relay) return;
+    ask({ type: 'provider.machines' });
 }
 
 /** Open a provider thread in the dock, reusing an existing unpinned record. */

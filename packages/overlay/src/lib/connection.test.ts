@@ -9,8 +9,13 @@ import {
     isRelay,
     lastError,
     project,
+    providerMachines,
     reconnect,
+    refreshProviderMachines,
+    refreshProviderModels,
+    refreshProviderThreads,
     requestImage,
+    settings,
     siteLink,
     update,
 } from './connection.ts';
@@ -191,6 +196,72 @@ describe('images on a page with a daemon', () => {
     });
 });
 
+const MACHINES = {
+    type: 'provider.machines',
+    provider: 't3code',
+    machines: [
+        { id: 'local', label: 'This machine', reachable: true },
+        { id: 'env-1', label: 'Studio', reachable: true },
+    ],
+    defaultMachine: 'local',
+};
+
+describe('lists of the provider on a page with a daemon', () => {
+    beforeEach(() => {
+        vi.stubGlobal('WebSocket', DaemonSocket);
+    });
+
+    afterEach(() => {
+        disconnect();
+        providerMachines.value = null;
+        settings.value = null;
+        lastError.value = null;
+        bridgeState.value = 'connecting';
+        project.value = null;
+    });
+
+    it('asks the daemon for threads, models and machines, and keeps the machines', () => {
+        connect('http://localhost:4747');
+        const socket = DaemonSocket.last;
+        socket.open();
+        socket.server(ready);
+
+        refreshProviderThreads();
+        refreshProviderModels();
+        refreshProviderMachines();
+        expect(socket.sent).toEqual([
+            { type: 'provider.threads' },
+            { type: 'provider.models' },
+            { type: 'provider.machines' },
+        ]);
+
+        socket.server(MACHINES);
+        expect(providerMachines.value).toEqual({
+            provider: 't3code',
+            machines: MACHINES.machines,
+            defaultMachine: 'local',
+        });
+    });
+
+    it('asks for nothing, and says nothing, while the daemon is away', () => {
+        connect('http://localhost:4747');
+        const socket = DaemonSocket.last;
+        // Before the socket opened, and after it dropped.
+        expect(() => refreshProviderMachines()).not.toThrow();
+        socket.open();
+        socket.server(ready);
+        socket.drop();
+        expect(() => {
+            refreshProviderThreads();
+            refreshProviderModels();
+            refreshProviderMachines();
+        }).not.toThrow();
+
+        expect(socket.sent).toEqual([]);
+        expect(lastError.value).toBeNull();
+    });
+});
+
 /** A page the extension loaded the overlay into, with the relay's side played by the test. */
 class RelayPage extends EventTarget {
     __TENCIL_RELAY__ = { version: 1 };
@@ -273,6 +344,8 @@ describe('connection through the extension relay', () => {
         siteLink.value = null;
         images.value = new Map();
         lastError.value = null;
+        providerMachines.value = null;
+        settings.value = null;
     });
 
     it('asks the relay for a socket instead of opening one', () => {
@@ -384,6 +457,39 @@ describe('connection through the extension relay', () => {
             { type: 'image.get', id: SHOT },
             { type: 'image.get', id: 'b'.repeat(32) },
         ]);
+    });
+
+    it('asks for threads and models through the relay, and never for machines', () => {
+        connect('http://localhost:4747');
+        site.down({ kind: 'open' });
+        site.server(ready);
+        const before = site.sent().length;
+
+        refreshProviderThreads();
+        refreshProviderModels();
+        // Tencil Cloud has no machines for a site, and may not know the question.
+        refreshProviderMachines();
+
+        expect(site.sent().slice(before)).toEqual([
+            { type: 'provider.threads' },
+            { type: 'provider.models' },
+        ]);
+        expect(providerMachines.value).toBeNull();
+        expect(RefusedSocket.attempts).toBe(0);
+    });
+
+    it('takes settings a newer Tencil Cloud sends, and still asks for no machines', () => {
+        connect('http://localhost:4747');
+        site.down({ kind: 'open' });
+        site.server({
+            ...ready,
+            settings: { ...ready.settings, machine: 'env-1', otherMachines: true },
+        });
+        const before = site.sent().length;
+        refreshProviderMachines();
+
+        expect(settings.value?.otherMachines).toBe(true);
+        expect(site.sent()).toHaveLength(before);
     });
 
     it('ignores messages that are not the relay talking to it', () => {
