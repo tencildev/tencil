@@ -231,6 +231,8 @@ export class Bridge {
                     throw new Error("Preferences aren't saved here");
                 case 'project.choices':
                     throw new Error("Projects can't be switched here");
+                case 'branch.select':
+                    throw new Error("Branches can't be switched here");
             }
         } catch (error) {
             const threadId = 'threadId' in message ? message.threadId : undefined;
