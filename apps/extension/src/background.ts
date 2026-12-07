@@ -503,10 +503,18 @@ async function answerWindow(
             // The worker that held the sign-in was stopped. This one knows nothing of it.
             await tell({ kind: 'signed-in', ok: false });
             break;
-        case 'sign-out':
+        case 'sign-out': {
             await signOut();
-            await tell({ kind: 'signed-out' });
+            // Every tab Tencil Cloud is on in, not this window's alone: their relays hold
+            // sockets that were opened with the token that is gone now.
+            const others = Object.entries(await tabs()).filter(([, tab]) => tab.mode === 'cloud');
+            await Promise.all(
+                others.map(([id]) =>
+                    toRelay(Number(id), { type: 'relay.act', action: { kind: 'signed-out' } }),
+                ),
+            );
             break;
+        }
         default:
             await tell(action);
     }

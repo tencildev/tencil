@@ -316,6 +316,36 @@ test('signs out in the window only, and asks to sign in again', async ({
     expect(cloud.hellos.at(-1)?.message.token).toBe('access-2');
 });
 
+test('signs every tab out, not only the one the window is for', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    await link(page, context, 'acme/storefront', 'preview');
+    // Another tab on the linked site: served at once, on a socket with the same token.
+    const other = await context.newPage();
+    await other.goto(`${LOCAL_SITE}/checkout`);
+    await clickTencil(worker, other);
+    await expect(linked(other)).toBeVisible();
+    expect(cloud.sockets()).toBe(2);
+
+    await page.bringToFront();
+    await overlay(page).getByRole('button', { name: 'Settings' }).click();
+    await overlay(page).getByRole('button', { name: 'Account' }).click();
+    await overlay(page).getByRole('button', { name: 'Sign out…' }).click();
+    const setup = await setupWindow(context);
+    await setup.getByRole('button', { name: 'Sign out' }).click();
+
+    // Nothing goes out with the old token anymore, from either tab.
+    await expect.poll(() => cloud.sockets()).toBe(0);
+    await expect(status(other)).toHaveAttribute('aria-label', /Set up Tencil Cloud/);
+    await expect.poll(async () => (await badge(worker, other)).title).toBe(SETUP);
+    await expect(linked(other)).toHaveCount(0);
+});
+
 test('says so when the sign-in window is closed', async ({ page, worker, cloud, context }) => {
     cloud.loggedIn = false;
     await page.goto(LOCAL_SITE);

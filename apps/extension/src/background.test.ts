@@ -1324,6 +1324,23 @@ describe('what a setup window asks', () => {
         expect(told()).toEqual([{ type: 'relay.act', action: { kind: 'signed-out' } }]);
     });
 
+    it('signs every tab out: their relays hold sockets opened with the old token', async () => {
+        await setUp();
+        await click('https://blog.example/', 8);
+        // With a daemon there is no relay, and nobody to tell.
+        network(true);
+        await click(`${LOCAL}/`, 9);
+        chromeWorld.toRelay.length = 0;
+
+        await fromWindow({ type: 'setup.act', action: { kind: 'sign-out' } });
+
+        const signedOut = { type: 'relay.act', action: { kind: 'signed-out' } };
+        expect(chromeWorld.toRelay).toEqual([
+            { tabId: 7, request: signedOut },
+            { tabId: 8, request: signedOut },
+        ]);
+    });
+
     it('turns Tencil off for the site: the relay, the overlay and the window go', async () => {
         await setUp();
         chromeWorld.injected.length = 0;
