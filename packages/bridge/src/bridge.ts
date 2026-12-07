@@ -7,6 +7,7 @@ import {
     PROTOCOL_VERSION,
     type ProjectSettings,
     type Provider,
+    type ProviderMachines,
     type ProviderMessage,
     type ServerMessage,
     type Thread,
@@ -172,6 +173,9 @@ export class Bridge {
                     if (message.provider) await providers.setDefault(message.provider);
                     if (message.batch !== undefined) await providers.setBatch(message.batch);
                     if (message.ruler !== undefined) await providers.setRuler(message.ruler);
+                    if (message.otherMachines !== undefined) {
+                        await providers.setOtherMachines(message.otherMachines);
+                    }
                     if (message.context !== undefined) await providers.setContext(message.context);
                     if (message.globalContext !== undefined) {
                         const { globalContext } = this.#options;
@@ -194,6 +198,34 @@ export class Bridge {
                 case 'model.select': {
                     const { providers } = this.#options;
                     await providers.setModel(providers.defaultId, message.model);
+                    return;
+                }
+                case 'provider.machines': {
+                    const provider = this.#provider();
+                    // Off: don't ask the provider at all (T3 Code would sign in to its MCP for it).
+                    const listing = this.#options.providers.otherMachines
+                        ? provider.listMachines?.()
+                        : undefined;
+                    const answer = (listed?: ProviderMachines) =>
+                        client.send({
+                            type: 'provider.machines',
+                            provider: provider.id,
+                            ...(listed ?? { machines: [] }),
+                        });
+                    if (!listing) return answer();
+                    // Not waited for: T3 Code signs in for this, and a comment sent meanwhile
+                    // would wait behind it.
+                    void listing.then(answer, (error: unknown) =>
+                        client.send({
+                            type: 'error',
+                            message: error instanceof Error ? error.message : String(error),
+                        }),
+                    );
+                    return;
+                }
+                case 'machine.select': {
+                    const { providers } = this.#options;
+                    await providers.setMachine(providers.defaultId, message.machine);
                     return;
                 }
                 case 'thread.reply':
@@ -301,6 +333,7 @@ export class Bridge {
                 }),
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
+                machine: this.#options.providers.machineFor(provider.id),
             });
             this.#update(thread.id, current => ({
                 ...current,
@@ -401,6 +434,7 @@ export class Bridge {
                 text,
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
+                machine: this.#options.providers.machineFor(provider.id),
             });
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
@@ -692,12 +726,15 @@ export class Bridge {
     #settings(): ProjectSettings {
         const { providers } = this.#options;
         const model = providers.modelFor(providers.defaultId);
+        const machine = providers.machineFor(providers.defaultId);
         return {
             provider: providers.defaultId,
             providers: providers.choices,
             ...(model ? { model } : {}),
+            ...(machine ? { machine } : {}),
             batch: providers.batch,
             ruler: providers.ruler,
+            otherMachines: providers.otherMachines,
             context: providers.context,
             ...(this.#options.globalContext && {
                 globalContext: this.#options.globalContext.get(),

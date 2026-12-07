@@ -1,9 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FakeT3Server } from '@tencildev/testing';
 import { describe, expect, it } from 'vitest';
-import { CredentialStore, resolveT3Url, runningT3Url, withoutNpmEnv } from './auth.ts';
+import {
+    CredentialStore,
+    createLocalPairingCode,
+    resolveT3Url,
+    runningT3Url,
+    withoutNpmEnv,
+} from './auth.ts';
 
 function t3HomeWith(runtime: unknown): string {
     const home = mkdtempSync(join(tmpdir(), 'tencil-t3-'));
@@ -100,5 +107,69 @@ describe('withoutNpmEnv', () => {
                 NPM_CONFIG_REGISTRY: 'https://registry.example',
             }),
         ).toEqual({ PATH: '/usr/bin', NPM_CONFIG_REGISTRY: 'https://registry.example' });
+    });
+});
+
+describe('createLocalPairingCode', () => {
+    // The stand-in CLI is a shell script, which Windows can't start.
+    it.skipIf(process.platform === 'win32')(
+        "runs T3 Code's own CLI without stopping everything else",
+        async () => {
+            const server = await FakeT3Server.start({ serverVersion: '9.9.9' });
+            const home = mkdtempSync(join(tmpdir(), 'tencil-t3-'));
+            const cli = join(home, 'runtime', 'versions', '9.9.9', 't3');
+            mkdirSync(join(cli, '..'), { recursive: true });
+            writeFileSync(cli, '#!/bin/sh\nsleep 0.3\necho "Token: PAIR-1"\n');
+            chmodSync(cli, 0o755);
+            let turns = 0;
+            const timer = setInterval(() => turns++, 10);
+            try {
+                await expect(createLocalPairingCode(server.url, home)).resolves.toBe('PAIR-1');
+                // The daemon serves every project from one loop; it has to keep turning.
+                expect(turns).toBeGreaterThan(5);
+            } finally {
+                clearInterval(timer);
+                await server.close();
+            }
+        },
+    );
+});
+
+describe('CredentialStore', () => {
+    it('keeps every token when several are saved at the same moment', async () => {
+        const path = join(mkdtempSync(join(tmpdir(), 'tencil-credentials-')), 'credentials.json');
+        // Every project has its own store on the one file.
+        const [first, second] = [new CredentialStore(path), new CredentialStore(path)];
+        const credential = {
+            token: 'token',
+            scope: 'orchestration:read',
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        };
+        await first.set('http://127.0.0.1:3773', credential);
+        await Promise.all([
+            first.setMcp('http://127.0.0.1:3773', credential),
+            second.setMcp('http://127.0.0.1:3774', credential),
+            second.set('http://127.0.0.1:3775', credential),
+        ]);
+        await expect(first.get('http://127.0.0.1:3773')).resolves.toEqual(credential);
+        await expect(first.get('http://127.0.0.1:3775')).resolves.toEqual(credential);
+        await expect(first.getMcp('http://127.0.0.1:3773')).resolves.toEqual(credential);
+        await expect(first.getMcp('http://127.0.0.1:3774')).resolves.toEqual(credential);
+    });
+
+    it('carries on after a save that failed', async () => {
+        const path = join(mkdtempSync(join(tmpdir(), 'tencil-credentials-')), 'credentials.json');
+        const store = new CredentialStore(path);
+        const credential = {
+            token: 'token',
+            scope: '',
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        };
+        // A folder where the file belongs: nothing can be written there.
+        mkdirSync(path);
+        await expect(store.set('http://127.0.0.1:3773', credential)).rejects.toThrow();
+        rmdirSync(path);
+        await store.set('http://127.0.0.1:3773', credential);
+        await expect(store.get('http://127.0.0.1:3773')).resolves.toEqual(credential);
     });
 });
