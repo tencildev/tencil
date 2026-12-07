@@ -262,8 +262,8 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
 }
 
 /**
- * A site that was never built for Tencil, behind a policy that lets it connect nowhere.
- * With `tls` it is served over `https`, as a deployed site is.
+ * A site that was never built for Tencil, behind a policy that lets it connect nowhere
+ * and takes no inline styles. With `tls` it is served over `https`, as a deployed site is.
  */
 export async function startSite(
     port: number,
@@ -272,7 +272,7 @@ export async function startSite(
     const serve = (_request: IncomingMessage, response: ServerResponse) => {
         response.writeHead(200, {
             'content-type': 'text/html',
-            'content-security-policy': "connect-src 'none'",
+            'content-security-policy': "connect-src 'none'; style-src 'self'",
         });
         response.end(`<!doctype html>
 <title>A deployed site</title>
@@ -281,7 +281,7 @@ export async function startSite(
     window.overheard = [];
     window.addEventListener('message', event => window.overheard.push(JSON.stringify(event.data)));
 </script>
-<main style="font: 16px system-ui; padding: 48px">
+<main>
     <h1>Storefront</h1>
     <p>A page with no Tencil in it.</p>
     <button type="button">Add to cart</button>
