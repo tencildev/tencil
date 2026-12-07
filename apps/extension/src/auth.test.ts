@@ -191,21 +191,21 @@ describe('signing in', () => {
 
 describe('the access token', () => {
     it('is null when signed out', async () => {
-        expect(await auth.accessToken()).toBeNull();
+        expect(await auth.accessToken()).toEqual({ token: null });
         expect(fetch).not.toHaveBeenCalled();
     });
 
     it('is the stored one while it lasts', async () => {
         world.stored.tencilCloud = tokens(61_000);
 
-        expect(await auth.accessToken()).toBe('access-0');
+        expect(await auth.accessToken()).toEqual({ token: 'access-0' });
         expect(fetch).not.toHaveBeenCalled();
     });
 
     it('is refreshed 60 seconds before it runs out, and the refresh token changes with it', async () => {
         world.stored.tencilCloud = tokens(60_000);
 
-        expect(await auth.accessToken()).toBe('access-1');
+        expect(await auth.accessToken()).toEqual({ token: 'access-1' });
         expect(Object.fromEntries(world.posts[0] ?? [])).toEqual({
             grant_type: 'refresh_token',
             refresh_token: 'refresh-0',
@@ -220,7 +220,7 @@ describe('the access token', () => {
 
         // The next refresh spends the new refresh token.
         vi.advanceTimersByTime(7200_000);
-        expect(await auth.accessToken()).toBe('access-2');
+        expect(await auth.accessToken()).toEqual({ token: 'access-2' });
         expect(world.posts[1]?.get('refresh_token')).toBe('refresh-1');
     });
 
@@ -228,41 +228,89 @@ describe('the access token', () => {
         world.stored.tencilCloud = tokens(-1);
 
         expect(await Promise.all([auth.accessToken(), auth.accessToken()])).toEqual([
-            'access-1',
-            'access-1',
+            { token: 'access-1' },
+            { token: 'access-1' },
         ]);
         expect(world.posts).toHaveLength(1);
     });
 
-    it('is forgotten when the refresh is refused', async () => {
-        world.stored.tencilCloud = tokens(30_000);
-        world.token = () => json(400, { error: 'invalid_grant' });
+    it('is forgotten when Tencil Cloud says the refresh token is spent', async () => {
+        for (const [status, error] of [
+            [400, 'invalid_grant'],
+            [401, 'invalid_client'],
+        ] as const) {
+            world.stored.tencilCloud = tokens(30_000);
+            world.token = () => json(status, { error });
 
-        expect(await auth.accessToken()).toBeNull();
-        expect(world.stored).toEqual({});
+            expect(await auth.accessToken()).toEqual({ token: null });
+            expect(world.stored).toEqual({});
+        }
     });
 
-    it('stays as it is while Tencil Cloud cannot be asked', async () => {
-        world.stored.tencilCloud = tokens(30_000);
-        world.token = () => json(503, {});
-        expect(await auth.accessToken()).toBe('access-0');
+    it('is kept on any other refusal: that says nothing about the sign-in', async () => {
+        const refusals = [
+            json(429, { message: 'Too many requests.' }),
+            json(408, {}),
+            json(403, { error: 'forbidden' }),
+            json(400, { error: 'invalid_request' }),
+            json(400, {}),
+            json(401, { message: 'Unauthenticated.' }),
+            json(503, { error: 'invalid_grant' }),
+            new Response('<html>Bad gateway</html>', { status: 502 }),
+            // A 200 that is no token answer.
+            json(200, { access_token: 'half' }),
+        ];
+        for (const refusal of refusals) {
+            world.stored.tencilCloud = tokens(30_000);
+            world.token = () => refusal;
 
+            // Good for half a minute still: that one goes out.
+            expect(await auth.accessToken()).toEqual({ token: 'access-0' });
+            expect(world.stored.tencilCloud).toEqual(tokens(30_000));
+        }
+    });
+
+    it("says it can't reach Tencil Cloud, not signed out, once the token ran out", async () => {
+        world.stored.tencilCloud = tokens(30_000);
         world.token = () => {
             throw new TypeError('Failed to fetch');
         };
-        expect(await auth.accessToken()).toBe('access-0');
-        expect(world.stored.tencilCloud).toEqual(tokens(30_000));
+        expect(await auth.accessToken()).toEqual({ token: 'access-0' });
 
         // Run out by now: nothing to send, but still signed in for the next try.
         vi.advanceTimersByTime(30_000);
-        expect(await auth.accessToken()).toBeNull();
+        world.token = () => json(429, {});
+        expect(await auth.accessToken()).toEqual({ token: null, unreachable: true });
+        expect(world.stored.tencilCloud).toBeDefined();
+    });
+
+    it('is renewed whatever its expiry says when Tencil Cloud refused it', async () => {
+        world.stored.tencilCloud = tokens(3600_000);
+
+        expect(await auth.accessToken(true)).toEqual({ token: 'access-1' });
+        expect(world.posts[0]?.get('refresh_token')).toBe('refresh-0');
+
+        // The next tab was refused the same old token: the new one is its answer too.
+        expect(await auth.accessToken(true)).toEqual({ token: 'access-1' });
+        expect(world.posts).toHaveLength(1);
+
+        // Later a refusal is news again.
+        vi.advanceTimersByTime(10_001);
+        expect(await auth.accessToken(true)).toEqual({ token: 'access-2' });
+    });
+
+    it('never hands out again a token Tencil Cloud refused', async () => {
+        world.stored.tencilCloud = tokens(3600_000);
+        world.token = () => json(503, {});
+
+        expect(await auth.accessToken(true)).toEqual({ token: null, unreachable: true });
         expect(world.stored.tencilCloud).toBeDefined();
     });
 
     it('belongs to one Tencil Cloud: tokens of another mean signed out', async () => {
         world.stored.tencilCloud = tokens(3600_000, 'http://localhost:8000');
 
-        expect(await auth.accessToken()).toBeNull();
+        expect(await auth.accessToken()).toEqual({ token: null });
     });
 
     it('is gone after signing out', async () => {
@@ -270,6 +318,57 @@ describe('the access token', () => {
         await auth.signOut();
 
         expect(world.stored).toEqual({});
-        expect(await auth.accessToken()).toBeNull();
+        expect(await auth.accessToken()).toEqual({ token: null });
+    });
+});
+
+describe('signing out while an answer is on its way', () => {
+    /** A token endpoint that answers when the test says so. */
+    function held() {
+        let answer: (response: Response) => void = () => {};
+        let reached: () => void = () => {};
+        const asked = new Promise<void>(resolve => {
+            reached = resolve;
+        });
+        world.token = () => {
+            reached();
+            return new Promise<Response>(resolve => {
+                answer = resolve;
+            }) as never;
+        };
+        return { asked, answer: (response: Response) => answer(response) };
+    }
+    const fresh = () =>
+        json(200, {
+            token_type: 'Bearer',
+            expires_in: 7200,
+            access_token: 'access-late',
+            refresh_token: 'refresh-late',
+        });
+
+    it('does not keep the tokens of a refresh that began before it', async () => {
+        world.stored.tencilCloud = tokens(30_000);
+        const endpoint = held();
+        const token = auth.accessToken();
+        await endpoint.asked;
+
+        await auth.signOut();
+        endpoint.answer(fresh());
+        await token;
+
+        expect(world.stored).toEqual({});
+        expect(await auth.accessToken()).toEqual({ token: null });
+    });
+
+    it('does not keep the tokens of a sign-in that began before it', async () => {
+        const endpoint = held();
+        const signedIn = auth.signIn();
+        await endpoint.asked;
+
+        await auth.signOut();
+        endpoint.answer(fresh());
+
+        expect(await signedIn).toEqual({ ok: false, error: 'Sign-in did not finish. Try again.' });
+        expect(world.stored).toEqual({});
     });
 });

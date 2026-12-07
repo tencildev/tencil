@@ -10,10 +10,27 @@ const STORAGE_KEY = 'tencilCloud';
 const SCOPE = 'extension';
 /** Refresh this long before the access token runs out. */
 const EARLY_MS = 60_000;
+/** A token renewed this short ago because one was refused is the answer for the next tab too. */
+const FRESH_MS = 10_000;
 
 export const SIGN_IN_FAILED = 'Sign-in did not finish. Try again.';
 
 export type SignInAnswer = { ok: true } | { ok: false; error: string };
+
+/**
+ * What a `hello` gets. `unreachable`: there is a sign-in, but no token that works right
+ * now and no way to ask for one. That is not "signed out".
+ */
+export interface TokenAnswer {
+    token: string | null;
+    unreachable?: true;
+}
+
+/** The token endpoint said no: its status (0 for none) and its OAuth `error`, if it gave one. */
+interface Refusal {
+    status: number;
+    error?: string;
+}
 
 interface Tokens {
     /** The Tencil Cloud these belong to: another one means signed out. */
@@ -62,26 +79,37 @@ async function stored(): Promise<Tokens | undefined> {
     return tokens?.cloudUrl === CLOUD_URL ? tokens : undefined;
 }
 
-/** Asks the token endpoint, and keeps what a 200 answers. Otherwise the status, 0 for none. */
+/** Goes up with every sign out, so an answer that was on its way then is not kept. */
+let signOuts = 0;
+/** When a refused token was last replaced, in this run of the service worker. */
+let replacedAt = Number.NEGATIVE_INFINITY;
+
+/** Asks the token endpoint, and keeps what a 200 answers. Otherwise how it refused. */
 async function exchange(
     config: CloudConfig,
     grant: Record<string, string>,
-): Promise<Tokens | number> {
+): Promise<Tokens | Refusal> {
+    const before = signOuts;
     const response = await fetch(config.tokenUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ ...grant, client_id: config.clientId }),
         credentials: 'omit',
     });
-    if (response.status !== 200) return response.status;
-    const answer = (await response.json()) as Record<string, unknown>;
+    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown> | null;
+    if (response.status !== 200) {
+        const error = answer?.error;
+        return { status: response.status, ...(typeof error === 'string' && { error }) };
+    }
     if (
-        typeof answer.access_token !== 'string' ||
+        typeof answer?.access_token !== 'string' ||
         typeof answer.refresh_token !== 'string' ||
         typeof answer.expires_in !== 'number'
     ) {
-        return 0;
+        return { status: 0 };
     }
+    // The user signed out while this was on its way: signed out is what they stay.
+    if (before !== signOuts) return { status: 0 };
     const tokens: Tokens = {
         cloudUrl: CLOUD_URL,
         accessToken: answer.access_token,
@@ -114,7 +142,7 @@ async function authorize(): Promise<void> {
         code_verifier: verifier,
         code,
     });
-    if (typeof tokens === 'number') throw new Error(`The token endpoint answered ${tokens}`);
+    if ('status' in tokens) throw new Error(`The token endpoint answered ${tokens.status}`);
 }
 
 let signingIn: Promise<SignInAnswer> | undefined;
@@ -135,13 +163,21 @@ export function signIn(): Promise<SignInAnswer> {
     return signingIn;
 }
 
+/**
+ * Forgets the tokens here. Tencil Cloud has no call to end them yet: they stop working
+ * there when they run out, or with "Sign out of the extension" in its settings.
+ */
 export async function signOut(): Promise<void> {
+    signOuts++;
     await chrome.storage.local.remove(STORAGE_KEY);
 }
 
-async function refresh(tokens: Tokens): Promise<string | null> {
-    /** Still good for now, when Tencil Cloud can't be asked. */
-    const current = tokens.accessTokenExpiresAt > Date.now() ? tokens.accessToken : null;
+async function refresh(tokens: Tokens, refused: boolean): Promise<TokenAnswer> {
+    /** Still good for now, when Tencil Cloud can't be asked. Not one it just refused. */
+    const usable = !refused && tokens.accessTokenExpiresAt > Date.now();
+    const current: TokenAnswer = usable
+        ? { token: tokens.accessToken }
+        : { token: null, unreachable: true };
     try {
         const found = await discover();
         if (found.state !== 'ok') return current;
@@ -149,11 +185,16 @@ async function refresh(tokens: Tokens): Promise<string | null> {
             grant_type: 'refresh_token',
             refresh_token: tokens.refreshToken,
         });
-        if (typeof next !== 'number') return next.accessToken;
-        // Refused (`invalid_grant`, `invalid_client`): this refresh token is spent.
-        if (next >= 400 && next < 500) {
+        if (!('status' in next)) {
+            if (refused) replacedAt = Date.now();
+            return { token: next.accessToken };
+        }
+        // Only when Tencil Cloud says this refresh token is spent. A 429, a 408 or a
+        // proxy's 403 says nothing about it: the sign-in stays, and it is tried again.
+        const spent = next.error === 'invalid_grant' || next.error === 'invalid_client';
+        if ((next.status === 400 || next.status === 401) && spent) {
             await signOut();
-            return null;
+            return { token: null };
         }
         return current;
     } catch {
@@ -161,18 +202,22 @@ async function refresh(tokens: Tokens): Promise<string | null> {
     }
 }
 
-let refreshing: Promise<string | null> | undefined;
+let refreshing: Promise<TokenAnswer> | undefined;
 
 /**
  * The access token for a `hello`, refreshed first when it's about to run out, or null
  * when signed out. Tabs ask at the same time and a refresh token works once, so they
- * share one refresh.
+ * share one refresh. `force`: Tencil Cloud refused the token it was given (a `4401`
+ * close), so its expiry here means nothing and it is renewed anyway.
  */
-export async function accessToken(): Promise<string | null> {
+export async function accessToken(force = false): Promise<TokenAnswer> {
     const tokens = await stored();
-    if (!tokens) return null;
-    if (tokens.accessTokenExpiresAt - Date.now() > EARLY_MS) return tokens.accessToken;
-    refreshing ??= refresh(tokens).finally(() => {
+    if (!tokens) return { token: null };
+    const refused = force && Date.now() - replacedAt > FRESH_MS;
+    if (!refused && tokens.accessTokenExpiresAt - Date.now() > EARLY_MS) {
+        return { token: tokens.accessToken };
+    }
+    refreshing ??= refresh(tokens, refused).finally(() => {
         refreshing = undefined;
     });
     return refreshing;

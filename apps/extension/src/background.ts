@@ -163,7 +163,7 @@ async function answer(
                 : { error: titles[refusals[found.state]] };
         }
         case 'cloud.token':
-            return { token: await accessToken() };
+            return accessToken();
         case 'cloud.sign-in':
             return signIn();
         case 'cloud.sign-out':
