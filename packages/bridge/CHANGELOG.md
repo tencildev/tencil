@@ -1,5 +1,12 @@
 # @tencildev/bridge
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb)]:
+  - @tencildev/protocol@0.9.0
+
 ## 0.6.0
 
 ### Minor Changes
