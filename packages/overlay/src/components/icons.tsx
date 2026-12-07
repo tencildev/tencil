@@ -111,15 +111,17 @@ export const SettingsIcon = () => (
     </Icon>
 );
 
-/** Tencil's mark: the overlay's pin with a cursor in it (as on tencil.dev). */
+/**
+ * Tencil's mark, as on tencil.dev: the overlay's pin with a cursor cut out of it, so
+ * the background shows through. Drawn on a 128 grid with a 3/24 margin.
+ */
 export const TencilLogo = ({ size = 16 }: { size?: number }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" class="tencil-logo">
-        <path d="M3 21V9a6 6 0 0 1 6-6h6a6 6 0 0 1 6 6v6a6 6 0 0 1-6 6Z" fill="#3b8dff" />
         <path
-            d="M9.25 7.5 16.5 12.6l-3.55.75-1.75 3.4Z"
-            fill="#fff"
-            stroke="#fff"
-            stroke-linejoin="round"
+            d="M80 0C106.51 0 128 21.4903 128 48V80C128 106.51 106.51 128 80 128H4C1.79086 128 0 126.209 0 124V48C0 21.4903 21.4903 0 48 0H80ZM102.06 31.19A4 4 0 0 0 96.81 25.94L17.67 59.86A4 4 0 0 0 17.98 67.33L48.1 77.37A4 4 0 0 1 50.63 79.9L60.67 110.02A4 4 0 0 0 68.14 110.33Z"
+            transform="translate(3 3) scale(0.140625)"
+            fill="#3b62ff"
+            fill-rule="evenodd"
         />
     </svg>
 );
@@ -162,4 +164,51 @@ export const GitHubIcon = () => (
     <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.3-3.1-.2-.4-.6-1.6 0-3.2 0 0 1-.3 3.4 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1.1.9 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3" />
     </svg>
+);
+
+/* A step's tool call, by kind. */
+export const FileIcon = () => (
+    <Icon>
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 3v5h5M9 13h6M9 17h4" />
+    </Icon>
+);
+
+export const SearchIcon = () => (
+    <Icon>
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+    </Icon>
+);
+
+export const PencilIcon = () => (
+    <Icon>
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+    </Icon>
+);
+
+export const TerminalIcon = () => (
+    <Icon>
+        <path d="m5 7 5 5-5 5M12 19h7" />
+    </Icon>
+);
+
+export const GlobeIcon = () => (
+    <Icon>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+    </Icon>
+);
+
+export const AgentIcon = () => (
+    <Icon>
+        <rect x="4" y="8" width="16" height="12" rx="3" />
+        <path d="M12 8V4M9 13v1M15 13v1" />
+    </Icon>
+);
+
+export const ToolIcon = () => (
+    <Icon>
+        <path d="M14.7 6.3a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.7-7.7a4 4 0 0 0-2-2Z" />
+    </Icon>
 );

@@ -1,5 +1,85 @@
 # tencil
 
+## 0.16.0
+
+### Minor Changes
+
+- [#34](https://github.com/tencildev/tencil/pull/34) [`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - See what the agent is doing while a pin works. The thread shows a live clock, Stop and the
+  newest tool calls ("Reading app.tsx", "Ran pnpm test") as they happen; once the turn is done
+  they fold into one line, such as "Read 3 files, edited 2 files · 13s", that opens the full
+  list. Hover a working pin to see the same activity without opening it. Claude Code and T3 Code
+  report their tool calls. `ThreadStep` gains an optional `kind` (`read`, `search`, `edit`,
+  `command`, `web`, `agent` or `tool`) for its icon, and `FakeT3Server` takes `tools`: tool calls
+  each V2 turn makes before it replies.
+
+## 0.15.2
+
+### Patch Changes
+
+- [#59](https://github.com/tencildev/tencil/pull/59) [`5da1513`](https://github.com/tencildev/tencil/commit/5da1513e11e40aef7f95ba88d3cd03d163876754) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Using Tencil no longer closes an open combobox on the page, like a Base UI or shadcn searchable select. You can click the toolbar, comment on an option and type while it stays open.
+
+## 0.15.1
+
+### Patch Changes
+
+- [#57](https://github.com/tencildev/tencil/pull/57) [`1e760c3`](https://github.com/tencildev/tencil/commit/1e760c3ebb19f73892f4a3a824ff2bed3946ebcd) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Comment on disabled buttons and form fields: browsers send them no click, so comment mode now picks them when the pointer is released.
+
+## 0.15.0
+
+### Minor Changes
+
+- [#53](https://github.com/tencildev/tencil/pull/53) [`7aba640`](https://github.com/tencildev/tencil/commit/7aba64024b3beff767097e2ec9a4c241f2456672) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Drag the composer or a thread by its header to move it off the part of the page you're commenting on. It stays there until it closes; double-click the header to put it back beside its pin.
+
+### Patch Changes
+
+- [#52](https://github.com/tencildev/tencil/pull/52) [`0c08d4e`](https://github.com/tencildev/tencil/commit/0c08d4e76dc714ed92ee24d1aa3ba0f0026f141d) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - You can type in the composer while a native modal `<dialog>` or a React Native Web `Modal` is open on the page. A modal dialog made everything outside it unusable, Tencil included, so Tencil now moves into the open dialog and back out when it closes. React Native Web's `Modal` pulled focus out of the composer as soon as it got it.
+
+## 0.14.2
+
+### Patch Changes
+
+- [#50](https://github.com/tencildev/tencil/pull/50) [`8ac551d`](https://github.com/tencildev/tencil/commit/8ac551d42be5488a7c6b0b9b3f4e1d4e947e5d1f) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Find your own T3 Code before trying port 3773. Unless a URL is set or you paired with T3 Code on another machine, Tencil reads where your T3 Code runs from `~/.t3/userdata/server-runtime.json` (or `$T3CODE_HOME`). On a shared machine, port 3773 can be someone else's T3 Code, and your own can move to another port after a restart. The background service now also gets `T3CODE_HOME`.
+
+## 0.14.1
+
+### Patch Changes
+
+- [#47](https://github.com/tencildev/tencil/pull/47) [`1c3e072`](https://github.com/tencildev/tencil/commit/1c3e0724b3fb01fc179d7e32f2cee461db32bdbe) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Using Tencil no longer closes an open modal or sheet on the page. Clicking the toolbar, typing a comment, pressing Escape and scrolling Tencil's panels now work while a dialog is open.
+
+- [#42](https://github.com/tencildev/tencil/pull/42) [`836d269`](https://github.com/tencildev/tencil/commit/836d26963fe23f9e24e13e874de00f0ef3586517) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Fix flickering in the offline hint while the overlay retries and clarify that the overlay reconnects on its own after you start Tencil. It now reconnects as soon as you come back to the page, retries the daemon at least every 2 seconds, and the hint has a Retry button.
+
+## 0.14.0
+
+### Minor Changes
+
+- [#38](https://github.com/tencildev/tencil/pull/38) [`debe511`](https://github.com/tencildev/tencil/commit/debe511e7935d977843f5237a7a0fd8853d0abe9) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Settings has a new Instructions page: text that goes with every new pin, such as "run the /frontend-design skill first" or "we use Tailwind v4, never inline styles". Write it once for all your projects (saved on this computer) or for one project (saved with its pins). Both go to the agent with the element details, global first.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#12](https://github.com/tencildev/tencil/pull/12) [`20d2601`](https://github.com/tencildev/tencil/commit/20d2601ffb55570e59b8b5e157ac37808c021420) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Allow a site that isn't on localhost from the overlay. When the daemon refuses a page, the overlay says so and offers Allow, which opens a confirmation page served by the daemon itself. Allowed sites are saved in `allowed-origins.json` in Tencil's data folder, next to the ones passed with `--allow-origin`. The protocol adds the `origin.blocked` server message for it.
+
+### Patch Changes
+
+- [#36](https://github.com/tencildev/tencil/pull/36) [`1909cae`](https://github.com/tencildev/tencil/commit/1909cae427e48bb2ca9b22e124baa245b3f8c65b) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Codex no longer closes for being idle while Tencil is still starting a thread or waiting on an answer from it. `FakeCodexAppServer` gets `answerDelayMs` to answer slowly, like a busy machine.
+
+- [#35](https://github.com/tencildev/tencil/pull/35) [`4582302`](https://github.com/tencildev/tencil/commit/45823029e43955dbea7b1a860891ba04b657e97f) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - "What's new" in Settings → About now opens that release's page on tencil.dev/changelog, and the Changelog link opens the changelog there instead of the CHANGELOG.md on GitHub.
+
+- [#12](https://github.com/tencildev/tencil/pull/12) [`fe1e09f`](https://github.com/tencildev/tencil/commit/fe1e09f8aab369619eb3fcd793544bbd05a387ba) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - The overlay's status card shows the current Tencil mark, as on tencil.dev.
+
+## 0.12.0
+
+### Minor Changes
+
+- [#29](https://github.com/tencildev/tencil/pull/29) [`9c57a48`](https://github.com/tencildev/tencil/commit/9c57a48a5407964074988bf955346f99a09714c6) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Resolve every done pin at once. The inbox shows "Resolve N done" when pins in the list have
+  finished; it leaves pins that are still working, need input or failed open.
+
+### Patch Changes
+
+- [#33](https://github.com/tencildev/tencil/pull/33) [`c814b1f`](https://github.com/tencildev/tencil/commit/c814b1f56da5e864e66d04fe32622caf15031212) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Shortcuts keep working after you record a new one. Closing settings right after recording could
+  leave the overlay's shortcuts switched off.
+
 ## 0.11.0
 
 ### Minor Changes

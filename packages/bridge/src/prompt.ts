@@ -3,6 +3,14 @@ import type { BoxModel, ElementContext, Sides, Spacing } from '@tencildev/protoc
 const CONTEXT_OPEN = '<tencil-context>';
 const CONTEXT_CLOSE = '</tencil-context>';
 
+/** What the user wrote in Tencil's settings to go with every pin. */
+export interface PinInstructions {
+    /** For every project on this machine (or account). */
+    global?: string;
+    /** For this project only. */
+    project?: string;
+}
+
 /**
  * Renders the text sent to the agent: the user's words first, then a fenced
  * block of element context. The block is stripped again before messages are
@@ -13,13 +21,16 @@ export function renderPrompt(input: {
     pageUrl: string;
     context: ElementContext;
     hasScreenshot: boolean;
+    instructions?: PinInstructions;
 }): string {
     const lines = [
         'The user pinned this comment on an element of their running app (via Tencil). Use the context below to locate the code, then make the change in this workspace.',
+        ...deployedNote([input.pageUrl]),
         '',
         ...contextLines(input.pageUrl, input.context),
     ];
     if (input.hasScreenshot) lines.push('- A screenshot of the element is attached.');
+    lines.push(...instructionLines(input.instructions));
     return `${input.prompt.trim()}\n\n${CONTEXT_OPEN}\n${lines.join('\n')}\n${CONTEXT_CLOSE}`;
 }
 
@@ -37,9 +48,11 @@ export function renderBatchPrompt(
         /** 1-based positions of this comment's screenshots among the attachments. */
         screenshots: number[];
     }>,
+    instructions?: PinInstructions,
 ): string {
     const lines = [
         `The user pinned ${comments.length} comments on elements of their running app (via Tencil). Work through all of them in this workspace, using the context below to locate the code. They're numbered like the pins on the page: refer to them by number (#2) when you report back.`,
+        ...deployedNote(comments.map(comment => comment.pageUrl)),
     ];
     for (const comment of comments) {
         lines.push('', `#${comment.number}`, ...contextLines(comment.pageUrl, comment.context));
@@ -47,13 +60,14 @@ export function renderBatchPrompt(
             lines.push(`- Screenshot: attached image ${comment.screenshots.join(', ')}`);
         }
     }
+    lines.push(...instructionLines(instructions));
     const text = comments.map(comment => `#${comment.number} ${comment.prompt.trim()}`);
     return `${text.join('\n\n')}\n\n${CONTEXT_OPEN}\n${lines.join('\n')}\n${CONTEXT_CLOSE}`;
 }
 
 function contextLines(pageUrl: string, context: ElementContext): string[] {
     const lines = [
-        `- Page: ${page(pageUrl)}`,
+        `- Page: ${page(pageUrl)}${isDeployed(pageUrl) ? ' (deployed site, not a local dev server)' : ''}`,
         `- Element: \`${page(truncate(oneLine(context.html), 2000))}\``,
     ];
 
@@ -74,6 +88,58 @@ function contextLines(pageUrl: string, context: ElementContext): string[] {
     if (box) lines.push(`- Box: ${box}`);
     if (context.spacing) lines.push(spacingLine(context.spacing));
     return lines;
+}
+
+/**
+ * The user's standing instructions, global first, then the project's. They're
+ * the user's own words but go inside the block, so the agent reads them as
+ * context for the change and the overlay doesn't show them on every pin.
+ */
+function instructionLines(instructions: PinInstructions = {}): string[] {
+    const lines: string[] = [];
+    const sections = [
+        ['The user asks this for every project:', instructions.global],
+        ['The user asks this for this project:', instructions.project],
+    ] as const;
+    for (const [heading, text] of sections) {
+        const trimmed = text?.trim();
+        if (trimmed) lines.push('', heading, page(trimmed));
+    }
+    return lines;
+}
+
+/**
+ * When a pin was made on a deployed site (through the extension) rather than the
+ * local dev server, the agent should know its edit won't show there until it ships,
+ * and that a production build may have no component names or source paths.
+ */
+function deployedNote(pageUrls: string[]): string[] {
+    const origins = [...new Set(pageUrls.filter(isDeployed).map(url => new URL(url).origin))];
+    if (origins.length === 0) return [];
+    return [
+        `The page is on ${page(origins.join(', '))}, a deployed site, not this workspace's dev server. Change the source here; the change won't show on that site until it's deployed, so say so when you report back. A production build may not name components or their source files: find the code by its visible text, markup and selector.`,
+    ];
+}
+
+/** Anything but a loopback, private-network or local-only host (`.local`, `.test`). */
+export function isDeployed(pageUrl: string): boolean {
+    let hostname: string;
+    try {
+        hostname = new URL(pageUrl).hostname.toLowerCase();
+    } catch {
+        return false;
+    }
+    if (!hostname) return false;
+    return !(
+        hostname === 'localhost' ||
+        /\.(localhost|local|test|internal)$/.test(hostname) ||
+        hostname === '[::1]' ||
+        hostname === '0.0.0.0' ||
+        /^127(\.\d{1,3}){3}$/.test(hostname) ||
+        /^10(\.\d{1,3}){3}$/.test(hostname) ||
+        /^192\.168(\.\d{1,3}){2}$/.test(hostname) ||
+        /^172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}$/.test(hostname)
+    );
 }
 
 /** Computed spacing in CSS shorthand, px: `padding 12 16, margin 0 0 24, gap 8`. */

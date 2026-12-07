@@ -1,5 +1,29 @@
 # @tencildev/protocol
 
+## 0.9.0
+
+### Minor Changes
+
+- [#34](https://github.com/tencildev/tencil/pull/34) [`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - See what the agent is doing while a pin works. The thread shows a live clock, Stop and the
+  newest tool calls ("Reading app.tsx", "Ran pnpm test") as they happen; once the turn is done
+  they fold into one line, such as "Read 3 files, edited 2 files · 13s", that opens the full
+  list. Hover a working pin to see the same activity without opening it. Claude Code and T3 Code
+  report their tool calls. `ThreadStep` gains an optional `kind` (`read`, `search`, `edit`,
+  `command`, `web`, `agent` or `tool`) for its icon, and `FakeT3Server` takes `tools`: tool calls
+  each V2 turn makes before it replies.
+
+## 0.8.0
+
+### Minor Changes
+
+- [#38](https://github.com/tencildev/tencil/pull/38) [`debe511`](https://github.com/tencildev/tencil/commit/debe511e7935d977843f5237a7a0fd8853d0abe9) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Settings has a new Instructions page: text that goes with every new pin, such as "run the /frontend-design skill first" or "we use Tailwind v4, never inline styles". Write it once for all your projects (saved on this computer) or for one project (saved with its pins). Both go to the agent with the element details, global first.
+
+## 0.7.0
+
+### Minor Changes
+
+- [#12](https://github.com/tencildev/tencil/pull/12) [`20d2601`](https://github.com/tencildev/tencil/commit/20d2601ffb55570e59b8b5e157ac37808c021420) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Allow a site that isn't on localhost from the overlay. When the daemon refuses a page, the overlay says so and offers Allow, which opens a confirmation page served by the daemon itself. Allowed sites are saved in `allowed-origins.json` in Tencil's data folder, next to the ones passed with `--allow-origin`. The protocol adds the `origin.blocked` server message for it.
+
 ## 0.6.0
 
 ### Minor Changes

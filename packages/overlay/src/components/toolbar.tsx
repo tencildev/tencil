@@ -5,10 +5,12 @@ import {
     cloudUrl,
     isCloud,
     lastError,
+    originBlocked,
     project,
     projectChoices,
     provider,
     reconnect,
+    retryNow,
     send,
 } from '../lib/connection.ts';
 import { dock, moveDockBy, startDrag } from '../lib/dock.ts';
@@ -212,13 +214,27 @@ function connectionStatus(): ConnectionStatus {
                         : "Can't reach Tencil Cloud. Retrying…",
             };
         }
+        const blocked = originBlocked.value;
+        if (blocked) {
+            return {
+                tone: 'warn',
+                title: 'Site not allowed yet',
+                hint: `Tencil only talks to sites you allow. Allow ${new URL(blocked.origin).host}?`,
+                action: {
+                    label: 'Allow',
+                    run: () => window.open(blocked.approveUrl, 'tencil-allow'),
+                },
+            };
+        }
         return {
             tone: 'error',
             title: 'Tencil daemon offline',
             hint:
                 bridgeState.value === 'connecting'
                     ? undefined
-                    : 'The Tencil daemon stopped. Start it again with npx tencil start.',
+                    : 'Run npx tencil start. The overlay will reconnect on its own.',
+            action:
+                bridgeState.value === 'connecting' ? undefined : { label: 'Retry', run: retryNow },
         };
     }
     const required = signInRequired.value;

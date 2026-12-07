@@ -5,7 +5,7 @@ import type { ProviderOption } from '@tencildev/protocol';
 import { ACP_PRESETS, type AcpAgent, isInstalled } from '@tencildev/provider-acp';
 import { findCodex } from '@tencildev/provider-codex';
 import { EnsembleClient } from '@tencildev/provider-ensemble';
-import { CredentialStore, DEFAULT_T3_URL } from '@tencildev/provider-t3code';
+import { CredentialStore, resolveT3Url } from '@tencildev/provider-t3code';
 import { z } from 'zod';
 import { defaultDataDir } from './thread-store.ts';
 
@@ -36,6 +36,8 @@ const SettingsFile = z.object({
     version: z.literal(1),
     /** The agent of projects that haven't picked one in the overlay. */
     provider: z.string().optional(),
+    /** Instructions that go with every pin of every project. */
+    context: z.string().optional(),
     /**
      * ACP agents by id: a preset's command changed (`devin acp --model opus`),
      * or an agent of the user's own, with a label.
@@ -44,19 +46,38 @@ const SettingsFile = z.object({
         .record(z.string(), z.object({ label: z.string().optional(), command: z.string().min(1) }))
         .optional(),
 });
-type SettingsFile = z.infer<typeof SettingsFile>;
+type MachineSettings = Omit<z.infer<typeof SettingsFile>, 'version'>;
 
 const settingsPath = (dataDir: string) => join(dataDir, 'settings.json');
 
-async function readSettings(dataDir: string): Promise<SettingsFile | undefined> {
+/** This machine's settings; empty when there are none or the file is broken. */
+export async function readSettings(dataDir = defaultDataDir()): Promise<MachineSettings> {
     const raw = await readFile(settingsPath(dataDir), 'utf8').catch(() => undefined);
-    if (raw === undefined) return undefined;
+    if (raw === undefined) return {};
     try {
         const parsed = SettingsFile.safeParse(JSON.parse(raw));
-        return parsed.success ? parsed.data : undefined;
+        if (!parsed.success) return {};
+        const { version: _, ...settings } = parsed.data;
+        return settings;
     } catch {
-        return undefined;
+        return {};
     }
+}
+
+/**
+ * Merges `changes` into settings.json, keeping what Tencil doesn't read (yet);
+ * an undefined value removes that setting.
+ */
+export async function writeSettings(changes: MachineSettings, dataDir = defaultDataDir()) {
+    const path = settingsPath(dataDir);
+    const current = await readFile(path, 'utf8')
+        .then(raw => JSON.parse(raw) as unknown)
+        .catch(() => undefined);
+    const rest = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+    const next = { ...rest, version: 1, ...changes };
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(`${path}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
+    await rename(`${path}.tmp`, path);
 }
 
 /**
@@ -64,7 +85,7 @@ async function readSettings(dataDir: string): Promise<SettingsFile | undefined> 
  * gives them, then the agents settings.json adds.
  */
 export async function acpAgents(dataDir = defaultDataDir()): Promise<MachineAcpAgent[]> {
-    const configured = (await readSettings(dataDir))?.acp ?? {};
+    const configured = (await readSettings(dataDir)).acp ?? {};
     const presets = ACP_PRESETS.map(preset => {
         const own = configured[preset.id];
         return { ...preset, ...own, label: own?.label ?? preset.label, configured: !!own };
@@ -114,24 +135,14 @@ function isBuiltIn(id: string): id is BuiltInProvider {
 
 /** The agent chosen for this machine (by setup or `--provider`), if any. */
 export async function savedProvider(dataDir = defaultDataDir()): Promise<ProviderName | undefined> {
-    const provider = (await readSettings(dataDir))?.provider;
+    const provider = (await readSettings(dataDir)).provider;
     if (!provider) return undefined;
     return knownProviders(await acpAgents(dataDir)).includes(provider) ? provider : undefined;
 }
 
 /** Saves the machine's agent, keeping the rest of settings.json. */
 export async function saveProvider(provider: ProviderName, dataDir = defaultDataDir()) {
-    const path = settingsPath(dataDir);
-    const current = await readFile(path, 'utf8')
-        .then(raw => JSON.parse(raw) as unknown)
-        .catch(() => undefined);
-    const rest = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(
-        `${path}.tmp`,
-        `${JSON.stringify({ ...rest, version: 1, provider }, null, 2)}\n`,
-    );
-    await rename(`${path}.tmp`, path);
+    await writeSettings({ provider }, dataDir);
 }
 
 /**
@@ -173,7 +184,7 @@ export async function machineProvider(
 
 async function hasT3Code(t3Url: string | undefined): Promise<boolean> {
     const store = new CredentialStore();
-    const baseUrl = t3Url ?? (await store.lastBaseUrl()) ?? DEFAULT_T3_URL;
+    const baseUrl = await resolveT3Url({ baseUrl: t3Url, credentials: store });
     if (await store.get(baseUrl)) return true;
     try {
         const response = await fetch(new URL('/.well-known/t3/environment', baseUrl), {

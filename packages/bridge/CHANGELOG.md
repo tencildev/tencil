@@ -1,5 +1,30 @@
 # @tencildev/bridge
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb)]:
+  - @tencildev/protocol@0.9.0
+
+## 0.6.0
+
+### Minor Changes
+
+- [#38](https://github.com/tencildev/tencil/pull/38) [`debe511`](https://github.com/tencildev/tencil/commit/debe511e7935d977843f5237a7a0fd8853d0abe9) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Settings has a new Instructions page: text that goes with every new pin, such as "run the /frontend-design skill first" or "we use Tailwind v4, never inline styles". Write it once for all your projects (saved on this computer) or for one project (saved with its pins). Both go to the agent with the element details, global first.
+
+### Patch Changes
+
+- Updated dependencies [[`debe511`](https://github.com/tencildev/tencil/commit/debe511e7935d977843f5237a7a0fd8853d0abe9)]:
+  - @tencildev/protocol@0.8.0
+
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [[`20d2601`](https://github.com/tencildev/tencil/commit/20d2601ffb55570e59b8b5e157ac37808c021420)]:
+  - @tencildev/protocol@0.7.0
+
 ## 0.5.1
 
 ### Patch Changes

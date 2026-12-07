@@ -1,5 +1,37 @@
 # @tencildev/testing
 
+## 0.5.0
+
+### Minor Changes
+
+- [#34](https://github.com/tencildev/tencil/pull/34) [`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - See what the agent is doing while a pin works. The thread shows a live clock, Stop and the
+  newest tool calls ("Reading app.tsx", "Ran pnpm test") as they happen; once the turn is done
+  they fold into one line, such as "Read 3 files, edited 2 files · 13s", that opens the full
+  list. Hover a working pin to see the same activity without opening it. Claude Code and T3 Code
+  report their tool calls. `ThreadStep` gains an optional `kind` (`read`, `search`, `edit`,
+  `command`, `web`, `agent` or `tool`) for its icon, and `FakeT3Server` takes `tools`: tool calls
+  each V2 turn makes before it replies.
+
+### Patch Changes
+
+- Updated dependencies [[`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb)]:
+  - @tencildev/protocol@0.9.0
+
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [[`debe511`](https://github.com/tencildev/tencil/commit/debe511e7935d977843f5237a7a0fd8853d0abe9)]:
+  - @tencildev/protocol@0.8.0
+
+## 0.4.1
+
+### Patch Changes
+
+- [#36](https://github.com/tencildev/tencil/pull/36) [`1909cae`](https://github.com/tencildev/tencil/commit/1909cae427e48bb2ca9b22e124baa245b3f8c65b) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Codex no longer closes for being idle while Tencil is still starting a thread or waiting on an answer from it. `FakeCodexAppServer` gets `answerDelayMs` to answer slowly, like a busy machine.
+- Updated dependencies [[`20d2601`](https://github.com/tencildev/tencil/commit/20d2601ffb55570e59b8b5e157ac37808c021420)]:
+  - @tencildev/protocol@0.7.0
+
 ## 0.4.0
 
 ### Minor Changes
