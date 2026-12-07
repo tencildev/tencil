@@ -106,6 +106,15 @@ export function setRulerAvailable(on: boolean): void {
     settings.value = { ...current, ruler: on };
 }
 
+/** New threads can run on other machines; a bridge from before the setting leaves it out. */
+export const otherMachinesAvailable = computed(() => settings.value?.otherMachines !== false);
+
+export function setOtherMachinesAvailable(on: boolean): void {
+    const current = settings.value;
+    if (!current || !send({ type: 'settings.update', otherMachines: on })) return;
+    settings.value = { ...current, otherMachines: on };
+}
+
 export function toggleRuler(): void {
     rulerToggle.value = !rulerToggle.value;
     rulerAnchor.value = null;

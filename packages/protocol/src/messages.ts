@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Anchor, ElementContext, ImageAttachment } from './context.ts';
 import {
     MessageImage,
+    type ProviderMachine,
     type ProviderModel,
     type ProviderProject,
     type ProviderThreadSummary,
@@ -148,6 +149,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
     z.object({ type: z.literal('provider.threads') }),
     /** The models new threads of the default provider can run on. */
     z.object({ type: z.literal('provider.models') }),
+    /** The machines new threads of the default provider can run on. */
+    z.object({ type: z.literal('provider.machines') }),
     /**
      * List the projects this page could belong to, to switch. The local daemon lists
      * folders; Tencil Cloud, on a page without a build, lists repositories.
@@ -187,6 +190,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
         provider: z.string().min(1).optional(),
         batch: z.boolean().optional(),
         ruler: z.boolean().optional(),
+        otherMachines: z.boolean().optional(),
         /** Instructions for every pin of this project; empty clears them. */
         context: z.string().max(CONTEXT_MAX).optional(),
         /** Instructions for every pin of every project (where the host keeps them). */
@@ -194,6 +198,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
     }),
     /** Run new threads of the default provider on this model; null goes back to its default. */
     z.object({ type: z.literal('model.select'), model: z.string().min(1).nullable() }),
+    /** Run new threads of the default provider on this machine; null goes back to its default. */
+    z.object({ type: z.literal('machine.select'), machine: z.string().min(1).nullable() }),
     /** Install the latest Tencil and restart the daemon on it (local daemon only). */
     z.object({ type: z.literal('update.start') }),
     /** Save some preferences on this machine (local daemon only); unnamed ones stay. */
@@ -227,10 +233,17 @@ export const ProjectSettings = z.object({
     providers: z.array(ProviderOption),
     /** Model picked for the provider's new threads; unset means the provider's default. */
     model: z.string().optional(),
+    /** Machine picked for the provider's new threads; unset means the provider's default. */
+    machine: z.string().optional(),
     /** New comments are queued and sent together. */
     batch: z.boolean(),
     /** The toolbar offers the ruler: spacing while picking, distances with Alt. */
     ruler: z.boolean(),
+    /**
+     * New threads can run on other machines the provider links to; off keeps them on this
+     * one and leaves the picker out. Older bridges leave it out: treat that as on.
+     */
+    otherMachines: z.boolean().optional(),
     /** Instructions that go with every pin of this project; empty when there are none. */
     context: z.string(),
     /**
@@ -356,5 +369,12 @@ export type ServerMessage =
           models: ProviderModel[];
           /** What new threads run on when no model is picked. */
           defaultModel?: string;
+      }
+    | {
+          type: 'provider.machines';
+          provider: string;
+          machines: ProviderMachine[];
+          /** Where new threads run when no machine is picked. */
+          defaultMachine?: string;
       }
     | { type: 'error'; message: string; threadId?: string; code?: SiteErrorCode };
