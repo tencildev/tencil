@@ -21,6 +21,8 @@ export interface FakeCloud {
     expiresIn: number;
     /** Answer a refresh with this status instead (a 429, say), without touching the tokens. */
     refreshStatus: number | undefined;
+    /** Milliseconds a refresh takes to answer. */
+    refreshDelay: number;
     repositories: string[];
     /** Where the GitHub App is installed from. */
     install: string | undefined;
@@ -121,6 +123,7 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
                 const known = codes.delete(form.get('code') ?? '') && form.get('code_verifier');
                 return known ? json(200, issue()) : json(400, { error: 'invalid_grant' });
             }
+            await new Promise(resolve => setTimeout(resolve, cloud.refreshDelay));
             if (cloud.refreshStatus) return json(cloud.refreshStatus, { error: 'slow_down' });
             // A refresh token works once.
             if (form.get('refresh_token') !== refreshToken) {
@@ -230,6 +233,7 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
         loggedIn: true,
         expiresIn: 7200,
         refreshStatus: undefined,
+        refreshDelay: 0,
         repositories: ['acme/storefront', 'acme/secret-plans'],
         install: 'https://github.com/apps/tencil-cloud/installations/new',
         branches: [

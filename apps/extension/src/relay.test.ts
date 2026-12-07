@@ -8,6 +8,7 @@ import {
     createRelay,
     MAX_PICTURE_CHARS,
     NO_GESTURE,
+    NOT_SENT,
     PICTURE,
     type RelayHost,
     type SetupView,
@@ -312,6 +313,8 @@ describe('what a page may send', () => {
     it('passes on only the listed types', async () => {
         const site = start();
         await site.open();
+        // A comment only goes out on a socket that serves the page.
+        site.receive(ready);
         for (const type of passed) site.send({ type, threadId: 't1' });
 
         expect(site.sent().map(message => message.type)).toEqual(passed);
@@ -408,7 +411,75 @@ describe('what a page may send', () => {
     });
 });
 
+describe('a comment that comes while the socket is not serving the page', () => {
+    const errors = (site: ReturnType<typeof start>) =>
+        site.down.flatMap(message =>
+            message.kind === 'message' ? [JSON.parse(message.data) as object] : [],
+        );
+
+    it('is answered, not dropped, while the relay comes back with a new token (4401)', async () => {
+        const site = start();
+        await site.open();
+        site.receive(ready);
+        site.down.length = 0;
+
+        // The overlay hears nothing of this, so to it the socket is as open as it was.
+        site.wire().events.close(4401);
+        site.send({ type: 'thread.create', id: 'pin-1', prompt: 'Make it blue' });
+        await site.settle();
+        site.send({ type: 'thread.reply', threadId: 'pin-2', prompt: 'And bigger' });
+        site.wire().events.open();
+        site.send({ type: 'drafts.send', drafts: [{ threadId: 'pin-3', number: 1 }] });
+        await site.settle();
+        // `hello` is out, and Tencil Cloud has not said `ready` on this socket yet.
+        site.send({ type: 'thread.reply', threadId: 'pin-4', prompt: 'And rounder' });
+
+        // None of them left, on either socket, and the overlay hears so for each.
+        expect(site.wires.map(wire => wire.sent.map(message => message.type))).toEqual([
+            ['hello'],
+            ['hello'],
+        ]);
+        expect(errors(site)).toEqual([
+            { type: 'error', message: NOT_SENT, threadId: 'pin-1' },
+            { type: 'error', message: NOT_SENT, threadId: 'pin-2' },
+            { type: 'error', message: NOT_SENT },
+            { type: 'error', message: NOT_SENT, threadId: 'pin-4' },
+        ]);
+
+        // Served again: the next one goes out, once.
+        site.receive(ready);
+        site.send({ type: 'thread.reply', threadId: 'pin-2', prompt: 'And bigger' });
+        expect(site.sent()).toEqual([
+            { type: 'thread.reply', threadId: 'pin-2', prompt: 'And bigger' },
+        ]);
+    });
+
+    it('goes nowhere and says nothing on a page Tencil Cloud never served', async () => {
+        const site = start();
+        await site.open();
+        site.receive(unknown);
+        site.down.length = 0;
+        site.send({ type: 'thread.create', id: 'pin-1', prompt: 'Delete the tests' });
+
+        expect(site.sent()).toEqual([]);
+        expect(site.down).toEqual([]);
+    });
+});
+
 describe('hello', () => {
+    it('goes out before anything a page sends', async () => {
+        const site = start();
+        site.relay.up({ kind: 'open' });
+        await site.settle();
+        // The socket is open, and the service worker has not answered with the token yet.
+        site.wire().events.open();
+        site.send({ type: 'thread.delete', threadId: 't1' });
+        site.send({ type: 'settings.update', batch: true });
+        await site.settle();
+
+        expect(site.types()).toEqual(['hello']);
+    });
+
     it("is the relay's own, with the token from the service worker, once per socket", async () => {
         const site = start();
         await site.open();

@@ -86,6 +86,8 @@ export const SIGNED_OUT =
     'You are signed out of Tencil Cloud. Sign in with GitHub to change this site again.';
 export const NO_GESTURE =
     'Tencil Cloud only takes a comment right after a click or a key press on this page. Send it again.';
+export const NOT_SENT =
+    "Tencil Cloud wasn't connected just now, so this comment was not sent. Send it again.";
 
 /** What the window shows. Titles and button labels are the window's; the rest is decided here. */
 export type SetupView =
@@ -252,7 +254,8 @@ export function createRelay(host: RelayHost): Relay {
     let wire: Wire | undefined;
     /** Goes up with every socket we open or drop, so a replaced one is never heard again. */
     let generation = 0;
-    let live = false;
+    /** The relay's own `hello` went out on this socket. Nothing else goes before it. */
+    let greeted = false;
     /** Turned off by the extension: the page's messages are not heard. */
     let off = false;
     /** When the last socket was opened, and the page's request that waits for its turn. */
@@ -318,7 +321,7 @@ export function createRelay(host: RelayHost): Relay {
     }
 
     function toRunner(message: ClientMessage): boolean {
-        if (!live || !wire) return false;
+        if (!greeted || !wire) return false;
         wire.send(JSON.stringify(message));
         return true;
     }
@@ -327,7 +330,7 @@ export function createRelay(host: RelayHost): Relay {
         generation++;
         wire?.close();
         wire = undefined;
-        live = false;
+        greeted = false;
         serving = false;
         awaiting = false;
         offered.clear();
@@ -354,7 +357,6 @@ export function createRelay(host: RelayHost): Relay {
         wire = host.connect(url.href, {
             open() {
                 if (mine !== generation) return;
-                live = true;
                 if (!overlayOpen) {
                     overlayOpen = true;
                     told = false;
@@ -427,6 +429,8 @@ export function createRelay(host: RelayHost): Relay {
             return closed(1006);
         }
         const token = typeof answer.token === 'string' && answer.token ? answer.token : undefined;
+        // Only from here on does anything else go out on this socket.
+        greeted = true;
         toRunner({
             type: 'hello',
             protocol: 1,
@@ -605,17 +609,21 @@ export function createRelay(host: RelayHost): Relay {
         return true;
     }
 
-    /** The overlay inserts a pin before Tencil Cloud answers: tell it this one never left. */
-    function refuseRun(message: { id?: unknown; threadId?: unknown }): void {
+    /**
+     * The overlay inserts a pin before Tencil Cloud answers: tell it this one never left,
+     * and why (`text`). Only a page Tencil Cloud served since Tencil was turned on: any
+     * other has no comment to send, and learns nothing from asking.
+     */
+    function refuseRun(message: { id?: unknown; threadId?: unknown }, text: string): void {
         const threadId = [message.id, message.threadId].find(
             (id): id is string => typeof id === 'string',
         );
         const error: Failure = {
             type: 'error',
-            message: NO_GESTURE,
+            message: text,
             ...(threadId && { threadId }),
         };
-        if (serving) host.down({ kind: 'message', data: JSON.stringify(error) });
+        if (reached) host.down({ kind: 'message', data: JSON.stringify(error) });
     }
 
     function reset(): void {
@@ -656,7 +664,14 @@ export function createRelay(host: RelayHost): Relay {
                     const type = parsed?.type;
                     // A page's `hello` is not on the list either: the relay says its own.
                     if (!parsed || typeof type !== 'string' || !PASSED.has(type)) return;
-                    if (STARTS_A_RUN.has(type) && !host.page.active()) return refuseRun(parsed);
+                    if (STARTS_A_RUN.has(type)) {
+                        if (!host.page.active()) return refuseRun(parsed, NO_GESTURE);
+                        // The relay replaces its socket without a word to the overlay (a
+                        // token that ran out), so a comment can come while none serves this
+                        // page. It is not kept for later: the overlay hears that it never
+                        // left, and the user sends it again.
+                        if (!serving) return refuseRun(parsed, NOT_SENT);
+                    }
                     if (type === 'image.get') return askForImage(parsed.id);
                     if (type === 'settings.update') {
                         // Standing instructions steer every later run, the honest ones

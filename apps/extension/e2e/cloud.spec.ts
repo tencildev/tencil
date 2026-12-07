@@ -282,6 +282,41 @@ test('comes back with a new token when Tencil Cloud refuses the old one', async 
     expect(setupWindows(context)).toHaveLength(0);
 });
 
+test('says so when a comment comes while it gets a new token, and sends nothing', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    await link(page, context, 'acme/storefront', 'preview');
+    cloud.received.length = 0;
+    const reply = { type: 'thread.reply', threadId: 'thread-1', prompt: 'Make it blue' };
+    const send = () => forge(page, { kind: 'send', data: JSON.stringify(reply) });
+    const served = async () => (await pageHeard(page)).filter(type => type === 'ready').length;
+
+    // Tencil Cloud takes its time with the new token. The relay has no socket meanwhile,
+    // and the overlay heard nothing of it: to the user the site is as linked as it was.
+    cloud.refreshDelay = 2500;
+    cloud.revokeAccessTokens();
+    cloud.closeSockets(4401);
+    await expect.poll(() => cloud.sockets()).toBe(0);
+    await expect(linked(page)).toBeVisible();
+    await page.getByRole('heading', { name: 'Storefront' }).click();
+    await send();
+
+    await expect(overlay(page).locator('.toast')).toHaveText(
+        "Tencil Cloud wasn't connected just now, so this comment was not sent. Send it again.",
+    );
+    // Not kept for later either: it is the user's to send again, once.
+    await expect.poll(served, { timeout: 10_000 }).toBe(2);
+    expect(cloud.received).toEqual([]);
+    await page.getByRole('heading', { name: 'Storefront' }).click();
+    await send();
+    await expect.poll(() => cloud.received).toEqual([reply]);
+});
+
 test('signs out in the window only, and asks to sign in again', async ({
     page,
     worker,

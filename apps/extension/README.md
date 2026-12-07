@@ -74,6 +74,10 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   That is a low hurdle, not a wall: a script on the page can wait for your next click. A
   script on a linked page can use the agent as you can, so link only sites whose scripts
   you trust.
+- Nothing a page sends goes out before the relay's own `hello`. The relay replaces its
+  socket without a word to the overlay when a token ran out, so a comment can come while no
+  socket serves the page: it is not kept for later, and the overlay says "Tencil Cloud
+  wasn't connected just now, so this comment was not sent. Send it again."
 - Screenshots the agent took show in the thread. The overlay asks for each one
   (`image.get`), without a click: looking at an image starts nothing. The relay passes the
   question on only for an image Tencil Cloud named in a thread it sent this page, and the
