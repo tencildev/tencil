@@ -1,19 +1,23 @@
-import type { RelayDown, RelayUp, SetupStep } from '@tencildev/overlay/relay';
+import type { RelayDown, RelayUp } from '@tencildev/overlay/relay';
 import { LOOPBACK_NOTE } from '@tencildev/overlay/relay';
 import type { ClientMessage, InstallLink, ServerMessage, SiteErrorCode } from '@tencildev/protocol';
 
 /**
  * The relay: what stands between the overlay, in a page without a daemon, and Tencil
- * Cloud. It runs in the extension's own world of that page, holds the socket, adds the
- * token to `hello`, and handles signing in and picking the repository and branch in its
- * panel. The page can read and forge everything the overlay posts, so nothing the page
- * must not know goes down (the token, the user's repositories and branches), and only
- * messages a page may send go up.
+ * Cloud. It runs in the extension's own world of that page, holds the socket and adds
+ * the token to `hello`. The page can read and forge everything the overlay posts, so
+ * nothing the page must not know goes down (the token, the user's repositories and
+ * branches, whether anyone is signed in), and only messages a page may send go up.
  *
- * Plain logic: the socket, the service worker, the page and the panel come in as `host`.
+ * It draws nothing. Signing in, picking the repository and branch, confirming the link
+ * and signing out happen in a window of the extension's own (`setup.ts`), which no page
+ * can see, cover or click: the relay says what that window shows, and hears what the
+ * user did there, through the service worker.
+ *
+ * Plain logic: the socket, the service worker, the page and the window come in as `host`.
  */
 
-/** A page may send these on to Tencil Cloud. Picking a repository or a branch is the panel's. */
+/** A page may send these on to Tencil Cloud. Picking a repository or a branch is the window's. */
 const PASSED: ReadonlySet<string> = new Set<ClientMessage['type']>([
     'thread.create',
     'thread.edit',
@@ -30,22 +34,43 @@ const PASSED: ReadonlySet<string> = new Set<ClientMessage['type']>([
     'model.select',
 ]);
 
-const SITE_ERRORS: ReadonlySet<string> = new Set<SiteErrorCode>([
-    'extension_disabled',
-    'branch_not_found',
-    'app_not_installed',
-    'no_write_access',
-    'github_unavailable',
+/** These start a run of the agent, on the user's repository and the owner's credits. */
+const STARTS_A_RUN: ReadonlySet<string> = new Set<ClientMessage['type']>([
+    'thread.create',
+    'thread.reply',
+    'drafts.send',
+]);
+
+/**
+ * What Tencil Cloud sends for the overlay. Anything else stays here: a message this
+ * build doesn't know could name something that is none of the page's business.
+ */
+const FOR_THE_OVERLAY: ReadonlySet<string> = new Set<ServerMessage['type']>([
+    'ready',
+    'site.linked',
+    'thread.upsert',
+    'thread.removed',
+    'provider.status',
+    'provider.threads',
+    'provider.models',
+    'settings',
+    'error',
 ]);
 
 /** Tencil Cloud closes with this when the token ran out or was refused during a session. */
 const TOKEN_REFUSED = 4401;
 const LINKED_MS = 4000;
+/** A page may ask for a socket this often. Each one is a `hello` with the user's token. */
+const OPEN_GAP_MS = 2000;
 
 export const UNREACHABLE = "Can't reach Tencil Cloud from this page.";
+export const SIGNED_OUT =
+    'You are signed out of Tencil Cloud. Sign in with GitHub to change this site again.';
+export const NO_GESTURE =
+    'Tencil Cloud only takes a comment right after a click or a key press on this page. Send it again.';
 
-/** What the panel shows. Titles and button labels are the panel's; the rest is decided here. */
-export type PanelView =
+/** What the window shows. Titles and button labels are the window's; the rest is decided here. */
+export type SetupView =
     | { step: 'sign-in'; text?: string; state?: 'waiting' | 'failed' }
     | {
           step: 'repository';
@@ -69,8 +94,9 @@ export type PanelView =
           selected: string;
           truncated: boolean;
           error?: string;
-          busy?: string;
       }
+    /** The last word before a link is made. The window names the site: it knows the tab. */
+    | { step: 'confirm'; repo: string; branch: string; note?: string; busy?: boolean }
     | {
           step: 'error';
           text: string;
@@ -79,27 +105,38 @@ export type PanelView =
           /** Offers the repository list again. */
           back?: boolean;
       }
-    | { step: 'linked'; text: string; note?: string };
+    | { step: 'linked'; repo: string; branch: string; note?: string }
+    /** A linked site, opened from the overlay's settings: to change the link or sign out. */
+    | { step: 'account'; repo: string; branch: string; login?: string; note?: string };
 
-/** What the user did in the panel. The panel only reports clicks the browser vouches for. */
-export type PanelAction =
+/**
+ * What the user did in the window, as the service worker passes it on. Signing in and
+ * out are the service worker's to do: the relay only hears how they went.
+ */
+export type SetupAction =
     | { kind: 'sign-in' }
+    | { kind: 'signed-in'; ok: boolean }
+    | { kind: 'signed-out' }
     | { kind: 'repository'; root: string }
     | { kind: 'branch'; name: string }
+    | { kind: 'confirm' }
     | { kind: 'install' }
     | { kind: 'refresh' }
     | { kind: 'back' }
     | { kind: 'retry' }
+    | { kind: 'change' }
+    /** The window was closed. */
     | { kind: 'close' };
 
-/** What the relay asks the service worker. An answer that never comes is `undefined`. */
+/** What the relay asks or tells the service worker. An answer that never comes is `undefined`. */
 export type CloudRequest =
     | { type: 'cloud.config' }
-    | { type: 'cloud.token' }
-    | { type: 'cloud.sign-in' }
-    | { type: 'cloud.sign-out' }
+    /** `force`: Tencil Cloud refused the token it had, whatever its expiry says. */
+    | { type: 'cloud.token'; force?: boolean }
     | { type: 'cloud.open'; url: string }
-    | { type: 'cloud.linked'; origin: string };
+    | { type: 'cloud.linked'; origin: string }
+    /** The overlay asked for the window. The service worker decides whether it opens. */
+    | { type: 'cloud.window' };
 
 export interface Wire {
     send(data: string): void;
@@ -118,20 +155,40 @@ export interface RelayHost {
     ask(request: CloudRequest): Promise<unknown>;
     /** Posts to the overlay. The page reads along. */
     down(message: RelayDown): void;
-    /** Draws the panel, or (null) takes it away. */
-    panel(view: PanelView | null): void;
-    page: { href(): string; origin: string; host: string; loopback: boolean };
+    /**
+     * What the window shows, or (null) nothing: it closes. `pending` says Tencil Cloud
+     * waits for the user before it serves this page, which the toolbar button shows.
+     */
+    show(view: SetupView | null, pending: boolean): void;
+    page: {
+        href(): string;
+        origin: string;
+        loopback: boolean;
+        /**
+         * The user clicked or typed on this page a moment ago
+         * (`navigator.userActivation.isActive`). A cheap hurdle, no proof: after any
+         * real click, a script on the page passes for a few seconds too.
+         */
+        active(): boolean;
+    };
 }
 
 export interface Relay {
     /** A message from the page. Anything may be in it. */
     up(message: RelayUp): void;
-    act(action: PanelAction): void;
+    /** From the window, through the service worker. */
+    act(action: SetupAction): void;
     /** The tab is in view again. */
     visible(): void;
+    /** Tencil was turned off, from the extension's side. Nothing a page posts brings it back. */
+    close(): void;
+    /** Tencil was turned on again on this page. */
+    on(): void;
 }
 
 type Unknown = Extract<ServerMessage, { type: 'project.unknown' }>;
+type Failure = Extract<ServerMessage, { type: 'error' }>;
+type Branches = Extract<SetupView, { step: 'branch' }>;
 
 function notice(message: Unknown): string | undefined {
     const previous = message.previous;
@@ -153,47 +210,63 @@ export function createRelay(host: RelayHost): Relay {
     /** Goes up with every socket we open or drop, so a replaced one is never heard again. */
     let generation = 0;
     let live = false;
+    /** Turned off by the extension: the page's messages are not heard. */
+    let off = false;
+    /** When the last socket was opened, and the page's request that waits for its turn. */
+    let openedAt = Number.NEGATIVE_INFINITY;
+    let openTimer: ReturnType<typeof setTimeout> | undefined;
+    /** What the overlay believes: it was told `open`, and no `close` since. */
+    let overlayOpen = false;
+    /** `ready` came on this socket: from here on Tencil Cloud's messages are the overlay's. */
+    let serving = false;
     /** Tencil Cloud served this page (`ready`) since Tencil was turned on. */
     let reached = false;
     let refusedOnce = false;
 
-    let view: PanelView | null = null;
-    let step: SetupStep | null = null;
-    /** The user closed the panel: it stays away until they ask for it. */
-    let dismissed = false;
+    let view: SetupView | null = null;
+    /** The overlay was told that setup is going on, since its socket last opened. */
+    let told = false;
 
     /** The repository list as Tencil Cloud last sent it, to go back to. */
-    let repositories: Extract<PanelView, { step: 'repository' }> | undefined;
+    let repositories: Extract<SetupView, { step: 'repository' }> | undefined;
+    /** The branch list the user picked from, to go back to from the confirmation. */
+    let branches: Branches | undefined;
     let install: InstallLink | undefined;
     let installOpened = false;
     /** The last pick, for "Try again". */
     let lastPick: ClientMessage | undefined;
-    /** The user picked a branch here: say so when the link is made. */
+    /** A pick or a list was asked for: what Tencil Cloud says next is about that. */
+    let awaiting = false;
+    /** The user confirmed a link here: say so when it is made. */
     let picked = false;
     /** What this site is linked to. The picker is then a "Change", which can be called off. */
     let link: { repo: string; branch: string } | null = null;
+    let login: string | undefined;
     let linkedTimer: ReturnType<typeof setTimeout> | undefined;
 
-    function draw(): void {
-        host.panel(dismissed ? null : view);
-    }
+    const note = (): string | undefined => (host.page.loopback ? LOOPBACK_NOTE : undefined);
 
-    /** Shows `next` in the panel, and tells the overlay which step waits for the user. */
-    function show(next: PanelView, setup: SetupStep): void {
+    /**
+     * Shows `next` in the window. While the site has no link, the overlay hears that
+     * setup is going on: once per socket it knows of, never for which step, so a page
+     * can't count its way to whether the user had to sign in.
+     */
+    function show(next: SetupView, waits = link === null): void {
         clearTimeout(linkedTimer);
         view = next;
-        step = setup;
-        draw();
-        // Every time, also for the same step: after a reconnect the overlay waits for it.
-        host.down({ kind: 'setup', step });
+        host.show(view, waits);
+        if (!waits || told) return;
+        told = true;
+        host.down({ kind: 'setup', pending: true });
     }
 
     /** Setup is over, or was called off. */
     function finish(): void {
-        if (step) host.down({ kind: 'setup', step: null });
-        step = null;
+        clearTimeout(linkedTimer);
+        if (told) host.down({ kind: 'setup', pending: false });
+        told = false;
         view = null;
-        draw();
+        host.show(null, false);
     }
 
     function toRunner(message: ClientMessage): boolean {
@@ -207,10 +280,19 @@ export function createRelay(host: RelayHost): Relay {
         wire?.close();
         wire = undefined;
         live = false;
+        serving = false;
+        awaiting = false;
     }
 
-    /** Opens a fresh socket. The one before it goes quietly: the overlay only hears `open`. */
+    /**
+     * Opens a fresh socket. The one before it goes quietly, and so does this one when
+     * the overlay believes it has a socket already (after a sign-in or a token that ran
+     * out): what the page hears then says nothing about either.
+     */
     async function open(): Promise<void> {
+        clearTimeout(openTimer);
+        openTimer = undefined;
+        openedAt = Date.now();
         drop();
         const mine = generation;
         const config = (await host.ask({ type: 'cloud.config' }).catch(() => undefined)) as
@@ -224,7 +306,12 @@ export function createRelay(host: RelayHost): Relay {
             open() {
                 if (mine !== generation) return;
                 live = true;
-                host.down({ kind: 'open' });
+                if (!overlayOpen) {
+                    overlayOpen = true;
+                    told = false;
+                    host.down({ kind: 'open' });
+                }
+                void hello();
             },
             message(data) {
                 if (mine === generation) fromRunner(data);
@@ -233,10 +320,11 @@ export function createRelay(host: RelayHost): Relay {
                 if (mine !== generation) return;
                 drop();
                 if (code === TOKEN_REFUSED && !refusedOnce) {
-                    // The token ran out mid-session: get a new one and come straight back.
+                    // Tencil Cloud refused the token mid-session, whatever its expiry says:
+                    // get a new one and come straight back, once.
                     refusedOnce = true;
                     void host
-                        .ask({ type: 'cloud.token' })
+                        .ask({ type: 'cloud.token', force: true })
                         .catch(() => undefined)
                         .then(() => {
                             if (generation === mine + 1) void open();
@@ -248,28 +336,50 @@ export function createRelay(host: RelayHost): Relay {
         });
     }
 
-    /** The socket is gone and nobody replaced it: the overlay retries on its own. */
-    function closed(code: number): void {
-        host.down({ kind: 'close', code });
-        // A working site that lost its socket: the overlay's toolbar says so.
-        if (!step && reached) return;
-        // What Tencil Cloud said before it closed stays up.
-        if (view?.step === 'error') return;
-        show({ step: 'error', text: UNREACHABLE, action: 'reconnect' }, 'error');
+    /** A page may ask for a socket, not for one after the other: early ones wait their turn. */
+    function openForPage(): void {
+        // The overlay made itself a new socket and waits for its `open`.
+        overlayOpen = false;
+        if (openTimer !== undefined) return;
+        const wait = openedAt + OPEN_GAP_MS - Date.now();
+        if (wait <= 0) return void open();
+        openTimer = setTimeout(() => void open(), wait);
     }
 
+    /** The socket is gone and nobody replaced it: the overlay retries on its own. */
+    function closed(code: number): void {
+        overlayOpen = false;
+        host.down({ kind: 'close', code });
+        // A working site that lost its socket: the overlay's toolbar says so.
+        if (!view && reached) return;
+        // What Tencil Cloud said before it closed stays up.
+        if (view?.step === 'error') return;
+        // For the window, if it is open. Whether Tencil Cloud answers is the socket's to say.
+        show({ step: 'error', text: UNREACHABLE, action: 'reconnect' }, false);
+    }
+
+    /**
+     * Sent here, once per socket, as soon as it opens: never passed on, so a page's own
+     * `build`, `root` or `token` never rides along, and a page can't say it twice.
+     */
     async function hello(): Promise<void> {
         const mine = generation;
         const answer = (await host.ask({ type: 'cloud.token' }).catch(() => undefined)) as
-            | { token?: unknown }
+            | { token?: unknown; unreachable?: unknown }
             | undefined;
         if (mine !== generation) return;
-        const token = typeof answer?.token === 'string' && answer.token ? answer.token : undefined;
-        // Built here, not passed on: a page's own `build`, `root` or `token` never rides along.
+        // No answer about the token is not "signed out": asking to sign in would be wrong.
+        if (!answer || answer.unreachable === true) {
+            drop();
+            return closed(1006);
+        }
+        const token = typeof answer.token === 'string' && answer.token ? answer.token : undefined;
         toRunner({
             type: 'hello',
             protocol: 1,
-            pageUrl: host.page.href(),
+            // Before the user is known, Tencil Cloud learns the site and nothing more of
+            // the address: paths and queries can hold secrets.
+            pageUrl: token ? host.page.href() : `${host.page.origin}/`,
             ...(token && { token }),
         });
     }
@@ -285,63 +395,75 @@ export function createRelay(host: RelayHost): Relay {
             selected: message.previous?.repo ?? link?.repo,
             install: Boolean(install?.url),
             notice: text,
-            note: host.page.loopback ? LOOPBACK_NOTE : undefined,
+            note: note(),
         };
-        show(repositories, 'repository');
+        show(repositories);
     }
 
-    function siteError(code: SiteErrorCode, text: string): void {
+    /** Something Tencil Cloud said about linking the site: the window's, never the page's. */
+    function refused(message: Failure): void {
         picked = false;
+        const text = String(message.message);
         const back = Boolean(repositories);
-        if (code === 'branch_not_found' && view?.step === 'branch') {
-            show({ ...view, error: text, busy: undefined }, 'branch');
+        const code: SiteErrorCode | undefined = message.code;
+        if (code === 'branch_not_found' && branches) {
+            show({ ...branches, error: text });
         } else if (code === 'no_write_access' && repositories) {
-            show({ ...repositories, notice: text }, 'repository');
+            show({ ...repositories, notice: text });
         } else if (code === 'app_not_installed' && install?.url) {
-            show({ step: 'error', text, action: 'install', back }, 'error');
+            show({ step: 'error', text, action: 'install', back });
         } else if (code === 'github_unavailable' && lastPick) {
-            show({ step: 'error', text, action: 'retry', back }, 'error');
+            show({ step: 'error', text, action: 'retry', back });
         } else {
-            show({ step: 'error', text, back }, 'error');
+            show({ step: 'error', text, back });
         }
     }
 
     /**
-     * Signing in and picking are the panel's: the page only hears that a step waits.
-     * True when `message` was one of those, and so isn't the overlay's to see.
+     * Signing in and picking are the window's. True when `message` was about those, and
+     * so isn't the overlay's to see.
      */
     function setUp(message: ServerMessage): boolean {
         switch (message.type) {
             case 'auth.required':
                 link = null;
+                login = undefined;
                 picked = false;
-                show({ step: 'sign-in', text: message.reason }, 'sign-in');
+                awaiting = false;
+                show({ step: 'sign-in', text: message.reason });
                 return true;
             case 'project.unknown':
                 link = null;
                 picked = false;
+                awaiting = false;
                 showRepositories(message, notice(message));
                 return true;
             case 'project.choices':
+                // On a linked site the picker is a change the user asked for. Not asked
+                // for, or called off by closing the window: nothing to show.
+                if (link && !awaiting) return true;
+                awaiting = false;
                 showRepositories(message);
                 return true;
             case 'branch.choices':
-                show(
-                    {
-                        step: 'branch',
-                        repo: message.repo,
-                        branches: Array.isArray(message.branches) ? message.branches : [],
-                        defaultBranch: message.defaultBranch,
-                        selected: message.selected,
-                        truncated: Boolean(message.truncated),
-                    },
-                    'branch',
-                );
+                if (link && !awaiting) return true;
+                awaiting = false;
+                branches = {
+                    step: 'branch',
+                    repo: message.repo,
+                    branches: Array.isArray(message.branches) ? message.branches : [],
+                    defaultBranch: message.defaultBranch,
+                    selected: message.selected,
+                    truncated: Boolean(message.truncated),
+                };
+                show(branches);
                 return true;
             case 'error':
-                // About linking the site, so it can name a repository that is none of the page's business.
-                if (!message.code || !SITE_ERRORS.has(message.code)) return false;
-                siteError(message.code, String(message.message));
+                // Before this page is served, with a code, or while a pick waits for its
+                // answer, it is about linking the site, and can name a repository.
+                if (serving && !message.code && !awaiting) return false;
+                awaiting = false;
+                refused(message);
                 return true;
             default:
                 return false;
@@ -356,163 +478,201 @@ export function createRelay(host: RelayHost): Relay {
             return;
         }
         if (typeof message?.type !== 'string' || setUp(message)) return;
+        if (!FOR_THE_OVERLAY.has(message.type)) return;
+        if (message.type === 'ready') serving = true;
+        // Nothing but `ready` starts serving a page.
+        if (!serving) return;
         host.down({ kind: 'message', data });
         if (message.type === 'ready') {
             reached = true;
             refusedOnce = false;
+            awaiting = false;
+            login = message.viewer?.login ?? message.viewer?.name;
             // The link itself follows right after (`site.linked`), and is worth a word.
-            if (!picked) finish();
+            if (!picked && view?.step !== 'account') finish();
         }
         if (message.type === 'site.linked') {
             link = { repo: message.repo, branch: message.branch };
             if (!host.page.loopback) {
                 void host.ask({ type: 'cloud.linked', origin: host.page.origin }).catch(() => {});
             }
+            if (view?.step === 'account') {
+                show({ ...view, ...link, login });
+                return;
+            }
             if (!picked) return;
             picked = false;
-            if (step) host.down({ kind: 'setup', step: null });
-            step = null;
-            dismissed = false;
-            view = {
-                step: 'linked',
-                text: `Linked ${host.page.host} to ${message.repo} on ${message.branch}. Changes arrive as pull requests.`,
-                note: host.page.loopback ? LOOPBACK_NOTE : undefined,
-            };
-            draw();
-            clearTimeout(linkedTimer);
+            if (told) host.down({ kind: 'setup', pending: false });
+            told = false;
+            show({ step: 'linked', ...link, note: note() }, false);
             linkedTimer = setTimeout(finish, LINKED_MS);
         }
     }
 
-    function pick(message: ClientMessage, busy: PanelView): void {
+    function pick(message: ClientMessage, busy: SetupView): boolean {
         lastPick = message;
-        if (!toRunner(message)) return;
-        view = busy;
-        draw();
+        if (!toRunner(message)) return false;
+        awaiting = true;
+        show(busy);
+        return true;
+    }
+
+    /** The overlay inserts a pin before Tencil Cloud answers: tell it this one never left. */
+    function refuseRun(message: { id?: unknown; threadId?: unknown }): void {
+        const threadId = [message.id, message.threadId].find(
+            (id): id is string => typeof id === 'string',
+        );
+        const error: Failure = {
+            type: 'error',
+            message: NO_GESTURE,
+            ...(threadId && { threadId }),
+        };
+        if (serving) host.down({ kind: 'message', data: JSON.stringify(error) });
+    }
+
+    function reset(): void {
+        drop();
+        clearTimeout(linkedTimer);
+        clearTimeout(openTimer);
+        openTimer = undefined;
+        overlayOpen = false;
+        view = null;
+        told = false;
+        reached = false;
+        refusedOnce = false;
+        link = null;
+        login = undefined;
+        picked = false;
+        installOpened = false;
+        install = undefined;
+        repositories = undefined;
+        branches = undefined;
+        lastPick = undefined;
     }
 
     return {
         up(message) {
+            if (off) return;
             switch (message?.kind) {
                 case 'open':
-                    void open();
+                    openForPage();
                     return;
                 case 'send': {
                     if (typeof message.data !== 'string') return;
-                    let parsed: { type?: unknown } | null;
+                    let parsed: Record<string, unknown> | null;
                     try {
-                        parsed = JSON.parse(message.data) as { type?: unknown } | null;
+                        parsed = JSON.parse(message.data) as Record<string, unknown> | null;
                     } catch {
                         return;
                     }
-                    if (parsed?.type === 'hello') return void hello();
-                    if (typeof parsed?.type !== 'string' || !PASSED.has(parsed.type)) return;
+                    const type = parsed?.type;
+                    // A page's `hello` is not on the list either: the relay says its own.
+                    if (!parsed || typeof type !== 'string' || !PASSED.has(type)) return;
+                    if (STARTS_A_RUN.has(type) && !host.page.active()) return refuseRun(parsed);
+                    if (type === 'settings.update') {
+                        // Standing instructions steer every later run, the honest ones
+                        // too, so a page can't set them.
+                        const { context: _context, globalContext: _global, ...rest } = parsed;
+                        if (Object.keys(rest).length === 1) return;
+                        parsed = rest;
+                    }
                     // What was checked is what goes out, not the page's own text.
                     toRunner(parsed as ClientMessage);
                     return;
                 }
-                case 'close':
-                    // Tencil was turned off. Turning it on again posts `open`.
-                    drop();
-                    clearTimeout(linkedTimer);
-                    view = null;
-                    step = null;
-                    dismissed = false;
-                    reached = false;
-                    refusedOnce = false;
-                    link = null;
-                    picked = false;
-                    installOpened = false;
-                    repositories = undefined;
-                    lastPick = undefined;
-                    host.panel(null);
-                    return;
-                case 'panel':
-                    dismissed = false;
-                    draw();
+                case 'window':
+                    // The overlay's buttons are in the page's world: this could be forged.
+                    // The service worker allows it now and then, and never a second window.
+                    if (!host.page.active()) return;
+                    if (!view && link) show({ step: 'account', ...link, login, note: note() });
+                    if (view) void host.ask({ type: 'cloud.window' }).catch(() => {});
                     return;
                 case 'change-link':
-                    dismissed = false;
-                    toRunner({ type: 'project.choices' });
-                    return;
-                case 'sign-out':
-                    void host
-                        .ask({ type: 'cloud.sign-out' })
-                        .catch(() => undefined)
-                        .then(() => {
-                            dismissed = false;
-                            link = null;
-                            // The new `hello` has no token, so Tencil Cloud asks to sign in.
-                            void open();
-                        });
+                    if (!link || !host.page.active()) return;
+                    if (!toRunner({ type: 'project.choices' })) return;
+                    awaiting = true;
+                    show({ step: 'account', ...link, login, note: note() });
+                    void host.ask({ type: 'cloud.window' }).catch(() => {});
                     return;
             }
         },
 
         act(action) {
-            switch (action.kind) {
-                case 'sign-in': {
+            if (off) return;
+            switch (action?.kind) {
+                case 'sign-in':
                     if (view?.step !== 'sign-in' || view.state === 'waiting') return;
-                    const asked = view;
-                    view = { ...asked, state: 'waiting' };
-                    draw();
-                    void host
-                        .ask({ type: 'cloud.sign-in' })
-                        .catch(() => undefined)
-                        .then(answer => {
-                            if ((answer as { ok?: unknown } | undefined)?.ok === true) {
-                                return void open();
-                            }
-                            if (view?.step !== 'sign-in') return;
-                            view = { ...asked, state: 'failed' };
-                            draw();
-                        });
+                    show({ ...view, state: 'waiting' });
                     return;
-                }
+                case 'signed-in':
+                    if (action.ok === true) return void open();
+                    if (view?.step === 'sign-in') show({ ...view, state: 'failed' });
+                    return;
+                case 'signed-out':
+                    // Nothing more goes out with the old token. The next socket, after a
+                    // sign-in or when the overlay asks for one, says `hello` without it.
+                    drop();
+                    link = null;
+                    login = undefined;
+                    picked = false;
+                    show({ step: 'sign-in', text: SIGNED_OUT });
+                    return;
                 case 'repository': {
-                    if (view?.step !== 'repository') return;
-                    if (!view.choices.some(choice => choice.root === action.root)) return;
-                    pick(
-                        { type: 'project.select', root: action.root },
-                        { ...view, busy: action.root },
-                    );
+                    if (view?.step !== 'repository' || view.busy !== undefined) return;
+                    const root = action.root;
+                    if (!view.choices.some(choice => choice.root === root)) return;
+                    pick({ type: 'project.select', root }, { ...view, busy: root });
                     return;
                 }
-                case 'branch': {
-                    if (view?.step !== 'branch' || !action.name) return;
-                    picked = true;
-                    pick(
-                        { type: 'branch.select', repo: view.repo, branch: action.name },
-                        { ...view, error: undefined, busy: action.name },
-                    );
+                case 'branch':
+                    // Nothing is sent yet: the window asks once more, naming the site.
+                    if (view?.step !== 'branch') return;
+                    if (typeof action.name !== 'string' || !action.name) return;
+                    show({ step: 'confirm', repo: view.repo, branch: action.name, note: note() });
+                    return;
+                case 'confirm': {
+                    if (view?.step !== 'confirm' || view.busy) return;
+                    const { repo, branch } = view;
+                    picked = pick({ type: 'branch.select', repo, branch }, { ...view, busy: true });
                     return;
                 }
                 case 'install':
                     if (!install?.url) return;
                     void host.ask({ type: 'cloud.open', url: install.url }).catch(() => {});
                     installOpened = true;
-                    view = { step: 'install' };
-                    draw();
+                    show({ step: 'install' });
                     return;
                 case 'refresh':
                     installOpened = false;
-                    toRunner({ type: 'project.choices' });
+                    if (toRunner({ type: 'project.choices' })) awaiting = true;
+                    return;
+                case 'change':
+                    if (view?.step !== 'account') return;
+                    if (toRunner({ type: 'project.choices' })) awaiting = true;
                     return;
                 case 'back':
-                    if (repositories)
-                        return show({ ...repositories, notice: undefined }, 'repository');
-                    toRunner({ type: 'project.choices' });
+                    if (view?.step === 'confirm' && branches && !view.busy) return show(branches);
+                    if (repositories) return show({ ...repositories, notice: undefined });
+                    if (toRunner({ type: 'project.choices' })) awaiting = true;
                     return;
                 case 'retry':
                     if (view?.step !== 'error') return;
                     if (view.action === 'reconnect') return void open();
-                    if (view.action === 'retry' && lastPick) toRunner(lastPick);
+                    if (view.action === 'retry' && lastPick && toRunner(lastPick)) {
+                        awaiting = true;
+                        // The link the user confirmed, asked for again: still theirs to hear of.
+                        picked = lastPick.type === 'branch.select';
+                    }
                     return;
                 case 'close':
-                    // A linked site keeps its link: closing the picker calls the change off.
-                    if (link) return finish();
-                    dismissed = true;
-                    draw();
+                    // The sign-in can be asked for again when the window comes back.
+                    if (view?.step === 'sign-in' && view.state === 'waiting') {
+                        view = { ...view, state: undefined };
+                    }
+                    // A linked site keeps its link: closing the window calls the change off.
+                    if (!link) return;
+                    awaiting = false;
+                    if (view) finish();
                     return;
             }
         },
@@ -521,7 +681,17 @@ export function createRelay(host: RelayHost): Relay {
             // Back from GitHub: the repository may be there now. Once, not on every return.
             if (!installOpened) return;
             installOpened = false;
-            toRunner({ type: 'project.choices' });
+            if (toRunner({ type: 'project.choices' })) awaiting = true;
+        },
+
+        close() {
+            off = true;
+            reset();
+            host.show(null, false);
+        },
+
+        on() {
+            off = false;
         },
     };
 }

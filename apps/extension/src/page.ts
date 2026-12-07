@@ -47,12 +47,12 @@ export function isLoaded(): boolean {
     return Boolean((window as PageWindow).__TENCIL_EXTENSION__);
 }
 
+/**
+ * Takes the overlay off the page. The relay is not closed from here: the page could
+ * swallow that, so the service worker tells the relay itself.
+ */
 export function unload(): void {
     const page = window as PageWindow;
-    // The overlay never closes the relay's socket itself: it only stops asking for one.
-    if (page.__TENCIL_RELAY__) {
-        window.postMessage({ tencilRelay: 1, dir: 'up', kind: 'close' }, location.origin);
-    }
     page.__TENCIL__?.destroy();
     page.__TENCIL_EXTENSION__ = undefined;
     delete page.__TENCIL_RELAY__;

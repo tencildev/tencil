@@ -1,9 +1,10 @@
 /**
  * The channel between the overlay, in the page, and the relay: the Tencil extension's
- * content script, which holds the socket to Tencil Cloud and the sign-in on pages
- * without a daemon. Both sides post to the page's own window, so the page can read and
- * forge these messages. That's accepted: the relay decides what goes on to Tencil Cloud,
- * and the token never comes down.
+ * content script, which holds the socket to Tencil Cloud on pages without a daemon. Both
+ * sides post to the page's own window, so the page can read and forge these messages.
+ * That's accepted: the relay decides what goes on to Tencil Cloud, the token never comes
+ * down, and signing in, picking the repository and signing out happen in a window of the
+ * extension's own, where no page reaches.
  *
  * Shared with the extension (`@tencildev/overlay/relay`): nothing here runs at import
  * or pulls in the rest of the overlay.
@@ -16,34 +17,34 @@ declare global {
     }
 }
 
-/** What the relay's panel needs the user for. */
-export type SetupStep = 'sign-in' | 'repository' | 'branch' | 'error';
-
-/** Overlay to relay. */
+/**
+ * Overlay to relay. A page can forge every one of these, so none of them decides
+ * anything: turning Tencil off and signing out are the extension's own.
+ */
 export type RelayUp =
     /** Open a fresh socket to Tencil Cloud, closing the one before it. */
     | { kind: 'open' }
     /** One `ClientMessage`, as JSON text. */
     | { kind: 'send'; data: string }
-    /** Close the socket and remove the panel. */
-    | { kind: 'close' }
-    /** Show the panel again. */
-    | { kind: 'panel' }
-    /** Start picking another repository and branch for this site. */
-    | { kind: 'change-link' }
-    /** Forget the tokens in the extension, then connect again. */
-    | { kind: 'sign-out' };
+    /** Bring up the extension's window for this tab: to finish setting up, or to sign out. */
+    | { kind: 'window' }
+    /** Bring it up to pick another repository and branch for this site. */
+    | { kind: 'change-link' };
 
 /** Relay to overlay. */
 export type RelayDown =
-    /** The socket is open: the overlay sends its `hello` now, every time. */
+    /** The socket is open. The relay says `hello` itself: a page's own is dropped. */
     | { kind: 'open' }
     /** One `ServerMessage`, as JSON text. */
     | { kind: 'message'; data: string }
     /** The socket closed: the overlay asks for a new one (`open`) after its usual wait. */
     | { kind: 'close'; code: number }
-    /** The panel needs the user, or (`null`) it's done. */
-    | { kind: 'setup'; step: SetupStep | null; text?: string };
+    /**
+     * Tencil Cloud waits for the user in the extension's window before it serves this
+     * page, or (`false`) it's done. Never for what: whether someone is signed in is none
+     * of the page's business.
+     */
+    | { kind: 'setup'; pending: boolean };
 
 interface Directions {
     up: RelayUp;

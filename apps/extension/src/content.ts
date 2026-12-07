@@ -1,28 +1,51 @@
 import { isLoopbackHost, postRelay, readRelay } from '@tencildev/overlay/relay';
-import { createPanel } from './panel.ts';
-import { type CloudRequest, createRelay } from './relay.ts';
+import { type CloudRequest, createRelay, type SetupView } from './relay.ts';
 
 /**
  * `relay.js`: the relay on a real page. It runs in the extension's own world of the
  * page, where the page's scripts can't reach it and the page's `connect-src` doesn't
- * apply to its socket. It stays for the life of the page: turning Tencil off closes its
- * socket and panel, turning it on again just asks for a socket.
+ * apply to its socket. It puts nothing in the page's document: what the user has to see
+ * or decide is drawn in a window of the extension's own. It stays for the life of the
+ * page: the service worker turns it off and on, never the page.
  */
 
 declare global {
     interface Window {
-        /** Set in the extension's own world, so a second injection does nothing. */
-        __tencilRelayInstalled?: { alive(): boolean };
+        /** Set in the extension's own world, so a second injection only turns it on again. */
+        __tencilRelayInstalled?: { alive(): boolean; on(): void };
     }
 }
+
+/** What the window shows, numbered so one that was overtaken on the way is never drawn. */
+export interface Shown {
+    view: SetupView | null;
+    seq: number;
+    /** Tencil Cloud waits for the user before it serves this page. */
+    setup: boolean;
+}
+
+/** What the service worker sends the relay. Nothing else can: pages have no way in. */
+export type RelayRequest =
+    | { type: 'relay.view' }
+    | { type: 'relay.act'; action: unknown }
+    | { type: 'relay.close' };
 
 /** False once the extension was updated or reloaded under this page. */
 const alive = (): boolean => Boolean(chrome.runtime?.id);
 
-if (!window.__tencilRelayInstalled?.alive()) {
-    window.__tencilRelayInstalled = { alive };
-
-    const panel = createPanel(action => relay.act(action));
+const installed = window.__tencilRelayInstalled;
+if (installed?.alive()) {
+    installed.on();
+} else {
+    let shown: Shown = { view: null, seq: 0, setup: false };
+    // The service worker may be restarting or gone: no answer is an answer too.
+    const ask = async (request: CloudRequest | ({ type: 'cloud.view' } & Shown)) => {
+        try {
+            return await chrome.runtime.sendMessage(request);
+        } catch {
+            return undefined;
+        }
+    };
     const relay = createRelay({
         connect(url, events) {
             const socket = new WebSocket(url);
@@ -31,23 +54,20 @@ if (!window.__tencilRelayInstalled?.alive()) {
             socket.addEventListener('close', event => events.close(event.code));
             return socket;
         },
-        // The service worker may be restarting or gone: no answer is an answer too.
-        async ask(request: CloudRequest) {
-            try {
-                return await chrome.runtime.sendMessage(request);
-            } catch {
-                return undefined;
-            }
-        },
+        ask,
         down: message => postRelay('down', message),
-        panel: view => panel.show(view),
+        show(view, setup) {
+            shown = { view, seq: shown.seq + 1, setup };
+            void ask({ type: 'cloud.view', ...shown });
+        },
         page: {
             href: () => location.href,
             origin: location.origin,
-            host: location.host,
             loopback: isLoopbackHost(location.hostname),
+            active: () => navigator.userActivation.isActive,
         },
     });
+    window.__tencilRelayInstalled = { alive, on: () => relay.on() };
 
     const listen = (event: MessageEvent): void => {
         const message = readRelay(event, 'up');
@@ -56,7 +76,7 @@ if (!window.__tencilRelayInstalled?.alive()) {
         // the toolbar button brings the new one.
         if (!alive()) {
             window.removeEventListener('message', listen);
-            relay.up({ kind: 'close' });
+            relay.close();
             return;
         }
         relay.up(message);
@@ -64,5 +84,22 @@ if (!window.__tencilRelayInstalled?.alive()) {
     window.addEventListener('message', listen);
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') relay.visible();
+    });
+    chrome.runtime.onMessage.addListener((message: RelayRequest, sender, respond) => {
+        // Only the service worker: a tab's own pages, the setup window included, go through it.
+        if (sender.id !== chrome.runtime.id || sender.tab) return;
+        switch (message?.type) {
+            case 'relay.view':
+                respond(shown);
+                return;
+            case 'relay.act':
+                relay.act(message.action as Parameters<typeof relay.act>[0]);
+                respond(true);
+                return;
+            case 'relay.close':
+                relay.close();
+                respond(true);
+                return;
+        }
     });
 }

@@ -36,7 +36,7 @@ export function ProjectOverview() {
 
 /**
  * A page without a build: the repository and branch the user linked this site to on
- * Tencil Cloud. Changing it happens in the extension's panel, out of the page's reach.
+ * Tencil Cloud. Changing it happens in the extension's window, out of the page's reach.
  */
 function SiteLink({ repo, branch }: { repo: string; branch: string }) {
     return (

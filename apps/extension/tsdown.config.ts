@@ -28,4 +28,6 @@ export default defineConfig([
     },
     // The relay: a content script, in the extension's own world of the page.
     { ...shared, entry: { relay: 'src/content.ts' }, clean: false },
+    // The setup window (`setup.html`): a page of the extension's own, out of any page's reach.
+    { ...shared, entry: { setup: 'src/setup.ts' }, clean: false },
 ]);

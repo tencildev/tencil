@@ -1,7 +1,10 @@
 import { accessToken, signIn, signOut } from './auth.ts';
 import { CLOUD_URL, type Discovery, discover } from './cloud.ts';
-import { isLoopback, originOf } from './origins.ts';
+import type { RelayRequest, Shown } from './content.ts';
+import { isLoopback, originOf, takesCloud } from './origins.ts';
 import { isLoaded, loadScript, markRelay, unload } from './page.ts';
+import type { SetupAction } from './relay.ts';
+import type { WindowHello, WindowRequest, WindowUpdate } from './setup.ts';
 
 const DAEMON_URL = 'http://localhost:4747';
 const ENABLED_KEY = 'enabledOrigins';
@@ -9,12 +12,30 @@ const ENABLED_KEY = 'enabledOrigins';
 const CLOUD_KEY = 'cloudOrigins';
 /** Linked sites Chrome was asked access to, until the user allows it (`storage.session`). */
 const PENDING_KEY = 'cloudPendingOrigins';
+/** The tabs Tencil is on in (`storage.session`): ours to know, never the page's to say. */
+const TABS_KEY = 'tencilTabs';
 
-type TabState = 'on' | 'cloud' | 'off' | 'no-daemon' | 'cloud-error' | 'cloud-outdated';
+/** The setup window: a page of the extension's own, which no web page can open or frame. */
+const SETUP_URL = chrome.runtime.getURL('setup.html');
+const SETUP_SIZE = { width: 400, height: 600 };
+/** A setup that shows up this soon after the click that turned Tencil on opens its window. */
+const CLICK_MS = 30_000;
+/** A page may ask for the window (the overlay's "Open") this often, per tab. */
+const WINDOW_GAP_MS = 5000;
+
+type TabState =
+    | 'on'
+    | 'cloud'
+    | 'cloud-setup'
+    | 'off'
+    | 'no-daemon'
+    | 'cloud-error'
+    | 'cloud-outdated';
 
 const titles: Record<TabState, string> = {
     on: 'Tencil is on for this site. Click to turn it off.',
     cloud: 'Tencil Cloud is on for this site. Click to turn it off.',
+    'cloud-setup': 'Tencil Cloud needs you to set up this site. Click to continue.',
     off: 'Turn on Tencil for this site',
     'no-daemon': "Tencil isn't running. Start it with `tencil start`, then click again.",
     'cloud-error': "Can't reach Tencil Cloud. Click to try again.",
@@ -24,6 +45,7 @@ const titles: Record<TabState, string> = {
 const badges: Record<TabState, { text: string; color: string }> = {
     on: { text: 'ON', color: '#1a1a1a' },
     cloud: { text: 'ON', color: '#3b8dff' },
+    'cloud-setup': { text: '...', color: '#3b8dff' },
     off: { text: '', color: '#1a1a1a' },
     'no-daemon': { text: '!', color: '#d93025' },
     'cloud-error': { text: '!', color: '#d93025' },
@@ -38,6 +60,26 @@ const refusals: Record<Exclude<Discovery['state'], 'ok'>, TabState> = {
     outdated: 'cloud-outdated',
 };
 
+/**
+ * A tab Tencil is on in. Whether it is on, and for which site, is decided here: a flag
+ * in the page could be cleared or set by the page.
+ */
+interface TabRecord {
+    mode: 'local' | 'cloud';
+    /** From the tab's own address when Tencil was turned on. */
+    origin: string;
+    /** The document the relay went into. One the tab left behind is not heard anymore. */
+    documentId?: string;
+    /** Tencil Cloud waits for the user: the click opens the setup window. */
+    setup?: boolean;
+    /** The setup window of this tab, while there is one. */
+    windowId?: number;
+    /** When the toolbar click turned Tencil Cloud on, until the first thing it shows. */
+    clickedAt?: number;
+    /** When the page last got the window opened or brought forward. */
+    askedAt?: number;
+}
+
 async function origins(key: string, area = chrome.storage.local): Promise<string[]> {
     const stored = await area.get(key);
     return (stored[key] as string[] | undefined) ?? [];
@@ -51,6 +93,35 @@ async function setOrigin(
 ): Promise<void> {
     const others = (await origins(key, area)).filter(o => o !== origin);
     await area.set({ [key]: listed ? [...others, origin] : others });
+}
+
+let turn: Promise<unknown> = Promise.resolve();
+
+/**
+ * One at a time. Events arrive side by side, and each reads the tabs before it writes
+ * them: twenty requests for a window in one tick would otherwise all find none open.
+ */
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const next = turn.then(run, run);
+    turn = next.catch(() => undefined);
+    return next;
+}
+
+async function tabs(): Promise<Record<string, TabRecord>> {
+    const stored = await chrome.storage.session.get(TABS_KEY);
+    return (stored[TABS_KEY] as Record<string, TabRecord> | undefined) ?? {};
+}
+
+async function tabOf(tabId: number): Promise<TabRecord | undefined> {
+    return (await tabs())[tabId];
+}
+
+/** Call in turn (`inTurn`). `undefined` forgets the tab. */
+async function setTab(tabId: number, record: TabRecord | undefined): Promise<void> {
+    const { [tabId]: _, ...others } = await tabs();
+    await chrome.storage.session.set({
+        [TABS_KEY]: record ? { ...others, [tabId]: record } : others,
+    });
 }
 
 async function show(tabId: number, state: TabState): Promise<void> {
@@ -76,8 +147,9 @@ async function rememberLocal(origin: string): Promise<void> {
     }
 }
 
-async function loadLocal(tabId: number): Promise<void> {
+async function loadLocal(tabId: number, origin: string): Promise<void> {
     const target = { tabId };
+    await inTurn(() => setTab(tabId, { mode: 'local', origin }));
     const [loaded] = await chrome.scripting.executeScript({
         target,
         world: 'MAIN',
@@ -92,27 +164,45 @@ async function loadLocal(tabId: number): Promise<void> {
     await show(tabId, 'on');
 }
 
-async function inject(tabId: number): Promise<void> {
+async function inject(tabId: number, origin: string): Promise<void> {
     if (!(await daemonRunning())) return show(tabId, 'no-daemon');
-    await loadLocal(tabId);
+    await loadLocal(tabId, origin);
 }
 
 /**
  * No daemon: Tencil Cloud, if it takes the extension. The relay goes in first, in the
- * extension's own world, where it holds the socket, the sign-in and the token. The
- * overlay is the bundled one, because the store allows no code from elsewhere.
+ * extension's own world, where it holds the socket and gets the token. The overlay is
+ * the bundled one, because the store allows no code from elsewhere. `clicked`: the user
+ * asked for it just now, so a setup that follows may open its window.
  */
-async function loadCloud(tabId: number): Promise<Discovery['state']> {
+async function loadCloud(
+    tabId: number,
+    origin: string,
+    clicked: boolean,
+): Promise<Discovery['state']> {
     const { state } = await discover();
     if (state !== 'ok') {
         await show(tabId, refusals[state]);
         return state;
     }
     const target = { tabId };
-    await chrome.scripting.executeScript({ target, world: 'ISOLATED', files: ['relay.js'] });
+    const [relay] = await chrome.scripting.executeScript({
+        target,
+        world: 'ISOLATED',
+        files: ['relay.js'],
+    });
+    const record: TabRecord = {
+        mode: 'cloud',
+        origin,
+        documentId: relay?.documentId,
+        ...(clicked && { clickedAt: Date.now() }),
+    };
+    await inTurn(() => setTab(tabId, record));
+    // Before the overlay is there and asks the relay for a socket: what the relay says
+    // next (that setup waits) is the newer word.
+    await show(tabId, 'cloud');
     await chrome.scripting.executeScript({ target, world: 'MAIN', func: markRelay });
     await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['overlay.js'] });
-    await show(tabId, 'cloud');
     return state;
 }
 
@@ -131,7 +221,7 @@ async function forgetCloud(origin: string): Promise<void> {
  * Chrome lets us. Sites on this computer are the daemon's, so they load on a click only.
  */
 async function rememberCloud(tabId: number | undefined, origin: string): Promise<void> {
-    if (isLoopback(origin)) return;
+    if (isLoopback(origin) || !takesCloud(origin)) return;
     const pattern = `${origin}/*`;
     if (await chrome.permissions.contains({ origins: [pattern] })) {
         return setOrigin(CLOUD_KEY, origin, true);
@@ -142,7 +232,7 @@ async function rememberCloud(tabId: number | undefined, origin: string): Promise
     await chrome.permissions.addHostAccessRequest({ tabId, pattern });
 }
 
-/** Only GitHub (to install the App) and Tencil Cloud itself open from the panel. */
+/** Only GitHub (to install the App) and Tencil Cloud itself open from the setup window. */
 async function openTab(url: unknown): Promise<boolean> {
     const origin = typeof url === 'string' ? originOf(url) : undefined;
     if (origin !== 'https://github.com' && origin !== originOf(CLOUD_URL)) return false;
@@ -150,10 +240,147 @@ async function openTab(url: unknown): Promise<boolean> {
     return true;
 }
 
+/** To the relay in a tab's own page. A tab without one answers nothing. */
+async function toRelay(tabId: number, request: RelayRequest): Promise<unknown> {
+    try {
+        return await chrome.tabs.sendMessage(tabId, request, { frameId: 0 });
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Opens the setup window of a tab, or brings the one it has forward: never a second.
+ * `user`: a click on the toolbar button. Otherwise a page asked (the overlay's buttons
+ * live in the page's world, so the page can press them): now and then, not in a stream.
+ */
+function openWindow(tabId: number, user: boolean): Promise<void> {
+    return inTurn(async () => {
+        const record = await tabOf(tabId);
+        if (record?.mode !== 'cloud') return;
+        const now = Date.now();
+        if (!user && now - (record.askedAt ?? Number.NEGATIVE_INFINITY) < WINDOW_GAP_MS) return;
+        const next: TabRecord = { ...record, clickedAt: undefined, ...(!user && { askedAt: now }) };
+        if (record.windowId !== undefined) {
+            const there = await chrome.windows
+                .update(record.windowId, { focused: true })
+                .then(() => true)
+                .catch(() => false);
+            if (there) return setTab(tabId, next);
+        }
+        // Next to the page it is about, where that can be told.
+        const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+        const parent = tab
+            ? await chrome.windows.get(tab.windowId).catch(() => undefined)
+            : undefined;
+        const beside =
+            parent?.left !== undefined && parent.top !== undefined && parent.width !== undefined
+                ? {
+                      left: Math.max(0, parent.left + parent.width - SETUP_SIZE.width - 24),
+                      top: parent.top + 72,
+                  }
+                : {};
+        const made = await chrome.windows.create({
+            url: `${SETUP_URL}?tab=${tabId}`,
+            type: 'popup',
+            focused: true,
+            ...SETUP_SIZE,
+            ...beside,
+        });
+        await setTab(tabId, { ...next, windowId: made?.id });
+    });
+}
+
+function closeWindow(tabId: number): Promise<void> {
+    return inTurn(async () => {
+        const record = await tabOf(tabId);
+        if (record?.windowId === undefined) return;
+        // Forgotten first: its `onRemoved` then isn't taken for the user closing it.
+        await setTab(tabId, { ...record, windowId: undefined });
+        await chrome.windows.remove(record.windowId).catch(() => undefined);
+    });
+}
+
+/** The tab left its page, or is gone: its window goes with it, and Tencil is off there. */
+function leaveTab(tabId: number): Promise<void> {
+    return inTurn(async () => {
+        const record = await tabOf(tabId);
+        if (!record) return;
+        await setTab(tabId, undefined);
+        if (record.windowId !== undefined) {
+            await chrome.windows.remove(record.windowId).catch(() => undefined);
+        }
+    });
+}
+
+/**
+ * The relay of the page Tencil Cloud is on in. A page the tab has left can still say a
+ * last word while it goes: that one is about a site this tab no longer shows.
+ */
+async function isCurrent(tabId: number, sender: chrome.runtime.MessageSender): Promise<boolean> {
+    const record = await tabOf(tabId);
+    if (record?.mode !== 'cloud' || record.origin !== originOf(sender.url ?? '')) return false;
+    return record.documentId === undefined || record.documentId === sender.documentId;
+}
+
+/**
+ * Turns Tencil off in a tab. The relay is told from here, where the page has no say: a
+ * page that swallows the overlay's goodbye still loses its socket and the window.
+ */
+async function turnOff(tabId: number, origin: string): Promise<void> {
+    const record = await tabOf(tabId);
+    await setOrigin(ENABLED_KEY, origin, false);
+    await forgetCloud(origin);
+    if (record?.mode !== 'local') await toRelay(tabId, { type: 'relay.close' });
+    await leaveTab(tabId);
+    await show(tabId, 'off');
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: unload });
+}
+
+let viewTurn: Promise<unknown> = Promise.resolve();
+
+/** The relay shows something else, or nothing anymore. In the order it said so. */
+function viewChanged(tabId: number, message: Partial<Shown>): Promise<void> {
+    const next = viewTurn.then(() => showView(tabId, message));
+    viewTurn = next.catch(() => undefined);
+    return next;
+}
+
+async function showView(tabId: number, message: Partial<Shown>): Promise<void> {
+    const view = message.view ?? null;
+    const setup = message.setup === true;
+    const record = await inTurn(async () => {
+        const current = await tabOf(tabId);
+        if (current?.mode !== 'cloud') return undefined;
+        // The click's own setup, if this is it. Whatever comes later is never the click's.
+        await setTab(tabId, { ...current, setup, clickedAt: undefined });
+        return current;
+    });
+    if (!record) return;
+    await show(tabId, setup ? 'cloud-setup' : 'cloud');
+    if (!view) return closeWindow(tabId);
+    if (record.windowId !== undefined) {
+        const update: WindowUpdate = {
+            type: 'setup.view',
+            tabId,
+            view,
+            seq: Number(message.seq) || 0,
+            setup,
+        };
+        await chrome.runtime.sendMessage(update).catch(() => undefined);
+        return;
+    }
+    // A site that needs setup after a page load never opens a window by itself: the
+    // badge says so and waits for a click. Only the click that turned Tencil on does.
+    const clicked = record.clickedAt !== undefined && Date.now() - record.clickedAt < CLICK_MS;
+    if (setup && clicked) await openWindow(tabId, true);
+}
+
 /** What the relay asks for. It never keeps a token: it asks before every `hello`. */
-async function answer(
-    message: { type?: unknown; url?: unknown; origin?: unknown },
+async function answerRelay(
+    message: { type?: unknown; url?: unknown; origin?: unknown; force?: unknown },
     sender: chrome.runtime.MessageSender,
+    tabId: number,
 ): Promise<unknown> {
     switch (message?.type) {
         case 'cloud.config': {
@@ -163,52 +390,104 @@ async function answer(
                 : { error: titles[refusals[found.state]] };
         }
         case 'cloud.token':
-            return accessToken();
-        case 'cloud.sign-in':
-            return signIn();
-        case 'cloud.sign-out':
-            await signOut();
-            return { ok: true };
+            return accessToken(message.force === true);
         case 'cloud.open':
             return { ok: await openTab(message.url) };
         case 'cloud.linked':
             // The page the relay runs in, not whatever origin it names.
             if (message.origin === originOf(sender.url ?? '')) {
-                await rememberCloud(sender.tab?.id, message.origin as string);
+                await rememberCloud(tabId, message.origin as string);
             }
+            return { ok: true };
+        case 'cloud.view':
+            if (await isCurrent(tabId, sender)) await viewChanged(tabId, message as Partial<Shown>);
+            return { ok: true };
+        case 'cloud.window':
+            if (await isCurrent(tabId, sender)) await openWindow(tabId, false);
             return { ok: true };
     }
     return undefined;
 }
+
+/**
+ * What the user did in a setup window. Signing in, signing out and turning Tencil off
+ * happen here, on that click: the relay runs inside the page's process and is not asked.
+ */
+async function answerWindow(
+    message: Partial<WindowRequest>,
+    sender: chrome.runtime.MessageSender,
+): Promise<unknown> {
+    const tabId = message.tabId;
+    if (typeof tabId !== 'number') return undefined;
+    // In turn: the window can ask before the one that opened it has written its id down.
+    const record = await inTurn(() => tabOf(tabId));
+    if (record?.mode !== 'cloud' || record.windowId !== sender.tab?.windowId) {
+        const closed: WindowHello = { closed: true };
+        return closed;
+    }
+    if (message.type === 'setup.hello') {
+        const shown = (await toRelay(tabId, { type: 'relay.view' })) as Shown | undefined;
+        if (!shown?.view) return { closed: true } satisfies WindowHello;
+        // The site is the tab's, as the browser gave it when Tencil was turned on there.
+        return { origin: record.origin, ...shown } satisfies WindowHello;
+    }
+    const action = message.type === 'setup.act' ? message.action : undefined;
+    if (!action) return undefined;
+    const tell = (action: SetupAction) => toRelay(tabId, { type: 'relay.act', action });
+    switch (action.kind) {
+        case 'off':
+            await turnOff(tabId, record.origin).catch(() => undefined);
+            break;
+        case 'sign-in': {
+            await tell({ kind: 'sign-in' });
+            const answer = await signIn();
+            await tell({ kind: 'signed-in', ok: answer.ok });
+            break;
+        }
+        case 'sign-out':
+            await signOut();
+            await tell({ kind: 'signed-out' });
+            break;
+        default:
+            await tell(action);
+    }
+    return { ok: true };
+}
+
+// The tokens are for the service worker and the setup window. A content script runs in a
+// page's process: it gets a token when it asks for one, and never reads the storage.
+void chrome.storage.local
+    .setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+    .catch(error => console.warn('Tencil could not close its storage to pages', error));
 
 chrome.action.onClicked.addListener(async tab => {
     const origin = tab.url ? originOf(tab.url) : undefined;
     if (tab.id === undefined || !origin) return;
     const tabId = tab.id;
     try {
+        const record = await tabOf(tabId);
+        // Tencil Cloud waits for the user: the click is for that, not for turning it off.
+        // The window has "Turn off Tencil for this site".
+        if (record?.mode === 'cloud' && record.setup) return await openWindow(tabId, true);
         const enabled = (await origins(ENABLED_KEY)).includes(origin);
         const cloud = (await origins(CLOUD_KEY)).includes(origin);
+        // The page's own flag only ever adds to what we know: clearing it turns nothing on.
         const [loaded] = await chrome.scripting.executeScript({
             target: { tabId },
             world: 'MAIN',
             func: isLoaded,
         });
-        if (enabled || cloud || loaded?.result) {
-            await setOrigin(ENABLED_KEY, origin, false);
-            await forgetCloud(origin);
-            await chrome.scripting.executeScript({
-                target: { tabId },
-                world: 'MAIN',
-                func: unload,
-            });
-            return await show(tabId, 'off');
-        }
+        if (record || enabled || cloud || loaded?.result) return await turnOff(tabId, origin);
         if (await daemonRunning()) {
             await rememberLocal(origin);
-            return await loadLocal(tabId);
+            return await loadLocal(tabId, origin);
         }
         // Tencil Cloud switched off is today's "no daemon", the remembered site included.
-        if ((await loadCloud(tabId)) === 'off') await rememberLocal(origin);
+        // So is a page on plain `http` that isn't on this computer.
+        const state = takesCloud(origin) ? await loadCloud(tabId, origin, true) : 'off';
+        if (state !== 'off') return;
+        await show(tabId, 'no-daemon');
+        await rememberLocal(origin);
     } catch (error) {
         console.warn('Tencil could not load into this page', error);
         await show(tabId, 'off');
@@ -217,28 +496,52 @@ chrome.action.onClicked.addListener(async tab => {
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     // A new page starts without the overlay; the badge has to say so too.
-    if (change.status === 'loading') return show(tabId, 'off');
+    if (change.status === 'loading') {
+        await leaveTab(tabId).catch(() => undefined);
+        return show(tabId, 'off');
+    }
     if (change.status !== 'complete' || !tab.url) return;
     const origin = originOf(tab.url);
     if (!origin) return;
     try {
         // A remembered local site waits for its daemon: it never falls back to the cloud.
-        if ((await origins(ENABLED_KEY)).includes(origin)) return await inject(tabId);
+        if ((await origins(ENABLED_KEY)).includes(origin)) return await inject(tabId, origin);
         if (
+            takesCloud(origin) &&
             (await origins(CLOUD_KEY)).includes(origin) &&
             (await chrome.permissions.contains({ origins: [`${origin}/*`] }))
         ) {
-            await loadCloud(tabId);
+            await loadCloud(tabId, origin, false);
         }
     } catch (error) {
         console.warn('Tencil could not load into this page', error);
     }
 });
 
+chrome.tabs.onRemoved.addListener(tabId => void leaveTab(tabId).catch(() => undefined));
+
+// The user closed a setup window: its tab's relay hears it, and may call a change off.
+chrome.windows.onRemoved.addListener(async windowId => {
+    const tabId = await inTurn(async () => {
+        const found = Object.entries(await tabs()).find(([, tab]) => tab.windowId === windowId);
+        if (!found) return undefined;
+        await setTab(Number(found[0]), { ...found[1], windowId: undefined });
+        return Number(found[0]);
+    });
+    if (tabId !== undefined) await toRelay(tabId, { type: 'relay.act', action: { kind: 'close' } });
+});
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    // Only our own relay, in a tab: never another extension or a page.
-    if (sender.id !== chrome.runtime.id || !sender.tab) return;
-    answer(message, sender).then(respond, () => respond(undefined));
+    // Only our own code, in a tab: never another extension or a page.
+    if (sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return;
+    // A setup window is a tab too. What it may ask, a relay may not, and the other way round.
+    const answer = sender.url?.startsWith(SETUP_URL)
+        ? answerWindow(message, sender)
+        : sender.frameId === 0
+          ? answerRelay(message, sender, sender.tab.id)
+          : undefined;
+    if (!answer) return;
+    answer.then(respond, () => respond(undefined));
     return true;
 });
 

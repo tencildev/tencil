@@ -1,56 +1,50 @@
-import type { PanelAction, PanelView } from './relay.ts';
+import type { SetupAction, SetupView } from './relay.ts';
 
 /**
- * The relay's panel: signing in to Tencil Cloud and saying which repository and branch
- * a site is built from. It sits in the page, in a closed shadow root made in the
- * extension's own world, so the page can cover or remove it but not read it: the user's
- * repositories and branches are in here. It only acts on events the browser vouches for
- * (`isTrusted`), so a page can't click through it either.
+ * What the setup window draws: signing in to Tencil Cloud, saying which repository and
+ * branch a site is built from, confirming the link, and signing out. It is a page of the
+ * extension's own, in its own window, so no web page can read it, cover it, restyle it or
+ * click in it. The user's repositories and branches are in here.
  */
 
 const styles = /* css */ `
-/* The page can style the host from outside. Not past this. */
-:host { all: initial !important; }
-* { box-sizing: border-box; }
-.panel {
+:root {
   --surface: #fff; --text: hsl(60 4% 5%); --muted: hsl(105 2% 40%); --line: hsl(90 2% 89%);
   --hover: hsl(120 2% 94%); --accent: hsl(214 67% 51%); --accent-soft: hsl(214 67% 51% / 0.12);
   --accent-text: hsl(214 58% 32%); --error: #d93036; --warn-soft: hsl(38 92% 50% / 0.14);
-  position: fixed; right: 16px; bottom: 16px; z-index: 2147483647;
-  display: flex; flex-direction: column; width: 320px; max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 32px); overflow: hidden; border-radius: 14px;
-  background: var(--surface); color: var(--text); color-scheme: light;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 4px 8px -2px rgba(0, 0, 0, 0.06),
-    0 16px 40px -8px rgba(0, 0, 0, 0.16);
-  /* Only fonts a page can't define: a font of its own would tell it which letters are drawn. */
-  font: 13px/1.5 system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased; overscroll-behavior: contain; user-select: none;
+  color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  .panel {
+  :root {
     --surface: hsl(90 2% 10%); --text: hsl(120 4% 96%); --muted: hsl(105 2% 64%);
     --line: hsl(100 2% 21%); --hover: hsl(90 2% 15%); --accent-soft: hsl(214 67% 51% / 0.2);
     --accent-text: hsl(214 67% 69%); --error: #ff6369; --warn-soft: hsl(38 92% 50% / 0.16);
     color-scheme: dark;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
   }
 }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--surface); color: var(--text);
+  font: 13px/1.5 system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+/* The window can be any size: the head and foot stay, the body scrolls inside itself. */
+.panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 button, input { font: inherit; color: inherit; }
 button { margin: 0; border: 0; background: none; cursor: pointer; }
 button:disabled { cursor: default; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.head {
-  flex: none; display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--line);
-}
+.head { flex: none; display: grid; gap: 2px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .brand { font-size: 12px; font-weight: 600; color: var(--muted); }
-.close {
-  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  border-radius: 7px; color: var(--muted); font-size: 16px; line-height: 1;
+.site { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.site strong { color: var(--text); font-weight: 600; }
+.body {
+  flex: 1; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 16px;
+  overflow-y: auto; overscroll-behavior: contain;
 }
-.close:hover { background: var(--hover); color: var(--text); }
-.body { display: grid; gap: 10px; min-height: 0; padding: 14px; overflow-y: auto; }
-.title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; }
+.body > * { flex: none; }
+.foot { flex: none; padding: 10px 16px; border-top: 1px solid var(--line); }
+.title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .text { margin: 0; overflow-wrap: anywhere; }
 .muted { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .notice {
@@ -58,14 +52,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   font-size: 12px; line-height: 1.4; overflow-wrap: anywhere;
 }
 .error { margin: 0; color: var(--error); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.primary {
-  justify-self: start; padding: 6px 12px; border-radius: 8px; font-weight: 500;
-  background: var(--accent); color: #fff;
-}
-.primary:hover { filter: brightness(1.08); }
-.link {
-  justify-self: start; padding: 0; color: var(--accent-text); font-size: 12px; text-align: left;
-}
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.primary, .secondary { padding: 6px 12px; border-radius: 8px; font-weight: 500; }
+.primary { align-self: flex-start; background: var(--accent); color: #fff; }
+.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.primary:disabled { opacity: 0.6; }
+.secondary { box-shadow: inset 0 0 0 1px var(--line); }
+.secondary:hover:not(:disabled) { background: var(--hover); }
+.secondary:disabled { opacity: 0.5; }
+.link { align-self: flex-start; padding: 0; color: var(--accent-text); font-size: 12px; text-align: left; }
 .link:hover { text-decoration: underline; }
 .search {
   width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; outline: none;
@@ -73,10 +68,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .search::placeholder { color: var(--muted); }
 .search:focus { box-shadow: 0 0 0 1.5px var(--accent); }
-.list {
-  display: grid; gap: 2px; max-height: 196px; padding: 4px; overflow-y: auto;
-  border-radius: 10px; box-shadow: 0 0 0 1px var(--line); overscroll-behavior: contain;
-  scrollbar-width: thin;
+/* Takes the room that is left and scrolls. In a window too small for that, the body does. */
+.body > .list {
+  flex: 0 1 auto; display: grid; align-content: start; gap: 2px; min-height: 76px; padding: 4px;
+  overflow-y: auto; border-radius: 10px; box-shadow: 0 0 0 1px var(--line);
+  overscroll-behavior: contain; scrollbar-width: thin;
 }
 .list .muted { margin: 6px 8px; }
 .row {
@@ -89,7 +85,6 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row:disabled { opacity: 0.5; }
 .row.busy { opacity: 1; }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
-[data-text]::before { content: attr(data-text); }
 .tag {
   flex: none; padding: 0 6px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line);
   color: var(--muted); font-size: 11px; font-weight: 500;
@@ -116,83 +111,73 @@ function el<K extends keyof HTMLElementTagNameMap>(
     return node;
 }
 
-/**
- * Text the page must not learn: repository and branch names, and whatever Tencil Cloud
- * wrote about them. A closed shadow root hides its nodes, not its text: the page can
- * still search the document for a word (`window.find`) or select everything and read the
- * selection. So this text is no text node at all. CSS draws it from an attribute, which
- * the browser neither searches nor selects, and the panel as a whole can't be selected.
- */
-function drawn<K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    className: string,
-    text: string,
-): HTMLElementTagNameMap[K] {
-    const node = el(tag, className);
-    node.dataset.text = text;
-    return node;
-}
-
-/** A page can dispatch events of its own. Only the user's count. */
-function trusted<E extends Event>(run: (event: E) => void): (event: E) => void {
-    return event => {
-        if (event.isTrusted) run(event);
-    };
-}
-
 function button(className: string, label: Children[number], run: () => void): HTMLButtonElement {
     const node = el('button', className, label);
     node.type = 'button';
-    node.addEventListener('click', trusted(run));
+    node.addEventListener('click', run);
     return node;
 }
 
-export interface Panel {
-    /** Draws `view`, or (null) takes the panel off the page. */
-    show(view: PanelView | null): void;
+/**
+ * What the user can do in the window. The service worker signs in and out and turns
+ * Tencil off itself, on these clicks and on nothing a page says; the rest goes to the relay.
+ */
+export type WindowAction =
+    | Exclude<SetupAction, { kind: 'signed-in' | 'signed-out' | 'close' }>
+    | { kind: 'sign-out' }
+    | { kind: 'off' };
+
+/** The tab this window belongs to, as the service worker knows it: never as a page says. */
+export interface Site {
+    /** `https://shop.example` */
+    origin: string;
+    /** `shop.example` */
+    host: string;
 }
 
-export function createPanel(act: (action: PanelAction) => void): Panel {
-    const host = document.createElement('tencil-cloud-panel');
-    const root = host.attachShadow({ mode: 'closed' });
-    // A constructed sheet, not a <style>: the page's `style-src` has no say over it.
+export interface Setup {
+    show(view: SetupView): void;
+}
+
+export function createSetup(
+    parent: HTMLElement,
+    site: Site,
+    act: (action: WindowAction) => void,
+): Setup {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(styles);
-    root.adoptedStyleSheets = [sheet];
-    const body = el('div', 'body');
-    const close = button('close', '×', () => act({ kind: 'close' }));
-    close.setAttribute('aria-label', 'Close');
-    const panel = el(
-        'div',
-        'panel',
-        el('div', 'head', el('span', 'brand', 'Tencil Cloud'), close),
-        body,
+    document.adoptedStyleSheets = [sheet];
+    const body = el('main', 'body');
+    parent.replaceChildren(
+        el(
+            'div',
+            'panel',
+            el(
+                'header',
+                'head',
+                el('span', 'brand', 'Tencil Cloud'),
+                // Always there: the user sees which site every choice in here is about.
+                el('p', 'site', 'This window is for ', el('strong', '', site.origin)),
+            ),
+            body,
+            el(
+                'footer',
+                'foot',
+                button('link', 'Turn off Tencil for this site', () => act({ kind: 'off' })),
+            ),
+        ),
     );
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', 'Tencil Cloud');
-    root.append(panel);
 
     /** What's typed in the search box, kept while the same list is drawn again. */
     let typed = '';
     let typedFor = '';
-    /** What Enter in the search box picks. */
-    let enter: (() => void) | undefined;
-
-    // Keys typed here belong to the panel. The overlay and the page listen on `window`
-    // and see the panel's host, not the field in it, so "c" would start a comment.
-    // Anything that listened before the relay arrived still hears them.
-    const keepKey = (event: KeyboardEvent): void => {
-        if (!event.composedPath().includes(host)) return;
-        event.stopImmediatePropagation();
-        if (!event.isTrusted || event.type !== 'keydown' || event.key !== 'Enter') return;
-        if (root.activeElement instanceof HTMLInputElement) enter?.();
-    };
-    for (const type of ['keydown', 'keyup', 'keypress'] as const) {
-        window.addEventListener(type, keepKey, true);
-    }
 
     /** A search box over a list that `fill` draws again on every keystroke. */
-    function searchable(key: string, placeholder: string, fill: (text: string) => Node[]): Node[] {
+    function searchable(
+        key: string,
+        placeholder: string,
+        fill: (text: string) => { rows: Node[]; enter?: () => void },
+    ): [HTMLInputElement, HTMLDivElement] {
         if (typedFor !== key) typed = '';
         typedFor = key;
         const input = el('input', 'search');
@@ -203,14 +188,20 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
         input.spellcheck = false;
         input.value = typed;
         const list = el('div', 'list');
-        const draw = () => list.replaceChildren(...fill(typed.trim()));
-        input.addEventListener(
-            'input',
-            trusted(() => {
-                typed = input.value;
-                draw();
-            }),
-        );
+        /** What Enter picks: the first row. */
+        let enter: (() => void) | undefined;
+        const draw = () => {
+            const filled = fill(typed.trim());
+            enter = filled.enter;
+            list.replaceChildren(...filled.rows);
+        };
+        input.addEventListener('input', () => {
+            typed = input.value;
+            draw();
+        });
+        input.addEventListener('keydown', event => {
+            if (event.key === 'Enter') enter?.();
+        });
         draw();
         return [input, list];
     }
@@ -222,7 +213,7 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
     ): HTMLButtonElement {
         const node = button(
             `row${options.selected ? ' selected' : ''}${options.busy ? ' busy' : ''}`,
-            drawn('span', 'name', name),
+            el('span', 'name', name),
             run,
         );
         for (const tag of options.tags ?? []) node.append(el('span', 'tag', tag));
@@ -231,7 +222,7 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
         return node;
     }
 
-    function content(view: PanelView): Children {
+    function content(view: SetupView): Children {
         switch (view.step) {
             case 'sign-in': {
                 const signIn = button('primary', 'Sign in with GitHub', () =>
@@ -245,14 +236,14 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                           : (view.text ??
                             'Sign in with GitHub to change this site with Tencil Cloud.');
                 return [
-                    el('h2', 'title', 'Sign in to Tencil Cloud'),
+                    el('h1', 'title', 'Sign in to Tencil Cloud'),
                     el('p', view.state === 'failed' ? 'error' : 'text', text),
                     view.state !== 'waiting' && signIn,
                 ];
             }
             case 'repository': {
-                const title = el('h2', 'title', 'Which repository is this site?');
-                const notice = view.notice && drawn('p', 'notice', view.notice);
+                const title = el('h1', 'title', 'Which repository is this site?');
+                const notice = view.notice && el('p', 'notice', view.notice);
                 const note = view.note && el('p', 'muted', view.note);
                 const install = () => act({ kind: 'install' });
                 if (view.choices.length === 0) {
@@ -281,19 +272,23 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                         const shown = ordered.filter(choice =>
                             choice.title.toLowerCase().includes(text.toLowerCase()),
                         );
-                        enter = shown[0] && !busy ? pick(shown[0].root) : undefined;
-                        if (shown.length === 0) return [el('p', 'muted', 'No repository matches.')];
-                        return shown.map(choice =>
-                            row(
-                                choice.title,
-                                {
-                                    selected: choice.root === view.selected,
-                                    busy: choice.root === view.busy,
-                                    disabled: busy,
-                                },
-                                pick(choice.root),
+                        if (shown.length === 0) {
+                            return { rows: [el('p', 'muted', 'No repository matches.')] };
+                        }
+                        return {
+                            enter: shown[0] && !busy ? pick(shown[0].root) : undefined,
+                            rows: shown.map(choice =>
+                                row(
+                                    choice.title,
+                                    {
+                                        selected: choice.root === view.selected,
+                                        busy: choice.root === view.busy,
+                                        disabled: busy,
+                                    },
+                                    pick(choice.root),
+                                ),
                             ),
-                        );
+                        };
                     }),
                     view.install &&
                         button('link', 'Missing a repository? Add it on GitHub', install),
@@ -306,7 +301,6 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                     button('primary', 'Refresh', () => act({ kind: 'refresh' })),
                 ];
             case 'branch': {
-                const busy = view.busy !== undefined;
                 const ordered = [
                     ...view.branches.filter(branch => branch.name === view.selected),
                     ...view.branches.filter(branch => branch.name !== view.selected),
@@ -324,8 +318,6 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                                 branch.name,
                                 {
                                     selected: branch.name === view.selected,
-                                    busy: branch.name === view.busy,
-                                    disabled: busy,
                                     tags: [
                                         branch.name === view.defaultBranch && 'default',
                                         branch.protected && 'protected',
@@ -340,25 +332,16 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                             text !== '' &&
                             !view.branches.some(branch => branch.name === text) &&
                             (shown.length === 0 || view.truncated);
-                        if (typedName) {
-                            rows.push(
-                                row(
-                                    `Use branch ${text}`,
-                                    { busy: text === view.busy, disabled: busy },
-                                    pick(text),
-                                ),
-                            );
-                        }
+                        if (typedName) rows.push(row(`Use branch ${text}`, {}, pick(text)));
                         const first = shown[0]?.name ?? (typedName ? text : undefined);
-                        enter = first !== undefined && !busy ? pick(first) : undefined;
-                        return rows;
+                        return { rows, enter: first === undefined ? undefined : pick(first) };
                     },
                 );
                 return [
-                    el('h2', 'title', 'Which branch is this site built from?'),
-                    drawn('p', 'muted', view.repo),
+                    el('h1', 'title', 'Which branch is this site built from?'),
+                    el('p', 'muted', view.repo),
                     input,
-                    view.error && drawn('p', 'error', view.error),
+                    view.error && el('p', 'error', view.error),
                     list,
                     view.truncated &&
                         el('p', 'muted', 'Showing 100 branches. Type the name of another one.'),
@@ -366,9 +349,24 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                     button('link', 'Pick another repository', () => act({ kind: 'back' })),
                 ];
             }
+            case 'confirm': {
+                const link = button('primary', view.busy ? el('span', 'spinner') : 'Link', () =>
+                    act({ kind: 'confirm' }),
+                );
+                link.setAttribute('aria-label', 'Link');
+                link.disabled = Boolean(view.busy);
+                const back = button('secondary', 'Back', () => act({ kind: 'back' }));
+                back.disabled = Boolean(view.busy);
+                return [
+                    el('h1', 'title', `Link ${site.origin} to ${view.repo} on ${view.branch}?`),
+                    el('p', 'text', 'Changes arrive as a pull request.'),
+                    view.note && el('p', 'muted', view.note),
+                    el('div', 'actions', link, back),
+                ];
+            }
             case 'error':
                 return [
-                    drawn('p', 'text', view.text),
+                    el('p', 'text', view.text),
                     view.action === 'install' &&
                         button('primary', 'Install on GitHub', () => act({ kind: 'install' })),
                     (view.action === 'retry' || view.action === 'reconnect') &&
@@ -377,24 +375,42 @@ export function createPanel(act: (action: PanelAction) => void): Panel {
                         button('link', 'Pick another repository', () => act({ kind: 'back' })),
                 ];
             case 'linked':
-                return [drawn('p', 'text', view.text), view.note && el('p', 'muted', view.note)];
+                return [
+                    el(
+                        'p',
+                        'text',
+                        `Linked ${site.host} to ${view.repo} on ${view.branch}. Changes arrive as pull requests.`,
+                    ),
+                    view.note && el('p', 'muted', view.note),
+                ];
+            case 'account':
+                return [
+                    el('h1', 'title', `Linked to ${view.repo} on ${view.branch}.`),
+                    el('p', 'text', 'Changes arrive as pull requests.'),
+                    view.login && el('p', 'muted', `Signed in to Tencil Cloud as @${view.login}`),
+                    view.note && el('p', 'muted', view.note),
+                    el(
+                        'div',
+                        'actions',
+                        button('secondary', 'Change', () => act({ kind: 'change' })),
+                        button('secondary', 'Sign out', () => act({ kind: 'sign-out' })),
+                    ),
+                ];
         }
     }
 
+    let step: SetupView['step'] | undefined;
+
     return {
         show(view) {
-            if (!view) {
-                host.remove();
-                return;
-            }
-            const searching = root.activeElement instanceof HTMLInputElement;
-            enter = undefined;
+            const searching = document.activeElement instanceof HTMLInputElement;
             body.replaceChildren(
                 ...content(view).filter(child => child !== false && child !== undefined),
             );
-            // A page can take the host out of its document. It goes back in, last, on top.
-            if (!host.isConnected) document.documentElement.append(host);
             if (searching) body.querySelector('input')?.focus();
+            // A new step starts at its top, in a window too small to show all of it too.
+            if (view.step !== step) body.scrollTop = 0;
+            step = view.step;
         },
     };
 }

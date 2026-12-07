@@ -15,7 +15,6 @@ import type {
 } from '@tencildev/protocol';
 import { forgetToken, relaySetup, signInRequired, storedToken, viewer } from './cloud-auth.ts';
 import { newId } from './id.ts';
-import type { SetupStep } from './relay.ts';
 import { RelaySocket } from './relay-socket.ts';
 
 export type BridgeState = 'connecting' | 'open' | 'closed';
@@ -77,7 +76,7 @@ let pageBuild: BuildInfo | undefined;
 let pageRoot: string | undefined;
 /**
  * The Tencil extension loaded the overlay on a page without a daemon or a build: its
- * relay holds the socket to Tencil Cloud, the token and the sign-in (see `relay.ts`).
+ * relay holds the socket to Tencil Cloud and the token (see `relay.ts`).
  */
 let relay = false;
 let stopComingBack: (() => void) | undefined;
@@ -221,20 +220,20 @@ function open(): void {
     });
     if (relay) {
         ws.addEventListener('setup', event => {
-            setUp((event as MessageEvent<SetupStep | null>).data);
+            setUp((event as MessageEvent<boolean>).data);
         });
     }
 }
 
-/** The relay's panel needs the user for `step`, or (null) it's done. */
-function setUp(step: SetupStep | null): void {
+/** The extension's window needs the user before this page is served, or (false) it's done. */
+function setUp(pending: boolean): void {
     batch(() => {
-        relaySetup.value = step;
-        // An error is the relay's to show; whether Tencil Cloud answers is the socket's to say.
-        if (!step || step === 'error') return;
+        relaySetup.value = pending;
+        if (!pending) return;
         // Like `auth.required` and `project.unknown`: Tencil Cloud answered and waits for the user.
         bridgeState.value = 'open';
-        if (step === 'sign-in') viewer.value = null;
+        // Who that is, if anyone, is the window's to know until the site is linked.
+        viewer.value = null;
     });
 }
 
@@ -245,7 +244,7 @@ function handle(message: ServerMessage): void {
                 bridgeState.value = 'open';
                 originBlocked.value = null;
                 signInRequired.value = null;
-                relaySetup.value = null;
+                relaySetup.value = false;
                 viewer.value = message.viewer ?? null;
                 projectChoices.value = null;
                 // Sent again right after, when this page is a linked site.

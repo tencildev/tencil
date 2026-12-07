@@ -249,13 +249,13 @@ function connectionStatus(): ConnectionStatus {
                 : { label: 'Sign in', run: () => startSignIn(required.signIn) },
         };
     }
-    // Signing in and picking the repository happen in the extension's panel, out of the page's reach.
+    // Signing in and picking the repository happen in a window of the extension's, out of the page's reach.
     if (relaySetup.value) {
         return {
             tone: 'warn',
             title: 'Set up Tencil Cloud',
-            hint: 'Finish setting up Tencil Cloud in the panel.',
-            action: { label: 'Open', run: () => postRelay('up', { kind: 'panel' }) },
+            hint: 'Finish setting up Tencil Cloud in the Tencil window.',
+            action: { label: 'Open', run: () => postRelay('up', { kind: 'window' }) },
         };
     }
     if (projectChoices.value) return { tone: 'warn', title: "Pick this page's project" };

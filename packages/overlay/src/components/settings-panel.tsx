@@ -51,7 +51,9 @@ export function SettingsPanel() {
         { id: 'overview', label: 'Project' },
         AGENT_PAGE,
         { id: 'tools', label: 'Tools' },
-        { id: 'context', label: 'Instructions' },
+        // The extension's relay drops instructions a page sends: a script on the page could
+        // write them as well as the user, and they steer every later run.
+        ...(isRelay() ? [] : [{ id: 'context', label: 'Instructions' } as const]),
     ];
     const browserPages: Page[] = [
         { id: 'appearance', label: 'Appearance' },
@@ -493,13 +495,14 @@ function AccountPage() {
                 type="button"
                 class="hint-action"
                 onClick={() => {
-                    // The extension holds the token: it forgets it and connects again itself.
-                    if (isRelay()) return postRelay('up', { kind: 'sign-out' });
+                    // The extension holds the token, and only its own window signs out: a
+                    // page could post whatever this button does.
+                    if (isRelay()) return postRelay('up', { kind: 'window' });
                     forgetToken(cloudUrl());
                     reconnect();
                 }}
             >
-                Sign out
+                {isRelay() ? 'Sign out…' : 'Sign out'}
             </button>
         </div>
     );

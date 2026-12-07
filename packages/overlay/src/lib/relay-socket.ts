@@ -6,11 +6,11 @@ const CLOSED = 3;
 /**
  * The socket to Tencil Cloud as the overlay sees it in relay mode: the extension's relay
  * holds the real one, and this passes messages to it over `postMessage`. It has the part
- * of `WebSocket` the connection uses, with three differences. The relay connects again
- * on its own (after a sign-in, a sign-out or an expired token), so `open` can fire more
- * than once, even after a `close`. `setup` says the relay's panel needs the user. And
- * `close()` only stops listening: the next socket's `open` replaces the relay's, while
- * closing it there would take the panel away too.
+ * of `WebSocket` the connection uses, with three differences. The relay can be back
+ * before the overlay asks, so `open` can fire more than once, even after a `close`.
+ * `setup` says the extension's window needs the user. And `close()` only stops
+ * listening: the next socket's `open` replaces the relay's, and only the extension
+ * closes the relay.
  */
 export class RelaySocket extends EventTarget {
     readyState = 0;
@@ -31,7 +31,7 @@ export class RelaySocket extends EventTarget {
                 this.dispatchEvent(new Event('close'));
                 return;
             case 'setup':
-                this.dispatchEvent(new MessageEvent('setup', { data: message.step }));
+                this.dispatchEvent(new MessageEvent('setup', { data: message.pending === true }));
                 return;
         }
     };

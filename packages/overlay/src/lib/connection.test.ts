@@ -174,7 +174,7 @@ describe('connection through the extension relay', () => {
         bridgeState.value = 'connecting';
         project.value = null;
         viewer.value = null;
-        relaySetup.value = null;
+        relaySetup.value = false;
         siteLink.value = null;
     });
 
@@ -306,51 +306,46 @@ describe('connection through the extension relay', () => {
         expect(site.kinds()).toEqual(['open', 'send', 'open', 'send']);
     });
 
-    it('blocks pinning while the panel needs the user', () => {
+    it("blocks pinning while the extension's window needs the user", () => {
         connect('http://localhost:4747');
         site.down({ kind: 'open' });
-        site.down({ kind: 'setup', step: 'repository' });
+        site.down({ kind: 'setup', pending: true });
 
-        expect(relaySetup.value).toBe('repository');
+        expect(relaySetup.value).toBe(true);
         expect(pinBlocked.value).toBe('Set up Tencil Cloud to pin');
-        // Tencil Cloud answered: the toolbar says to finish in the panel, not that it's unreachable.
+        // Tencil Cloud answered: the toolbar says to finish in the window, not that it's unreachable.
         expect(bridgeState.value).toBe('open');
 
-        site.down({ kind: 'setup', step: null });
-        expect(relaySetup.value).toBeNull();
+        site.down({ kind: 'setup', pending: false });
+        expect(relaySetup.value).toBe(false);
         expect(pinBlocked.value).toBeNull();
     });
 
     it('is done setting up once the site is ready', () => {
         connect('http://localhost:4747');
         site.down({ kind: 'open' });
-        site.down({ kind: 'setup', step: 'branch' });
+        site.down({ kind: 'setup', pending: true });
         site.server(ready);
 
-        expect(relaySetup.value).toBeNull();
+        expect(relaySetup.value).toBe(false);
         expect(pinBlocked.value).toBeNull();
     });
 
-    it('shows nobody as signed in while the panel asks to sign in', () => {
+    it('shows nobody as signed in while the window needs the user', () => {
         connect('http://localhost:4747');
         site.down({ kind: 'open' });
         site.server(ready);
-        site.down({ kind: 'setup', step: 'sign-in' });
+        site.down({ kind: 'setup', pending: true });
 
         expect(viewer.value).toBeNull();
         expect(pinBlocked.value).toBe('Set up Tencil Cloud to pin');
     });
 
-    it("leaves a closed socket closed when the relay's panel shows an error", () => {
+    it('leaves a closed socket closed: the relay says nothing about setup then', () => {
         connect('http://localhost:4747');
         site.down({ kind: 'close', code: 1006 });
-        site.down({
-            kind: 'setup',
-            step: 'error',
-            text: "Can't reach Tencil Cloud from this page.",
-        });
 
-        expect(relaySetup.value).toBe('error');
+        expect(relaySetup.value).toBe(false);
         expect(bridgeState.value).toBe('closed');
     });
 

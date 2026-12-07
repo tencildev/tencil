@@ -1,14 +1,14 @@
 import { computed, signal } from '@preact/signals';
 import type { CloudSignIn, Viewer } from '@tencildev/protocol';
-import type { SetupStep } from './relay.ts';
 
 /** Set while Tencil Cloud wants a sign-in before it serves this page. */
 export const signInRequired = signal<{ signIn: CloudSignIn; reason?: string } | null>(null);
 /**
- * Set while the extension's panel needs the user before Tencil Cloud serves this page:
- * to sign in, or to say which repository and branch the site is built from.
+ * Set while the extension's window needs the user before Tencil Cloud serves this page:
+ * to sign in, or to say which repository and branch the site is built from. The page
+ * isn't told which.
  */
-export const relaySetup = signal<SetupStep | null>(null);
+export const relaySetup = signal(false);
 /** Who is signed in to Tencil Cloud (null for the local daemon). */
 export const viewer = signal<Viewer | null>(null);
 export const signingIn = signal(false);

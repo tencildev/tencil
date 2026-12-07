@@ -16,25 +16,25 @@ describe('relay channel', () => {
         vi.stubGlobal('location', { origin: 'https://acme.dev' });
 
         postRelay('up', { kind: 'send', data: '{}' });
-        postRelay('down', { kind: 'setup', step: null });
+        postRelay('down', { kind: 'setup', pending: false });
 
         expect(posted).toEqual([
             [{ tencilRelay: 1, dir: 'up', kind: 'send', data: '{}' }, 'https://acme.dev'],
-            [{ tencilRelay: 1, dir: 'down', kind: 'setup', step: null }, 'https://acme.dev'],
+            [{ tencilRelay: 1, dir: 'down', kind: 'setup', pending: false }, 'https://acme.dev'],
         ]);
     });
 
     it('reads only its own messages, from this window, in the direction asked for', () => {
         const page = {};
         vi.stubGlobal('window', page);
-        const up = { tencilRelay: 1, dir: 'up', kind: 'panel' };
+        const up = { tencilRelay: 1, dir: 'up', kind: 'window' };
 
         expect(readRelay(eventFrom(page, up), 'up')).toEqual(up);
         expect(readRelay(eventFrom(page, up), 'down')).toBeUndefined();
         expect(readRelay(eventFrom({}, up), 'up')).toBeUndefined();
         expect(readRelay(eventFrom(page, { ...up, tencilRelay: 2 }), 'up')).toBeUndefined();
         expect(readRelay(eventFrom(page, { ...up, kind: 1 }), 'up')).toBeUndefined();
-        expect(readRelay(eventFrom(page, 'panel'), 'up')).toBeUndefined();
+        expect(readRelay(eventFrom(page, 'window'), 'up')).toBeUndefined();
         expect(readRelay(eventFrom(page, null), 'up')).toBeUndefined();
     });
 });

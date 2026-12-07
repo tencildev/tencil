@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CLOUD = 'https://cloud.tencil.dev';
 const ID = 'abcdefghijklmnopabcdefghijklmnop';
 const LOCAL = 'http://localhost:5173';
 const DEPLOYED = 'https://shop.example';
+const SETUP = `chrome-extension://${ID}/setup.html`;
+/** The document the relay was put into. */
+const DOCUMENT = 'document-1';
 const discovery = {
     clientId: 'client-1',
     authorizeUrl: `${CLOUD}/oauth/authorize`,
@@ -19,6 +23,13 @@ type Listener = (...args: never[]) => unknown;
 function event() {
     const listeners: Listener[] = [];
     return { listeners, addListener: (listener: Listener) => listeners.push(listener) };
+}
+
+interface MadeWindow {
+    url: string;
+    type: string;
+    width: number;
+    height: number;
 }
 
 function area() {
@@ -43,6 +54,19 @@ function fakeChrome() {
         opened: [] as string[],
         removed: [] as string[],
         requested: [] as Array<{ tabId: number; pattern: string }>,
+        /** Who may read `storage.local`, as the service worker set it. */
+        accessLevel: undefined as string | undefined,
+        /** The setup windows that are open, and every one that ever was. */
+        windows: new Map<number, MadeWindow>(),
+        made: [] as MadeWindow[],
+        focused: [] as number[],
+        /** What the service worker told the relay in a tab, and what that answers. */
+        toRelay: [] as Array<{ tabId: number; request: { type: string; action?: unknown } }>,
+        relay: (_request: { type: string }): unknown => undefined,
+        /** What it told its setup windows. */
+        toWindow: [] as unknown[],
+        tabRemoved: event(),
+        windowRemoved: event(),
         local: area(),
         session: area(),
         clicked: event(),
@@ -51,7 +75,12 @@ function fakeChrome() {
         added: event(),
     };
     vi.stubGlobal('chrome', {
-        runtime: { id: ID, onMessage: world.message },
+        runtime: {
+            id: ID,
+            onMessage: world.message,
+            getURL: (path: string) => `chrome-extension://${ID}/${path}`,
+            sendMessage: async (message: unknown) => void world.toWindow.push(message),
+        },
         action: {
             onClicked: world.clicked,
             setBadgeText: async ({ text }: { text: string }) =>
@@ -63,9 +92,43 @@ function fakeChrome() {
         },
         tabs: {
             onUpdated: world.updated,
+            onRemoved: world.tabRemoved,
             create: async ({ url }: { url: string }) => void world.opened.push(url),
+            get: async (tabId: number) => ({ id: tabId, windowId: 1 }),
+            sendMessage: async (tabId: number, request: { type: string }) => {
+                world.toRelay.push({ tabId, request });
+                return world.relay(request);
+            },
         },
-        storage: { local: world.local, session: world.session },
+        windows: {
+            onRemoved: world.windowRemoved,
+            get: async () => ({ left: 100, top: 50, width: 1200, height: 800 }),
+            create: async (details: MadeWindow) => {
+                const id = 100 + world.made.push(details);
+                world.windows.set(id, details);
+                return { id };
+            },
+            update: async (id: number) => {
+                if (!world.windows.has(id)) throw new Error(`No window with id: ${id}.`);
+                world.focused.push(id);
+            },
+            remove: async (id: number) => {
+                if (!world.windows.delete(id)) throw new Error(`No window with id: ${id}.`);
+                // As Chrome does: whoever closes it, the event follows.
+                for (const listener of world.windowRemoved.listeners) {
+                    void (listener as (id: number) => unknown)(id);
+                }
+            },
+        },
+        storage: {
+            local: {
+                ...world.local,
+                setAccessLevel: async ({ accessLevel }: { accessLevel: string }) => {
+                    world.accessLevel = accessLevel;
+                },
+            },
+            session: world.session,
+        },
         scripting: {
             executeScript: async (details: {
                 world: string;
@@ -75,7 +138,12 @@ function fakeChrome() {
                 const what = details.files?.[0] ?? details.func?.name ?? '';
                 if (what === 'isLoaded') return [{ result: world.loaded }];
                 world.injected.push(`${details.world} ${what}`);
-                return [{ result: what === 'loadScript' ? 'loaded' : undefined }];
+                return [
+                    {
+                        result: what === 'loadScript' ? 'loaded' : undefined,
+                        documentId: DOCUMENT,
+                    },
+                ];
             },
         },
         permissions: {
@@ -90,7 +158,13 @@ function fakeChrome() {
             addHostAccessRequest: async (request: { tabId: number; pattern: string }) =>
                 void world.requested.push(request),
         },
-        identity: { getRedirectURL: () => `https://${ID}.chromiumapp.org/` },
+        identity: {
+            getRedirectURL: () => `https://${ID}.chromiumapp.org/`,
+            // The user closes the sign-in window.
+            launchWebAuthFlow: async () => {
+                throw new Error('The user did not approve access.');
+            },
+        },
     });
     return world;
 }
@@ -144,11 +218,50 @@ function ask(message: unknown, url = `${DEPLOYED}/cart`, sender: object = {}): P
             sender: unknown,
             respond: (answer: unknown) => void,
         ) => boolean | undefined;
-        const kept = listener(message, { id: ID, tab: { id: 7 }, url, ...sender }, resolve);
+        const from = { id: ID, tab: { id: 7 }, frameId: 0, documentId: DOCUMENT, url, ...sender };
+        const kept = listener(message, from, resolve);
         // Not ours to answer: the channel closes without one.
         if (!kept) resolve('unanswered');
     });
 }
+
+/** A message as the setup window `windowId` sends it, about tab 7. */
+function fromWindow(
+    message: object,
+    windowId: number | undefined = openWindow(),
+): Promise<unknown> {
+    return ask({ tabId: 7, ...message }, `${SETUP}?tab=7`, {
+        tab: { id: 99, windowId },
+        documentId: 'document-of-the-window',
+    });
+}
+
+/** The one setup window that is open. */
+function openWindow(): number | undefined {
+    return [...chromeWorld.windows.keys()].at(-1);
+}
+
+/** The relay shows something: `setup` when Tencil Cloud waits for the user. */
+function shows(view: object | null, setup: boolean, seq = 1): Promise<unknown> {
+    return ask({ type: 'cloud.view', view, seq, setup });
+}
+
+/** The user closes a setup window with its own close button. */
+async function closedByUser(windowId: number | undefined): Promise<void> {
+    chromeWorld.windows.delete(windowId as number);
+    await (chromeWorld.windowRemoved.listeners[0] as (id: unknown) => Promise<void>)(windowId);
+}
+
+function tabs(): Record<string, { mode: string; origin: string; setup?: boolean }> {
+    return (chromeWorld.session.stored.tencilTabs ?? {}) as never;
+}
+
+const SETUP_BADGE = {
+    text: '...',
+    color: '#3b8dff',
+    title: 'Tencil Cloud needs you to set up this site. Click to continue.',
+};
+const picker = { step: 'repository', choices: [{ root: 'acme/shop', title: 'acme/shop' }] };
 
 beforeEach(() => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
@@ -276,6 +389,69 @@ describe('a click without a daemon', () => {
         expect(chromeWorld.requested).toEqual([]);
     });
 
+    it('takes no answer that signs in somewhere else, or sends anything in the clear', async () => {
+        for (const answer of [
+            { ...discovery, authorizeUrl: 'https://cloud.tencil.dev.evil.example/oauth/authorize' },
+            { ...discovery, authorizeUrl: 'https://evil.example/oauth/authorize' },
+            { ...discovery, tokenUrl: 'https://evil.example/oauth/token' },
+            { ...discovery, tokenUrl: 'http://cloud.tencil.dev/oauth/token' },
+            { ...discovery, tokenUrl: `${CLOUD}:8443/oauth/token` },
+            { ...discovery, runnerUrl: 'http://runner.tencil.dev' },
+            { ...discovery, runnerUrl: 'ws://runner.tencil.dev' },
+            { ...discovery, runnerUrl: 'not a url' },
+            { ...discovery, runnerUrl: undefined },
+        ]) {
+            chromeWorld = fakeChrome();
+            network(false, () => json(200, answer));
+            await boot();
+            await click(`${DEPLOYED}/`);
+
+            expect(chromeWorld.badge.title).toBe("Can't reach Tencil Cloud. Click to try again.");
+            expect(chromeWorld.injected).toEqual([]);
+            expect(await ask({ type: 'cloud.config' })).toEqual({ error: expect.any(String) });
+        }
+    });
+
+    it('takes a runner on a host of its own, and over http on this computer', async () => {
+        for (const runnerUrl of ['https://runner.example', 'http://localhost:4040']) {
+            chromeWorld = fakeChrome();
+            network(false, () => json(200, { ...discovery, runnerUrl }));
+            await boot();
+            await click(`${DEPLOYED}/`);
+
+            expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+            expect(await ask({ type: 'cloud.config' })).toEqual({ runnerUrl });
+        }
+    });
+
+    it('keeps Tencil Cloud off a page on plain http that is not on this computer', async () => {
+        const fetched = network(false);
+        await boot();
+        await click('http://shop.example/');
+
+        // Today's "no daemon": whoever sits on the network could be that page.
+        expect(chromeWorld.badge.title).toContain("Tencil isn't running.");
+        expect(chromeWorld.injected).toEqual([]);
+        expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+
+        // Nor on a page load, for a site an older build remembered.
+        chromeWorld.local.stored.cloudOrigins = ['http://shop.example'];
+        chromeWorld.granted.add('http://shop.example/*');
+        await pageLoaded('http://shop.example/');
+        expect(chromeWorld.injected).toEqual([]);
+    });
+
+    it('asks for no access to http sites, and for no new permission', () => {
+        const manifest = JSON.parse(
+            readFileSync(new URL('../public/manifest.json', import.meta.url), 'utf8'),
+        ) as { permissions: string[]; optional_host_permissions: string[] };
+
+        expect(manifest.optional_host_permissions).toEqual(['https://*/*']);
+        expect(manifest.permissions.sort()).toEqual(
+            ['activeTab', 'identity', 'scripting', 'storage'].sort(),
+        );
+    });
+
     it('asks Tencil Cloud once in 5 minutes', async () => {
         vi.useFakeTimers({ now: new Date('2026-12-07T12:00:00Z') });
         const fetched = network(false);
@@ -307,6 +483,39 @@ describe('a click while Tencil is on', () => {
         });
         // Access to this computer's sites is the manifest's: nothing to hand back.
         expect(chromeWorld.removed).toEqual([]);
+    });
+
+    it('turns Tencil Cloud off whatever the page says about itself', async () => {
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        expect(tabs()).toEqual({ 7: expect.objectContaining({ mode: 'cloud', origin: DEPLOYED }) });
+
+        // The page cleared the flag the overlay keeps (`isLoaded`): it is on all the same,
+        // and the relay is told from here, not through the page.
+        chromeWorld.loaded = false;
+        chromeWorld.injected.length = 0;
+        await click(`${DEPLOYED}/`);
+
+        expect(chromeWorld.toRelay).toEqual([{ tabId: 7, request: { type: 'relay.close' } }]);
+        expect(chromeWorld.injected).toEqual(['MAIN unload']);
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(tabs()).toEqual({});
+
+        // And the next click turns it on again.
+        chromeWorld.injected.length = 0;
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+    });
+
+    it('leaves the relay alone when the daemon was on: there is none', async () => {
+        network(true);
+        await boot();
+        await click(`${LOCAL}/`);
+        await click(`${LOCAL}/`);
+
+        expect(chromeWorld.toRelay).toEqual([]);
+        expect(chromeWorld.injected).toEqual(['MAIN loadScript', 'MAIN unload']);
     });
 
     it('forgets a remembered deployed site and hands back the access to it', async () => {
@@ -417,13 +626,15 @@ describe('remembering a linked site', () => {
 });
 
 describe('what the relay asks', () => {
-    it('answers only its own relay, in a tab', async () => {
+    it('answers only its own relay, in the page of a tab', async () => {
         network(false);
         await boot();
         const config = { type: 'cloud.config' };
 
         expect(await ask(config, undefined, { id: 'another-extension-id' })).toBe('unanswered');
         expect(await ask(config, undefined, { tab: undefined })).toBe('unanswered');
+        // A frame inside the page is not the page.
+        expect(await ask(config, undefined, { frameId: 3 })).toBe('unanswered');
         expect(await ask(config)).toEqual({ runnerUrl: 'https://runner.tencil.dev' });
     });
 
@@ -432,6 +643,13 @@ describe('what the relay asks', () => {
         await boot();
 
         expect(await ask({ type: 'cloud.config' })).toEqual({ error: expect.any(String) });
+    });
+
+    it('closes its storage to content scripts when it starts', async () => {
+        network(false);
+        await boot();
+
+        expect(chromeWorld.accessLevel).toBe('TRUSTED_CONTEXTS');
     });
 
     it('opens GitHub and Tencil Cloud in a tab, and nothing else', async () => {
@@ -482,13 +700,32 @@ describe('signing in, for the relay', () => {
         expect(await ask({ type: 'cloud.token' })).toEqual({ token: 'access-0' });
     });
 
-    it('forgets the tokens on sign-out', async () => {
+    it("signs nobody in or out for a relay: that is the setup window's", async () => {
         network(false);
         chromeWorld.local.stored.tencilCloud = tokens;
         await boot();
+        await click(`${DEPLOYED}/`);
 
-        expect(await ask({ type: 'cloud.sign-out' })).toEqual({ ok: true });
-        expect(chromeWorld.local.stored).toEqual({});
+        expect(await ask({ type: 'cloud.sign-out' })).toBeUndefined();
+        expect(await ask({ type: 'cloud.sign-in' })).toBeUndefined();
+        // Nor when it dresses up as a window.
+        const act = { type: 'setup.act', tabId: 7, action: { kind: 'sign-out' } };
+        expect(await ask(act)).toBeUndefined();
+        expect(chromeWorld.local.stored.tencilCloud).toEqual(tokens);
+    });
+
+    it('asks for a new token when Tencil Cloud refused the old one', async () => {
+        const fetched = network(false);
+        chromeWorld.local.stored.tencilCloud = tokens;
+        await boot();
+
+        // Tencil Cloud can't be asked here: the refused token does not go out again.
+        expect(await ask({ type: 'cloud.token', force: true })).toEqual({
+            token: null,
+            unreachable: true,
+        });
+        expect(fetched).toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+        expect(chromeWorld.local.stored.tencilCloud).toEqual(tokens);
     });
 
     it('says where Tencil Cloud has to send the sign-in back', async () => {
@@ -498,5 +735,300 @@ describe('signing in, for the relay', () => {
         expect(console.info).toHaveBeenCalledWith(
             `Tencil Cloud signs in through https://${ID}.chromiumapp.org/`,
         );
+    });
+});
+
+describe('the setup window', () => {
+    /** Tencil Cloud was turned on with a click, and the relay says setup waits. */
+    const setUp = async () => {
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/cart`);
+        await shows(picker, true);
+    };
+
+    it('opens after the click that turned Tencil Cloud on, as a page of the extension', async () => {
+        await setUp();
+
+        expect(chromeWorld.made).toEqual([
+            {
+                url: `${SETUP}?tab=7`,
+                type: 'popup',
+                focused: true,
+                width: 400,
+                height: 600,
+                // Next to the page it is about.
+                left: 876,
+                top: 122,
+            },
+        ]);
+        expect(chromeWorld.badge).toEqual(SETUP_BADGE);
+    });
+
+    it('is one per tab: what the relay shows next goes to the one that is open', async () => {
+        await setUp();
+        const next = { step: 'branch', repo: 'acme/shop' };
+        await shows(next, true, 2);
+
+        expect(chromeWorld.made).toHaveLength(1);
+        expect(chromeWorld.toWindow).toEqual([
+            { type: 'setup.view', tabId: 7, view: next, seq: 2, setup: true },
+        ]);
+    });
+
+    it('comes forward on a click while setup waits: the click turns nothing off', async () => {
+        await setUp();
+        await click(`${DEPLOYED}/cart`);
+
+        expect(chromeWorld.made).toHaveLength(1);
+        expect(chromeWorld.focused).toEqual([openWindow()]);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+
+        // Closed by the user meanwhile: the click opens it again.
+        await closedByUser(openWindow());
+        await click(`${DEPLOYED}/cart`);
+        expect(chromeWorld.made).toHaveLength(2);
+    });
+
+    it('never opens by itself after a page load: the badge says so and waits', async () => {
+        network(false);
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await pageLoaded(`${DEPLOYED}/cart`);
+        await shows({ step: 'sign-in' }, true);
+
+        expect(chromeWorld.made).toEqual([]);
+        expect(chromeWorld.badge).toEqual(SETUP_BADGE);
+
+        await click(`${DEPLOYED}/cart`);
+        expect(chromeWorld.made).toHaveLength(1);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+    });
+
+    it('does not open for a setup that shows up long after the click, or after another view', async () => {
+        vi.useFakeTimers({ now: new Date('2026-12-07T12:00:00Z') });
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/cart`);
+        vi.advanceTimersByTime(30_000);
+        await shows(picker, true);
+        expect(chromeWorld.made).toEqual([]);
+
+        // The click was for the first thing shown, whatever that was.
+        await click(`${DEPLOYED}/cart`);
+        await closedByUser(openWindow());
+        await shows(null, false, 2);
+        await shows(picker, true, 3);
+        expect(chromeWorld.made).toHaveLength(1);
+        vi.useRealTimers();
+    });
+
+    it('opens for a page now and then, never in a stream, and never a second one', async () => {
+        vi.useFakeTimers({ now: new Date('2026-12-07T12:00:00Z') });
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/cart`);
+        await shows(null, false);
+
+        await Promise.all(Array.from({ length: 20 }, () => ask({ type: 'cloud.window' })));
+        expect(chromeWorld.made).toHaveLength(1);
+
+        // Closed, and asked for again at once: not yet.
+        await closedByUser(openWindow());
+        await ask({ type: 'cloud.window' });
+        vi.advanceTimersByTime(4999);
+        await ask({ type: 'cloud.window' });
+        expect(chromeWorld.made).toHaveLength(1);
+
+        vi.advanceTimersByTime(1);
+        await ask({ type: 'cloud.window' });
+        expect(chromeWorld.made).toHaveLength(2);
+
+        // While one is open a page can only bring it forward, as rarely.
+        await ask({ type: 'cloud.window' });
+        vi.advanceTimersByTime(5000);
+        await ask({ type: 'cloud.window' });
+        expect(chromeWorld.made).toHaveLength(2);
+        expect(chromeWorld.focused).toEqual([openWindow()]);
+        vi.useRealTimers();
+    });
+
+    it('opens for no page Tencil Cloud is not on in', async () => {
+        network(true);
+        await boot();
+        await ask({ type: 'cloud.window' });
+        await shows(picker, true);
+        expect(chromeWorld.made).toEqual([]);
+        expect(chromeWorld.badge).toEqual({});
+
+        // Nor for one the daemon serves.
+        await click(`${LOCAL}/`);
+        await ask({ type: 'cloud.window' }, `${LOCAL}/`);
+        await ask({ type: 'cloud.view', view: picker, seq: 1, setup: true }, `${LOCAL}/`);
+        expect(chromeWorld.made).toEqual([]);
+        expect(chromeWorld.badge.text).toBe('ON');
+    });
+
+    it('hears only the page Tencil Cloud went into: not another site, not an older page', async () => {
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/cart`);
+        const view = { type: 'cloud.view', view: picker, seq: 1, setup: true };
+
+        await ask(view, 'https://other.example/');
+        await ask(view, undefined, { documentId: 'the-page-before-this-one' });
+        await ask({ type: 'cloud.window' }, undefined, { documentId: 'the-page-before-this-one' });
+
+        expect(chromeWorld.made).toEqual([]);
+        expect(chromeWorld.badge.text).toBe('ON');
+    });
+
+    it('closes when setup ends, and the badge says Tencil Cloud is on', async () => {
+        await setUp();
+        const window = openWindow();
+        await shows({ step: 'linked', repo: 'acme/shop', branch: 'main' }, false, 2);
+
+        expect(chromeWorld.windows.has(window as number)).toBe(true);
+        expect(chromeWorld.badge.text).toBe('ON');
+
+        await shows(null, false, 3);
+        expect(chromeWorld.windows.size).toBe(0);
+        // We closed it: the relay is not told the user did.
+        expect(chromeWorld.toRelay).toEqual([]);
+    });
+
+    it('closes with its tab, and when the tab goes to another page', async () => {
+        await setUp();
+        await (chromeWorld.tabRemoved.listeners[0] as (tabId: number) => void)(7);
+        await vi.waitFor(() => expect(chromeWorld.windows.size).toBe(0));
+        expect(tabs()).toEqual({});
+
+        await click(`${DEPLOYED}/cart`);
+        await shows(picker, true);
+        expect(chromeWorld.windows.size).toBe(1);
+        await (
+            chromeWorld.updated.listeners[0] as (
+                tabId: number,
+                change: unknown,
+                tab: unknown,
+            ) => Promise<void>
+        )(7, { status: 'loading' }, { id: 7, url: 'https://other.example/' });
+
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(tabs()).toEqual({});
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+    });
+
+    it('tells the relay when the user closed it', async () => {
+        await setUp();
+        await closedByUser(openWindow());
+
+        expect(chromeWorld.toRelay).toEqual([
+            { tabId: 7, request: { type: 'relay.act', action: { kind: 'close' } } },
+        ]);
+        // Setup still waits: the badge keeps saying so.
+        expect(tabs()[7]).toMatchObject({ setup: true });
+    });
+});
+
+describe('what a setup window asks', () => {
+    const tokens = {
+        cloudUrl: CLOUD,
+        accessToken: 'access-0',
+        accessTokenExpiresAt: Date.now() + 3600_000,
+        refreshToken: 'refresh-0',
+    };
+    const setUp = async () => {
+        network(false);
+        chromeWorld.local.stored.tencilCloud = tokens;
+        await boot();
+        await click(`${DEPLOYED}/cart?step=2`);
+        await shows(picker, true, 4);
+    };
+    const told = () => chromeWorld.toRelay.map(({ request }) => request);
+
+    it('gets what to draw, and the site as the browser named it', async () => {
+        await setUp();
+        chromeWorld.relay = () => ({ view: picker, seq: 4, setup: true });
+
+        expect(await fromWindow({ type: 'setup.hello' })).toEqual({
+            origin: DEPLOYED,
+            view: picker,
+            seq: 4,
+            setup: true,
+        });
+        expect(told()).toEqual([{ type: 'relay.view' }]);
+    });
+
+    it('is told to close when there is nothing to draw', async () => {
+        await setUp();
+
+        expect(await fromWindow({ type: 'setup.hello' })).toEqual({ closed: true });
+    });
+
+    it('answers only the window of that tab', async () => {
+        await setUp();
+        chromeWorld.relay = () => ({ view: picker, seq: 4, setup: true });
+        const closed = { closed: true };
+
+        // Another window of the extension's, or a tab that has none.
+        expect(await fromWindow({ type: 'setup.hello' }, 555)).toEqual(closed);
+        expect(await fromWindow({ type: 'setup.hello', tabId: 8 })).toEqual(closed);
+        expect(await fromWindow({ type: 'setup.act', action: { kind: 'sign-out' } }, 555)).toEqual(
+            closed,
+        );
+        expect(await fromWindow({ type: 'setup.hello', tabId: 'seven' })).toBeUndefined();
+        expect(chromeWorld.local.stored.tencilCloud).toEqual(tokens);
+        expect(told()).toEqual([]);
+    });
+
+    it('passes on what the user picked', async () => {
+        await setUp();
+        const actions = [
+            { kind: 'repository', root: 'acme/shop' },
+            { kind: 'branch', name: 'main' },
+            { kind: 'confirm' },
+        ];
+        for (const action of actions) {
+            expect(await fromWindow({ type: 'setup.act', action })).toEqual({ ok: true });
+        }
+
+        expect(told()).toEqual(actions.map(action => ({ type: 'relay.act', action })));
+        expect(await fromWindow({ type: 'setup.act' })).toBeUndefined();
+        expect(await fromWindow({ type: 'setup.everything' })).toBeUndefined();
+    });
+
+    it('signs in from here, and tells the relay how it went', async () => {
+        await setUp();
+        await fromWindow({ type: 'setup.act', action: { kind: 'sign-in' } });
+
+        expect(told()).toEqual([
+            { type: 'relay.act', action: { kind: 'sign-in' } },
+            { type: 'relay.act', action: { kind: 'signed-in', ok: false } },
+        ]);
+    });
+
+    it('signs out from here: the tokens are gone before the relay hears of it', async () => {
+        await setUp();
+        chromeWorld.relay = () => {
+            expect(chromeWorld.local.stored.tencilCloud).toBeUndefined();
+        };
+        await fromWindow({ type: 'setup.act', action: { kind: 'sign-out' } });
+
+        expect(chromeWorld.local.stored).toEqual({});
+        expect(told()).toEqual([{ type: 'relay.act', action: { kind: 'signed-out' } }]);
+    });
+
+    it('turns Tencil off for the site: the relay, the overlay and the window go', async () => {
+        await setUp();
+        chromeWorld.injected.length = 0;
+        await fromWindow({ type: 'setup.act', action: { kind: 'off' } });
+
+        expect(told()).toEqual([{ type: 'relay.close' }]);
+        expect(chromeWorld.injected).toEqual(['MAIN unload']);
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(tabs()).toEqual({});
     });
 });
