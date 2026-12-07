@@ -28,5 +28,8 @@ if (
         `${cloud.protocol}//${cloud.hostname}/*`,
     ];
 }
+// The store's public key gives an unpacked build the store's id, and with it the
+// sign-in redirect that Tencil Cloud knows. Never set for the store build itself.
+if (process.env.TENCIL_EXTENSION_KEY) manifest.key = process.env.TENCIL_EXTENSION_KEY;
 
 writeFileSync(path, `${JSON.stringify(manifest, null, 4)}\n`);

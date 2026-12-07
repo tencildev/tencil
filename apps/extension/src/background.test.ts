@@ -90,6 +90,7 @@ function fakeChrome() {
             addHostAccessRequest: async (request: { tabId: number; pattern: string }) =>
                 void world.requested.push(request),
         },
+        identity: { getRedirectURL: () => `https://${ID}.chromiumapp.org/` },
     });
     return world;
 }
@@ -150,6 +151,7 @@ function ask(message: unknown, url = `${DEPLOYED}/cart`, sender: object = {}): P
 }
 
 beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     chromeWorld = fakeChrome();
 });
@@ -460,5 +462,41 @@ describe('what the relay asks', () => {
 
         expect(await ask({ type: 'cloud.everything' })).toBeUndefined();
         expect(await ask(null)).toBeUndefined();
+    });
+});
+
+describe('signing in, for the relay', () => {
+    const tokens = {
+        cloudUrl: CLOUD,
+        accessToken: 'access-0',
+        accessTokenExpiresAt: Date.now() + 3600_000,
+        refreshToken: 'refresh-0',
+    };
+
+    it('hands the relay the token, or null when signed out', async () => {
+        network(false);
+        await boot();
+        expect(await ask({ type: 'cloud.token' })).toEqual({ token: null });
+
+        chromeWorld.local.stored.tencilCloud = tokens;
+        expect(await ask({ type: 'cloud.token' })).toEqual({ token: 'access-0' });
+    });
+
+    it('forgets the tokens on sign-out', async () => {
+        network(false);
+        chromeWorld.local.stored.tencilCloud = tokens;
+        await boot();
+
+        expect(await ask({ type: 'cloud.sign-out' })).toEqual({ ok: true });
+        expect(chromeWorld.local.stored).toEqual({});
+    });
+
+    it('says where Tencil Cloud has to send the sign-in back', async () => {
+        network(false);
+        await boot();
+
+        expect(console.info).toHaveBeenCalledWith(
+            `Tencil Cloud signs in through https://${ID}.chromiumapp.org/`,
+        );
     });
 });

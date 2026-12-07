@@ -3,7 +3,7 @@
     "extends": ["//"],
     "tasks": {
         "build": {
-            "env": ["TENCIL_CLOUD_URL"]
+            "env": ["TENCIL_CLOUD_URL", "TENCIL_EXTENSION_KEY"]
         }
     }
 }

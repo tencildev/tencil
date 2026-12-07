@@ -1,3 +1,4 @@
+import { accessToken, signIn, signOut } from './auth.ts';
 import { CLOUD_URL, type Discovery, discover } from './cloud.ts';
 import { isLoopback, originOf } from './origins.ts';
 import { isLoaded, loadScript, markRelay, unload } from './page.ts';
@@ -149,7 +150,7 @@ async function openTab(url: unknown): Promise<boolean> {
     return true;
 }
 
-/** What the relay asks for. */
+/** What the relay asks for. It never keeps a token: it asks before every `hello`. */
 async function answer(
     message: { type?: unknown; url?: unknown; origin?: unknown },
     sender: chrome.runtime.MessageSender,
@@ -161,6 +162,13 @@ async function answer(
                 ? { runnerUrl: found.config.runnerUrl }
                 : { error: titles[refusals[found.state]] };
         }
+        case 'cloud.token':
+            return { token: await accessToken() };
+        case 'cloud.sign-in':
+            return signIn();
+        case 'cloud.sign-out':
+            await signOut();
+            return { ok: true };
         case 'cloud.open':
             return { ok: await openTab(message.url) };
         case 'cloud.linked':
@@ -243,3 +251,6 @@ chrome.permissions.onAdded.addListener(async added => {
         await setOrigin(PENDING_KEY, origin, false, chrome.storage.session);
     }
 });
+
+// Tencil Cloud registers one redirect URI per build of the extension: this one.
+console.info(`Tencil Cloud signs in through ${chrome.identity.getRedirectURL()}`);
