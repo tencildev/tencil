@@ -291,7 +291,9 @@ function PersonMessage({ message, showAuthor }: { message: ThreadMessage; showAu
     );
     if (!author) return bubble;
     return (
-        <div class={`message-group message-group-${message.role}`}>
+        <div
+            class={`message-group message-group-${message.role}${showAuthor ? '' : ' message-group-continued'}`}
+        >
             {showAuthor && (
                 <div class="message-author">
                     <Avatar name={author.name} avatarUrl={author.avatarUrl} />

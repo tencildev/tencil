@@ -514,6 +514,8 @@ kbd {
 .message-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .message-group-user { align-items: flex-end; }
 .message-group-comment { align-items: flex-start; }
+/* The next message by the same person sits under the last one, as close as under the name. */
+.message-group-continued { margin-top: calc(6px - 1.25rem); }
 .message-author {
   display: flex; align-items: center; gap: 6px; padding: 0 4px;
   color: var(--n-600); font-size: 12px; font-weight: 500;
