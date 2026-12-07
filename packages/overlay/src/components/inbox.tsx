@@ -20,7 +20,7 @@ import {
     sortedThreads,
 } from '../lib/state.ts';
 import { AgentIcon } from './agent-icons.tsx';
-import { CheckIcon, CloseIcon } from './icons.tsx';
+import { CheckIcon, CloseIcon, CodeIcon } from './icons.tsx';
 import { pinNumbers, pinVariant } from './pins.tsx';
 
 /** Survives the full reload when jumping to a pin on another page. */
@@ -244,7 +244,7 @@ function InboxItem({ thread }: { thread: Thread }) {
                 <span class={`thread-dot thread-dot-${thread.status}`} />
             )}
             <span class="inbox-item-body">
-                <span class="inbox-item-title">{thread.title}</span>
+                <ThreadTitle thread={thread} />
                 <span class="inbox-item-meta">
                     {!pinned && <span>Not pinned · </span>}
                     {pinned && !samePage && <span>{new URL(thread.pageUrl!).pathname} · </span>}
@@ -311,4 +311,26 @@ export function timeAgo(iso: string): string {
     if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
     if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
     return `${Math.floor(seconds / 86_400)}d ago`;
+}
+
+/**
+ * A pin's title is `<element>: what they said` (the bridge's `titleFor`); the
+ * element shows as the chip the pin's header uses, the rest as text.
+ */
+function ThreadTitle({ thread }: { thread: Thread }) {
+    const context = thread.context;
+    const element = context ? (context.components[0]?.name ?? `<${context.tagName}>`) : undefined;
+    const prefix = `${element}: `;
+    if (!element || !thread.title.startsWith(prefix)) {
+        return <span class="inbox-item-title">{thread.title}</span>;
+    }
+    return (
+        <span class="inbox-item-title inbox-item-title-chip">
+            <span class="chip" title={context?.selector}>
+                <CodeIcon />
+                {element}
+            </span>
+            <span class="inbox-item-title-text">{thread.title.slice(prefix.length)}</span>
+        </span>
+    );
 }

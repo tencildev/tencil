@@ -769,6 +769,9 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .inbox-item.active { background: var(--n-100); }
 .inbox-item-body { display: grid; gap: 2px; min-width: 0; }
 .inbox-item-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox-item-title-chip { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.inbox-item-title-chip .chip { flex: none; max-width: 50%; }
+.inbox-item-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inbox-item-meta { color: var(--n-600); font-size: 12px; }
 .inbox-item-preview { color: var(--n-600); font-size: 12px; line-height: 1.25rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .empty { color: var(--n-500); padding: 24px 10px; text-align: center; margin: 0; }
