@@ -170,7 +170,9 @@ function fakeChrome() {
                 world.injected.push(`${details.world} ${what}`);
                 return [
                     {
-                        result: what === 'loadScript' ? 'loaded' : undefined,
+                        // `present`: the page has an overlay already, so no tag is added.
+                        result:
+                            what === 'loadScript' ? (world.own ? 'present' : 'loaded') : undefined,
                         documentId: world.document,
                     },
                 ];
@@ -332,6 +334,21 @@ describe('a click with a daemon running', () => {
         });
         expect(chromeWorld.local.stored).toEqual({ enabledOrigins: [LOCAL] });
         expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+    });
+
+    it("never takes an overlay of the page's own off: that one was there before the click", async () => {
+        network(true);
+        chromeWorld.own = true;
+        await boot();
+        await click(`${DEPLOYED}/`);
+
+        // As before: the badge says Tencil is on, which it is.
+        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
+        expect(tabs()).toEqual({});
+
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual(['MAIN loadScript', 'MAIN loadScript']);
     });
 
     it('loads into a deployed site for this page only', async () => {

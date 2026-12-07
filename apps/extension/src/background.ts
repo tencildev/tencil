@@ -161,6 +161,9 @@ async function loadLocal(tabId: number, origin: string): Promise<void> {
     if (loaded?.result === 'blocked') {
         await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['overlay.js'] });
     }
+    // The page had Tencil already, its own. On it is, and the badge says so, but the tab is
+    // not kept: as ours, the next click would take the page's own overlay away.
+    if (loaded?.result === 'present') await leaveTab(tabId);
     await show(tabId, 'on');
 }
 
