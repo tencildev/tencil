@@ -49,6 +49,8 @@ function fakeChrome() {
     const world = {
         /** Tencil is on the page already (`isLoaded`). */
         loaded: false,
+        /** The page has an overlay of its own (`hasOverlay`), as a Tencil Cloud preview does. */
+        own: false,
         /** The document the tab shows. Another one once it went to another page. */
         document: DOCUMENT,
         /** Origins the extension may load into on its own. */
@@ -149,6 +151,7 @@ function fakeChrome() {
             }) => {
                 const what = details.files?.[0] ?? details.func?.name ?? '';
                 if (what === 'isLoaded') return [{ result: world.loaded }];
+                if (what === 'hasOverlay') return [{ result: world.own }];
                 if (what === 'isThere') {
                     // A script goes only into a document that is still there.
                     if (details.target.documentIds?.[0] !== world.document) {
@@ -496,6 +499,31 @@ describe('a click without a daemon', () => {
         chromeWorld.granted.add('http://shop.example/*');
         await pageLoaded('http://shop.example/');
         expect(chromeWorld.injected).toEqual([]);
+    });
+
+    it("leaves a page with an overlay of its own alone: that one is not the extension's", async () => {
+        const fetched = network(false);
+        chromeWorld.own = true;
+        await boot();
+        await click(`${DEPLOYED}/`);
+
+        // As before there was a cloud: no relay, no mark, nothing kept about the tab.
+        expect(chromeWorld.injected).toEqual([]);
+        expect(tabs()).toEqual({});
+        expect(chromeWorld.badge.title).toContain("Tencil isn't running.");
+        expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+
+        // And the next click takes nothing off the page.
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual([]);
+        expect(chromeWorld.toRelay).toEqual([]);
+
+        // Nor does a page load of a site that was linked before it got its own overlay.
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await pageLoaded(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual([]);
+        expect(tabs()).toEqual({});
     });
 
     it('asks for no access to http sites, and for no new permission', () => {

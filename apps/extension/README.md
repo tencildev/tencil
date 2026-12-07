@@ -41,6 +41,8 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 - On a site on this computer, anything but a yes from Tencil Cloud (switched off, out of
   reach, a newer protocol) is as it was before there was a cloud: the badge says to start
   the daemon, and the site is remembered, so it loads once the daemon runs.
+- A page that has Tencil already (a preview built for Tencil Cloud brings its own overlay)
+  is left alone: nothing is loaded into it, and the badge shows `!`, as it did before.
 - Cloud mode works on `https` pages and on sites on this computer (`localhost`,
   `127.0.0.1`, `*.localhost`, `[::1]`). On any other `http` page whoever sits on the network
   could be the page, so it shows `!`, as without Tencil Cloud.

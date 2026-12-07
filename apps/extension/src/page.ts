@@ -52,6 +52,11 @@ export function isLoaded(): boolean {
     return Boolean((window as PageWindow).__TENCIL_EXTENSION__);
 }
 
+/** Tencil is on the page, the extension's or the page's own (a Tencil Cloud preview's). */
+export function hasOverlay(): boolean {
+    return Boolean((window as PageWindow).__TENCIL__);
+}
+
 /**
  * Takes the overlay off the page. The relay is not closed from here: the page could
  * swallow that, so the service worker tells the relay itself.

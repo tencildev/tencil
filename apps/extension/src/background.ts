@@ -2,7 +2,7 @@ import { accessToken, signIn, signOut } from './auth.ts';
 import { CLOUD_URL, type Discovery, discover } from './cloud.ts';
 import type { RelayRequest, Shown } from './content.ts';
 import { isLoopback, originOf, takesCloud } from './origins.ts';
-import { isLoaded, isThere, loadScript, markRelay, unload } from './page.ts';
+import { hasOverlay, isLoaded, isThere, loadScript, markRelay, unload } from './page.ts';
 import type { SetupAction } from './relay.ts';
 import type { WindowHello, WindowRequest, WindowUpdate } from './setup.ts';
 
@@ -174,16 +174,22 @@ async function inject(tabId: number, origin: string): Promise<void> {
  * extension's own world, where it holds the socket and gets the token. The overlay is
  * the bundled one, because the store allows no code from elsewhere. `clicked`: the user
  * asked for it just now, so a setup that follows may open its window.
+ *
+ * `present`: the page has an overlay already, its own (a preview built for Tencil Cloud).
+ * Nothing goes in then and the tab is not kept: marked as ours, the next click would take
+ * the page's own overlay away.
  */
 async function loadCloud(
     tabId: number,
     origin: string,
     clicked: boolean,
-): Promise<Discovery['state']> {
+): Promise<Discovery['state'] | 'present'> {
+    const target = { tabId };
+    const [own] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: hasOverlay });
+    if (own?.result) return 'present';
     const { state } = await discover();
     // What the badge says then depends on the site: the caller's to show.
     if (state !== 'ok') return state;
-    const target = { tabId };
     const [relay] = await chrome.scripting.executeScript({
         target,
         world: 'ISOLATED',
@@ -526,7 +532,8 @@ chrome.action.onClicked.addListener(async tab => {
         // A site on this computer is the daemon's first. Whatever keeps Tencil Cloud away
         // (switched off, out of reach, a newer protocol), it is as it was before there was
         // a cloud: start the daemon, and the site is remembered for when it runs.
-        const asBefore = state === 'off' || isLoopback(origin);
+        // So is a page with an overlay of its own: the extension never loaded into one.
+        const asBefore = state === 'off' || state === 'present' || isLoopback(origin);
         await show(tabId, asBefore ? 'no-daemon' : refusals[state]);
         if (asBefore && !cloud) await rememberLocal(origin);
     } catch (error) {
@@ -563,7 +570,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
             (await chrome.permissions.contains({ origins: [`${origin}/*`] }))
         ) {
             const state = await loadCloud(tabId, origin, false);
-            if (state !== 'ok') await show(tabId, refusals[state]);
+            if (state !== 'ok' && state !== 'present') await show(tabId, refusals[state]);
         }
     } catch (error) {
         console.warn('Tencil could not load into this page', error);

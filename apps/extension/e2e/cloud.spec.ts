@@ -531,6 +531,42 @@ test('loads a linked deployed site again on its own, until it is turned off', as
     await expect(overlay(page)).toHaveCount(0);
 });
 
+test('leaves a page that has Tencil already alone, and never takes its overlay away', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    await page.goto(DEPLOYED_SITE);
+    // A preview built for Tencil Cloud brings its own overlay.
+    await page.evaluate(() => {
+        const own = window as unknown as Record<string, unknown>;
+        own.__TENCIL__ = {
+            version: 1,
+            destroy() {
+                own.destroyed = true;
+            },
+        };
+    });
+    const ours = () =>
+        page.evaluate(() => {
+            const own = window as unknown as Record<string, unknown>;
+            return [own.__TENCIL_EXTENSION__, own.__TENCIL_RELAY__, own.destroyed];
+        });
+
+    // Twice: the second click is the one that used to take the page's overlay off.
+    for (let i = 0; i < 2; i++) {
+        await clickTencil(worker, page);
+        await expect
+            .poll(async () => (await badge(worker, page)).title)
+            .toBe("Tencil isn't running. Start it with `tencil start`, then click again.");
+        expect(await ours()).toEqual([undefined, undefined, undefined]);
+    }
+    await expect(overlay(page)).toHaveCount(0);
+    expect(cloud.hellos).toHaveLength(0);
+    expect(setupWindows(context)).toHaveLength(0);
+});
+
 test('leaves a deployed site on plain http alone, like a site without Tencil Cloud', async ({
     page,
     worker,
