@@ -30,6 +30,8 @@ interface MadeWindow {
     type: string;
     width: number;
     height: number;
+    left?: number;
+    top?: number;
 }
 
 function area() {
@@ -58,6 +60,8 @@ function fakeChrome() {
         requested: [] as Array<{ tabId: number; pattern: string }>,
         /** Who may read `storage.local`, as the service worker set it. */
         accessLevel: undefined as string | undefined,
+        /** The browser window hangs over the edge of the screen: Chrome places nothing next to it. */
+        offScreen: false,
         /** The setup windows that are open, and every one that ever was. */
         windows: new Map<number, MadeWindow>(),
         made: [] as MadeWindow[],
@@ -106,6 +110,11 @@ function fakeChrome() {
             onRemoved: world.windowRemoved,
             get: async () => ({ left: 100, top: 50, width: 1200, height: 800 }),
             create: async (details: MadeWindow) => {
+                if (world.offScreen && details.left !== undefined) {
+                    throw new Error(
+                        'Invalid value for bounds. Bounds must be at least 50% within visible screen space.',
+                    );
+                }
                 const id = 100 + world.made.push(details);
                 world.windows.set(id, details);
                 return { id };
@@ -798,6 +807,19 @@ describe('the setup window', () => {
             },
         ]);
         expect(chromeWorld.badge).toEqual(SETUP_BADGE);
+    });
+
+    it('opens where Chrome puts it when the place next to the page is off the screen', async () => {
+        network(false);
+        await boot();
+        chromeWorld.offScreen = true;
+        await click(`${DEPLOYED}/cart`);
+        await shows(picker, true);
+
+        expect(chromeWorld.made).toEqual([
+            { url: `${SETUP}?tab=7`, type: 'popup', focused: true, width: 400, height: 600 },
+        ]);
+        expect(openWindow()).toBeDefined();
     });
 
     it('is one per tab: what the relay shows next goes to the one that is open', async () => {

@@ -280,13 +280,17 @@ function openWindow(tabId: number, user: boolean): Promise<void> {
                       top: parent.top + 72,
                   }
                 : {};
-        const made = await chrome.windows.create({
+        const options: chrome.windows.CreateData = {
             url: `${SETUP_URL}?tab=${tabId}`,
             type: 'popup',
             focused: true,
             ...SETUP_SIZE,
-            ...beside,
-        });
+        };
+        // Chrome refuses a place that is mostly off the screen, where a browser window that
+        // hangs over the screen's edge puts it. Then wherever Chrome opens it: never no window.
+        const made = await chrome.windows
+            .create({ ...options, ...beside })
+            .catch(() => chrome.windows.create(options));
         await setTab(tabId, { ...next, windowId: made?.id });
     });
 }
