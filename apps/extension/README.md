@@ -82,7 +82,9 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   never asked.
 - Turning Tencil off is the extension's: the toolbar button, or "Turn off Tencil for this
   site" in the window. The service worker keeps what is on per tab
-  (`chrome.storage.session`) and tells the relay itself, so a page can't keep it on.
+  (`chrome.storage.session`) and tells the relay itself, so a page can't keep it on. It
+  takes the overlay off first and hands the access to a remembered site back last. An
+  overlay it can't take off anymore hears from the relay that its connection closed.
 - The service worker signs in with `chrome.identity.launchWebAuthFlow` (OAuth with PKCE)
   and keeps the tokens in `chrome.storage.local`, which it closes to content scripts
   (`setAccessLevel`). It refreshes the access token before it runs out, and at once when

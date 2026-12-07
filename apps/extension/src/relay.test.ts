@@ -267,8 +267,13 @@ describe('turning Tencil off', () => {
 
         expect(site.wire().closed).toBe(true);
         expect(site.view()).toBeNull();
+        // An overlay that is still on the page hears it: it never looks connected when it is not.
+        expect(site.down.at(-1)).toEqual({ kind: 'close', code: 1000 });
         const told = site.down.length;
         site.wire().events.close(1000);
+        expect(site.down).toHaveLength(told);
+        // Once: there is no socket left to close.
+        site.relay.close();
         expect(site.down).toHaveLength(told);
 
         // A page can't bring the socket back, nor the window.

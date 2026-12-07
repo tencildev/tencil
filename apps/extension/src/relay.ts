@@ -784,7 +784,11 @@ export function createRelay(host: RelayHost): Relay {
 
         close() {
             off = true;
+            // An overlay that could not be taken off the page hears that its socket is gone:
+            // it never looks connected while nothing it sends goes anywhere.
+            const open = overlayOpen;
             reset();
+            if (open) host.down({ kind: 'close', code: 1000 });
             host.show(null, false);
         },
 

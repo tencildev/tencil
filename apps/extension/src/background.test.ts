@@ -55,6 +55,11 @@ function fakeChrome() {
         document: DOCUMENT,
         /** Origins the extension may load into on its own. */
         granted: new Set([`${LOCAL}/*`]),
+        /**
+         * The tab's site, when nobody clicked the toolbar button in it (no `activeTab`):
+         * a script only goes in while the extension has access to that site.
+         */
+        needsAccess: undefined as string | undefined,
         injected: [] as string[],
         badge: {} as { text?: string; color?: string; title?: string },
         opened: [] as string[],
@@ -150,6 +155,9 @@ function fakeChrome() {
                 func?: { name: string };
             }) => {
                 const what = details.files?.[0] ?? details.func?.name ?? '';
+                if (world.needsAccess && !world.granted.has(world.needsAccess)) {
+                    throw new Error('Cannot access contents of the page.');
+                }
                 if (what === 'isLoaded') return [{ result: world.loaded }];
                 if (what === 'hasOverlay') return [{ result: world.own }];
                 if (what === 'isThere') {
@@ -1323,6 +1331,47 @@ describe('what a setup window asks', () => {
 
         expect(told()).toEqual([{ type: 'relay.close' }]);
         expect(chromeWorld.injected).toEqual(['MAIN unload']);
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(tabs()).toEqual({});
+    });
+
+    it('takes the overlay off a remembered site before it hands the access back', async () => {
+        network(false);
+        chromeWorld.local.stored.tencilCloud = tokens;
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        // The page loaded by itself and nobody clicked the toolbar button in this tab: the
+        // access to the site is all that lets a script into it.
+        chromeWorld.needsAccess = `${DEPLOYED}/*`;
+        await boot();
+        await pageLoaded(`${DEPLOYED}/cart`);
+        // "Sign out…" in the overlay's settings opened the window.
+        await shows({ step: 'account', repo: 'acme/shop', branch: 'main' }, false);
+        await ask({ type: 'cloud.window' });
+        chromeWorld.injected.length = 0;
+
+        await fromWindow({ type: 'setup.act', action: { kind: 'off' } });
+
+        expect(chromeWorld.injected).toEqual(['MAIN unload']);
+        expect(told()).toEqual([{ type: 'relay.close' }]);
+        expect(chromeWorld.removed).toEqual([`${DEPLOYED}/*`]);
+        expect(chromeWorld.local.stored.cloudOrigins).toEqual([]);
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(tabs()).toEqual({});
+    });
+
+    it('still turns Tencil off when the overlay cannot be taken off the page', async () => {
+        await setUp();
+        // Chrome took the access away meanwhile: no script goes into the page anymore.
+        chromeWorld.needsAccess = `${DEPLOYED}/*`;
+        chromeWorld.injected.length = 0;
+        await fromWindow({ type: 'setup.act', action: { kind: 'off' } });
+
+        // The relay is told all the same, and tells the overlay that is left behind.
+        expect(told()).toEqual([{ type: 'relay.close' }]);
+        expect(chromeWorld.injected).toEqual([]);
         expect(chromeWorld.windows.size).toBe(0);
         expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
         expect(tabs()).toEqual({});

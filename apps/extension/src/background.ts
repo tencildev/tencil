@@ -379,12 +379,17 @@ async function isCurrent(tabId: number, sender: chrome.runtime.MessageSender): P
  */
 async function turnOff(tabId: number, origin: string): Promise<void> {
     const record = await tabOf(tabId);
+    // The overlay first, while a script still goes into the page: a tab nobody clicked the
+    // toolbar button in is reached only through the access `forgetCloud` hands back. Where
+    // none goes in anymore, the relay tells the overlay that is left that its socket closed.
+    await chrome.scripting
+        .executeScript({ target: { tabId }, world: 'MAIN', func: unload })
+        .catch(() => undefined);
+    if (record?.mode !== 'local') await toRelay(tabId, { type: 'relay.close' });
     await setOrigin(ENABLED_KEY, origin, false);
     await forgetCloud(origin);
-    if (record?.mode !== 'local') await toRelay(tabId, { type: 'relay.close' });
     await leaveTab(tabId);
     await show(tabId, 'off');
-    await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: unload });
 }
 
 let viewTurn: Promise<unknown> = Promise.resolve();
