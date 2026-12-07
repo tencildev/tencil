@@ -534,15 +534,30 @@ describe('a click without a daemon', () => {
         expect(tabs()).toEqual({});
     });
 
-    it('asks for no access to http sites, and for no new permission', () => {
+    it('asks for what the README says is new, and for no access to http sites', () => {
         const manifest = JSON.parse(
             readFileSync(new URL('../public/manifest.json', import.meta.url), 'utf8'),
-        ) as { permissions: string[]; optional_host_permissions: string[] };
+        ) as {
+            permissions: string[];
+            host_permissions: string[];
+            optional_host_permissions: string[];
+        };
+        /** The published extension: what it had before Tencil Cloud. */
+        const published = {
+            permissions: ['activeTab', 'scripting', 'storage'],
+            hosts: [
+                'http://localhost/*',
+                'http://127.0.0.1/*',
+                'http://*.localhost/*',
+                'https://localhost/*',
+                'https://*.localhost/*',
+            ],
+        };
 
+        expect(manifest.permissions).toEqual([...published.permissions, 'identity']);
+        // A new site in here makes Chrome ask everyone who has the extension to accept it.
+        expect(manifest.host_permissions).toEqual([...published.hosts, `${CLOUD}/*`]);
         expect(manifest.optional_host_permissions).toEqual(['https://*/*']);
-        expect(manifest.permissions.sort()).toEqual(
-            ['activeTab', 'identity', 'scripting', 'storage'].sort(),
-        );
     });
 
     it('asks Tencil Cloud once in 5 minutes', async () => {

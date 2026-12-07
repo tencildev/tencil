@@ -110,8 +110,18 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 - The badge is a blue `ON` in cloud mode, a blue `...` while Tencil Cloud waits for you,
   and `!` when Tencil Cloud can't be reached or needs a newer extension (on a deployed
   site: on this computer `!` always says to start the daemon). A click on `!` asks again.
-- No new permission: the window is opened with `chrome.windows.create`, which needs none.
-  The extension may ask for `https` sites only (`optional_host_permissions`).
+- The setup window needs no permission: it is opened with `chrome.windows.create`. Tencil
+  Cloud as a whole does. Against the published extension (`activeTab`, `scripting`,
+  `storage`, and the sites on this computer) the manifest adds:
+  - `identity`, for the sign-in window (`chrome.identity.launchWebAuthFlow`). Chrome shows
+    no warning for it.
+  - `https://cloud.tencil.dev/*` in `host_permissions`, so the service worker can ask
+    Tencil Cloud whether it takes the extension and get tokens there. It is a new site the
+    extension can reach, so on the update Chrome turns the extension off for everyone who
+    has it, until they accept the new access.
+  - `https://*/*` in `optional_host_permissions`. Nothing comes with it at install or on
+    the update: Chrome asks per site, when you allow a linked site in its extensions menu,
+    and the access goes back when you turn Tencil off there. Never `http` sites.
 - The icons in `public/` are `icon.svg` (the Tencil mark, as on tencil.dev) rendered at 16, 32, 48
   and 128 px (the 128 one with the store's 16 px border).
 
