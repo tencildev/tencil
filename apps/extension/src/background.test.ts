@@ -556,11 +556,120 @@ describe('a click while Tencil is on', () => {
         chromeWorld.local.stored.cloudOrigins = [DEPLOYED, 'https://other.example'];
         chromeWorld.granted.add(`${DEPLOYED}/*`);
         await boot();
+        await pageLoaded(`${DEPLOYED}/`);
+        chromeWorld.injected.length = 0;
         await click(`${DEPLOYED}/`);
 
         expect(chromeWorld.injected).toEqual(['MAIN unload']);
         expect(chromeWorld.local.stored.cloudOrigins).toEqual(['https://other.example']);
         expect(chromeWorld.removed).toEqual([`${DEPLOYED}/*`]);
+    });
+});
+
+describe('a click while Tencil is not on, on a remembered site', () => {
+    const RETRY = "Can't reach Tencil Cloud. Click to try again.";
+
+    it('tries Tencil Cloud again, as the badge says: the site stays remembered', async () => {
+        let down = true;
+        network(false, () => {
+            if (down) throw new TypeError('Failed to fetch');
+            return json(200, discovery);
+        });
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await pageLoaded(`${DEPLOYED}/cart`);
+        expect(chromeWorld.badge.title).toBe(RETRY);
+        expect(tabs()).toEqual({});
+
+        // Still down: the click tried, and turned nothing off.
+        await click(`${DEPLOYED}/cart`);
+        expect(chromeWorld.badge.title).toBe(RETRY);
+        expect(chromeWorld.injected).toEqual([]);
+
+        down = false;
+        await click(`${DEPLOYED}/cart`);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+        expect(chromeWorld.badge.title).toBe(
+            'Tencil Cloud is on for this site. Click to turn it off.',
+        );
+        expect(chromeWorld.local.stored.cloudOrigins).toEqual([DEPLOYED]);
+        expect(chromeWorld.removed).toEqual([]);
+    });
+
+    it('asks Tencil Cloud again after "update the extension" too', async () => {
+        let answer: object = { ...discovery, protocol: 2 };
+        network(false, () => json(200, answer));
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await pageLoaded(`${DEPLOYED}/`);
+        expect(chromeWorld.badge.title).toBe('Update the Tencil extension to use Tencil Cloud.');
+
+        answer = discovery;
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+        expect(chromeWorld.local.stored.cloudOrigins).toEqual([DEPLOYED]);
+    });
+
+    it("stays Tencil Cloud's with a daemon running, as on a page load", async () => {
+        let down = true;
+        network(true, () => {
+            if (down) throw new TypeError('Failed to fetch');
+            return json(200, discovery);
+        });
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await pageLoaded(`${DEPLOYED}/`);
+
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual([]);
+        expect(chromeWorld.badge.title).toBe(RETRY);
+        // Never a daemon's site from here on: that would keep Tencil Cloud off its page loads.
+        expect(chromeWorld.local.stored.enabledOrigins).toBeUndefined();
+
+        down = false;
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+    });
+
+    it('stays remembered while Tencil Cloud is switched off, and not as a site of the daemon', async () => {
+        network(false, () => json(503, { message: 'Not yet.' }));
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await pageLoaded(`${DEPLOYED}/`);
+        await click(`${DEPLOYED}/`);
+
+        expect(chromeWorld.badge.title).toContain("Tencil isn't running.");
+        expect(chromeWorld.local.stored).toEqual({ cloudOrigins: [DEPLOYED] });
+        expect(chromeWorld.removed).toEqual([]);
+    });
+
+    it('loads from the daemon once it runs, as the badge of a local site says', async () => {
+        const daemon = { running: false };
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (input: string) => {
+                if (input === 'http://localhost:4747/tencil.js' && daemon.running) {
+                    return new Response(null, { status: 200 });
+                }
+                throw new TypeError('Failed to fetch');
+            }),
+        );
+        chromeWorld.local.stored.enabledOrigins = [LOCAL];
+        await boot();
+        await pageLoaded(`${LOCAL}/`);
+        expect(chromeWorld.badge.title).toBe(
+            "Tencil isn't running. Start it with `tencil start`, then click again.",
+        );
+
+        daemon.running = true;
+        await click(`${LOCAL}/`);
+        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
+        expect(chromeWorld.local.stored.enabledOrigins).toEqual([LOCAL]);
     });
 });
 

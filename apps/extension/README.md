@@ -28,7 +28,8 @@ Then `chrome://extensions` → Developer mode → Load unpacked → `apps/extens
 - On local dev servers (`localhost`, `127.0.0.1`, `*.localhost`) the site is
   remembered and Tencil loads again on every reload. Other sites get it for the
   current page only.
-- The badge shows `ON`, or `!` when the daemon isn't running.
+- The badge shows `ON`, or `!` when the daemon isn't running. A click on `!` tries again:
+  only a click while Tencil is on turns it off and forgets the site.
 
 Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-view.ts`,
 `src/auth.ts`):

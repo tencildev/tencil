@@ -505,16 +505,19 @@ chrome.action.onClicked.addListener(async tab => {
         // Tencil Cloud waits for the user: the click is for that, not for turning it off.
         // The window has "Turn off Tencil for this site".
         if (record?.mode === 'cloud' && record.setup) return await openWindow(tabId, true);
-        const enabled = (await origins(ENABLED_KEY)).includes(origin);
-        const cloud = (await origins(CLOUD_KEY)).includes(origin);
         // The page's own flag only ever adds to what we know: clearing it turns nothing on.
         const [loaded] = await chrome.scripting.executeScript({
             target: { tabId },
             world: 'MAIN',
             func: isLoaded,
         });
-        if (record || enabled || cloud || loaded?.result) return await turnOff(tabId, origin);
-        if (await daemonRunning()) {
+        // Off only where Tencil is on. A remembered site whose daemon or Tencil Cloud did not
+        // answer when the page loaded has a badge that says "click again": the click tries.
+        if (record || loaded?.result) return await turnOff(tabId, origin);
+        // A site remembered for Tencil Cloud is Tencil Cloud's, daemon or not, as on a page
+        // load. Remembered for the daemon too, its page loads would never reach the cloud.
+        const cloud = (await origins(CLOUD_KEY)).includes(origin);
+        if (!cloud && (await daemonRunning())) {
             await rememberLocal(origin);
             return await loadLocal(tabId, origin);
         }
@@ -523,7 +526,7 @@ chrome.action.onClicked.addListener(async tab => {
         const state = takesCloud(origin) ? await loadCloud(tabId, origin, true) : 'off';
         if (state !== 'off') return;
         await show(tabId, 'no-daemon');
-        await rememberLocal(origin);
+        if (!cloud) await rememberLocal(origin);
     } catch (error) {
         console.warn('Tencil could not load into this page', error);
         await show(tabId, 'off');
