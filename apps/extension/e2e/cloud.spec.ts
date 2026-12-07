@@ -356,6 +356,16 @@ test('opens the window again from the toolbar button and from the overlay', asyn
     await second.close();
     await expect.poll(() => setupWindows(context).length).toBe(0);
 
+    // The status card opens where the hint is: the hint steps aside, and comes back.
+    const hint = overlay(page).locator('.toolbar-hint');
+    await expect(hint).toHaveText('Finish setting up Tencil Cloud in the Tencil window.Open');
+    await status(page).hover();
+    await expect(overlay(page).getByRole('tooltip')).toBeVisible();
+    await expect(hint).toBeHidden();
+    await page.mouse.move(10, 10);
+    await expect(overlay(page).getByRole('tooltip')).toHaveCount(0);
+    await expect(hint).toBeVisible();
+
     // "Open" in the overlay's toolbar: a real click on the page.
     await overlay(page).getByRole('button', { name: 'Open' }).click();
     const third = await setupWindow(context);

@@ -901,6 +901,8 @@ kbd {
   @starting-style { opacity: 0; transform: translateY(-4px) scale(0.97); }
 }
 [data-dragging] .status-card { display: none; }
+/* The card opens where the hint is. One at a time: the hint comes back when the card closes. */
+.toolbar-wrap:has(.status-card) .toolbar-hint { visibility: hidden; }
 .status-card-head { display: flex; align-items: center; gap: 7px; padding-bottom: 9px; margin-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .status-card-head strong { font-size: 13px; font-weight: 600; color: white; }
 .status-card-head .status-card-muted { margin-left: auto; }
