@@ -2,7 +2,7 @@ import { accessToken, signIn, signOut } from './auth.ts';
 import { CLOUD_URL, type Discovery, discover } from './cloud.ts';
 import type { RelayRequest, Shown } from './content.ts';
 import { isLoopback, originOf, takesCloud } from './origins.ts';
-import { isLoaded, loadScript, markRelay, unload } from './page.ts';
+import { isLoaded, isThere, loadScript, markRelay, unload } from './page.ts';
 import type { SetupAction } from './relay.ts';
 import type { WindowHello, WindowRequest, WindowUpdate } from './setup.ts';
 
@@ -301,16 +301,39 @@ function closeWindow(tabId: number): Promise<void> {
     });
 }
 
-/** The tab left its page, or is gone: its window goes with it, and Tencil is off there. */
-function leaveTab(tabId: number): Promise<void> {
+/**
+ * The tab left its page, or is gone: its window goes with it, and Tencil is off there.
+ * `stale`: only if the tab still has that record, not one a click made meanwhile.
+ */
+function leaveTab(tabId: number, stale?: TabRecord): Promise<void> {
     return inTurn(async () => {
         const record = await tabOf(tabId);
-        if (!record) return;
+        if (!record || (stale && record.documentId !== stale.documentId)) return;
         await setTab(tabId, undefined);
         if (record.windowId !== undefined) {
             await chrome.windows.remove(record.windowId).catch(() => undefined);
         }
     });
+}
+
+/**
+ * Whether the page Tencil Cloud went into is still the tab's page. A single-page app
+ * changes its address without leaving its page, and Chrome reports that as a load like
+ * any other: only the document tells the two apart. A script goes into a document that
+ * is there, and into no other.
+ */
+async function stillThere(tabId: number, record: TabRecord): Promise<boolean> {
+    if (record.mode !== 'cloud' || record.documentId === undefined) return false;
+    try {
+        const [found] = await chrome.scripting.executeScript({
+            target: { tabId, documentIds: [record.documentId] },
+            world: 'ISOLATED',
+            func: isThere,
+        });
+        return found?.result === true;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -465,7 +488,12 @@ chrome.action.onClicked.addListener(async tab => {
     if (tab.id === undefined || !origin) return;
     const tabId = tab.id;
     try {
-        const record = await tabOf(tabId);
+        let record = await tabOf(tabId);
+        // A record of a page this tab has left since says nothing about this one.
+        if (record?.documentId !== undefined && !(await stillThere(tabId, record))) {
+            await leaveTab(tabId, record);
+            record = undefined;
+        }
         // Tencil Cloud waits for the user: the click is for that, not for turning it off.
         // The window has "Turn off Tencil for this site".
         if (record?.mode === 'cloud' && record.setup) return await openWindow(tabId, true);
@@ -495,12 +523,22 @@ chrome.action.onClicked.addListener(async tab => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
+    if (change.status !== 'loading' && change.status !== 'complete') return;
+    const record = await tabOf(tabId);
+    // Tencil Cloud stays on while the tab stays in the page it went into, whatever that
+    // page does to its address. With a daemon it is as it always was.
+    if (record && (await stillThere(tabId, record))) return;
     // A new page starts without the overlay; the badge has to say so too.
     if (change.status === 'loading') {
-        await leaveTab(tabId).catch(() => undefined);
+        await leaveTab(tabId, record).catch(() => undefined);
         return show(tabId, 'off');
     }
-    if (change.status !== 'complete' || !tab.url) return;
+    // A load that began in the old page ends in the new one: only now is the old one gone.
+    if (record?.mode === 'cloud') {
+        await leaveTab(tabId, record).catch(() => undefined);
+        await show(tabId, 'off');
+    }
+    if (!tab.url) return;
     const origin = originOf(tab.url);
     if (!origin) return;
     try {

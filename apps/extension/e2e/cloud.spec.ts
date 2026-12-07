@@ -367,12 +367,45 @@ test('opens the window again from the toolbar button and from the overlay', asyn
     expect((await badge(worker, page)).title).toBe('Turn on Tencil for this site');
 });
 
+test('stays on, with its window, when a single-page app changes its address', async ({
+    page,
+    worker,
+    context,
+}) => {
+    await page.goto(`${LOCAL_SITE}/cart`);
+    await clickTencil(worker, page);
+    const setup = await setupWindow(context);
+
+    // No new page: the address changes under the one that is there. Chrome reports a
+    // load all the same.
+    await page.evaluate(() => {
+        history.pushState({}, '', '/cart/step-2?from=cart');
+        location.hash = 'summary';
+    });
+    await page.waitForTimeout(1000);
+
+    expect(setupWindows(context)).toHaveLength(1);
+    expect((await badge(worker, page)).title).toBe(SETUP);
+    await expect(overlay(page)).toHaveCount(1);
+    // What is done in the window still reaches the relay of that page.
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+});
+
 test('closes the window with its tab, and when the tab goes elsewhere', async ({
     page,
     worker,
     context,
 }) => {
     await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    await setupWindow(context);
+    // Another page of the same site is another page: Tencil is not on there.
+    await page.goto(`${LOCAL_SITE}/checkout`);
+    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect(overlay(page)).toHaveCount(0);
+    expect((await badge(worker, page)).title).toBe('Turn on Tencil for this site');
+
     await clickTencil(worker, page);
     await setupWindow(context);
     await page.goto(`http://127.0.0.1:${new URL(LOCAL_SITE).port}/`);

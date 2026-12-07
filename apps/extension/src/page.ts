@@ -43,6 +43,11 @@ export function markRelay(): void {
     page.__TENCIL_RELAY__ = { version: 1 };
 }
 
+/** Runs only in a document that is still there: asking it is how we know it is. */
+export function isThere(): boolean {
+    return true;
+}
+
 export function isLoaded(): boolean {
     return Boolean((window as PageWindow).__TENCIL_EXTENSION__);
 }

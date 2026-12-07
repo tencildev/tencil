@@ -50,8 +50,9 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 - Signing in, picking the repository and the branch, and signing out happen in a window
   of the extension's own (`setup.html`), which a page can neither read, cover nor click.
   The window names the site it is for, as the browser gave it, and asks once more before
-  it links: "Link {site} to {repository} on {branch}?". It closes when setup is done, and
-  with its tab. It opens after your click on the toolbar button. A site that needs setup
+  it links: "Link {site} to {repository} on {branch}?". It closes when setup is done, with
+  its tab, and when the tab goes to another page (a single-page app that only changes its
+  address stays the same page). It opens after your click on the toolbar button. A site that needs setup
   after a reload shows `...` on the badge and waits for a click. The overlay's own buttons
   ("Open", "Change", "Sign out…") live in the page, so the page could press them: they
   open or bring forward that one window, once in 5 seconds at most.

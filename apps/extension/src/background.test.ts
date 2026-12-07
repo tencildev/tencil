@@ -47,6 +47,8 @@ function fakeChrome() {
     const world = {
         /** Tencil is on the page already (`isLoaded`). */
         loaded: false,
+        /** The document the tab shows. Another one once it went to another page. */
+        document: DOCUMENT,
         /** Origins the extension may load into on its own. */
         granted: new Set([`${LOCAL}/*`]),
         injected: [] as string[],
@@ -131,17 +133,25 @@ function fakeChrome() {
         },
         scripting: {
             executeScript: async (details: {
+                target: { documentIds?: string[] };
                 world: string;
                 files?: string[];
                 func?: { name: string };
             }) => {
                 const what = details.files?.[0] ?? details.func?.name ?? '';
                 if (what === 'isLoaded') return [{ result: world.loaded }];
+                if (what === 'isThere') {
+                    // A script goes only into a document that is still there.
+                    if (details.target.documentIds?.[0] !== world.document) {
+                        throw new Error('No document with that id.');
+                    }
+                    return [{ result: true }];
+                }
                 world.injected.push(`${details.world} ${what}`);
                 return [
                     {
                         result: what === 'loadScript' ? 'loaded' : undefined,
-                        documentId: DOCUMENT,
+                        documentId: world.document,
                     },
                 ];
             },
@@ -200,14 +210,18 @@ async function click(url: string, tabId = 7): Promise<void> {
     await (chromeWorld.clicked.listeners[0] as (tab: unknown) => Promise<void>)({ id: tabId, url });
 }
 
-async function pageLoaded(url: string, tabId = 7): Promise<void> {
+async function tabChanged(status: 'loading' | 'complete', url: string, tabId = 7): Promise<void> {
     await (
         chromeWorld.updated.listeners[0] as (
             tabId: number,
             change: unknown,
             tab: unknown,
         ) => Promise<void>
-    )(tabId, { status: 'complete' }, { id: tabId, url });
+    )(tabId, { status }, { id: tabId, url });
+}
+
+function pageLoaded(url: string, tabId = 7): Promise<void> {
+    return tabChanged('complete', url, tabId);
 }
 
 /** A message as the relay in a tab on `url` sends it. `sender` overrides who it comes from. */
@@ -218,7 +232,14 @@ function ask(message: unknown, url = `${DEPLOYED}/cart`, sender: object = {}): P
             sender: unknown,
             respond: (answer: unknown) => void,
         ) => boolean | undefined;
-        const from = { id: ID, tab: { id: 7 }, frameId: 0, documentId: DOCUMENT, url, ...sender };
+        const from = {
+            id: ID,
+            tab: { id: 7 },
+            frameId: 0,
+            documentId: chromeWorld.document,
+            url,
+            ...sender,
+        };
         const kept = listener(message, from, resolve);
         // Not ours to answer: the channel closes without one.
         if (!kept) resolve('unanswered');
@@ -252,7 +273,10 @@ async function closedByUser(windowId: number | undefined): Promise<void> {
     await (chromeWorld.windowRemoved.listeners[0] as (id: unknown) => Promise<void>)(windowId);
 }
 
-function tabs(): Record<string, { mode: string; origin: string; setup?: boolean }> {
+function tabs(): Record<
+    string,
+    { mode: string; origin: string; setup?: boolean; documentId?: string }
+> {
     return (chromeWorld.session.stored.tencilTabs ?? {}) as never;
 }
 
@@ -562,6 +586,17 @@ describe('a page load', () => {
         expect(chromeWorld.injected).toEqual([]);
         expect(chromeWorld.badge.title).toContain("Tencil isn't running.");
         expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+    });
+
+    it('turns the badge off when a load starts with the daemon on, as before', async () => {
+        network(true);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.badge.text).toBe('ON');
+
+        await tabChanged('loading', `${DEPLOYED}/next`);
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(tabs()).toEqual({});
     });
 
     it('does nothing on a site nobody turned Tencil on for', async () => {
@@ -898,26 +933,64 @@ describe('the setup window', () => {
         expect(chromeWorld.toRelay).toEqual([]);
     });
 
-    it('closes with its tab, and when the tab goes to another page', async () => {
+    it('closes with its tab', async () => {
         await setUp();
         await (chromeWorld.tabRemoved.listeners[0] as (tabId: number) => void)(7);
+
         await vi.waitFor(() => expect(chromeWorld.windows.size).toBe(0));
         expect(tabs()).toEqual({});
+    });
 
-        await click(`${DEPLOYED}/cart`);
-        await shows(picker, true);
+    it('closes when the tab goes to another page, on that site or another', async () => {
+        for (const next of [`${DEPLOYED}/checkout`, 'https://other.example/']) {
+            chromeWorld = fakeChrome();
+            await setUp();
+
+            // The load starts in the old page: that one is still there.
+            await tabChanged('loading', next);
+            expect(chromeWorld.windows.size).toBe(1);
+
+            chromeWorld.document = 'document-2';
+            await tabChanged('complete', next);
+            expect(chromeWorld.windows.size).toBe(0);
+            expect(tabs()).toEqual({});
+            expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+            // Nothing is on in the new page: the next click turns Tencil on there.
+            chromeWorld.injected.length = 0;
+            await click(next);
+            expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+        }
+    });
+
+    it('stays, with Tencil Cloud on, when a single-page app changes its address', async () => {
+        await setUp();
+        chromeWorld.injected.length = 0;
+
+        // `history.pushState`: Chrome says "loading" and "complete", in the same document.
+        await tabChanged('loading', `${DEPLOYED}/cart/step-2`);
+        await tabChanged('complete', `${DEPLOYED}/cart/step-2`);
+
         expect(chromeWorld.windows.size).toBe(1);
-        await (
-            chromeWorld.updated.listeners[0] as (
-                tabId: number,
-                change: unknown,
-                tab: unknown,
-            ) => Promise<void>
-        )(7, { status: 'loading' }, { id: 7, url: 'https://other.example/' });
+        expect(chromeWorld.badge).toEqual(SETUP_BADGE);
+        expect(tabs()[7]).toMatchObject({ mode: 'cloud', setup: true });
+        expect(chromeWorld.injected).toEqual([]);
+        // And the relay is still heard.
+        await shows({ step: 'branch', repo: 'acme/shop' }, true, 2);
+        expect(chromeWorld.toWindow).toHaveLength(1);
+    });
+
+    it('takes a click on a page the tab has left for a click on the new page', async () => {
+        await setUp();
+        // The new page is there before Chrome said its load was done.
+        chromeWorld.document = 'document-2';
+        chromeWorld.injected.length = 0;
+        await click(`${DEPLOYED}/checkout`);
 
         expect(chromeWorld.windows.size).toBe(0);
-        expect(tabs()).toEqual({});
-        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+        // The old page's load ending now takes nothing from the new one.
+        await tabChanged('complete', `${DEPLOYED}/checkout`);
+        expect(tabs()[7]).toMatchObject({ mode: 'cloud', documentId: 'document-2' });
     });
 
     it('tells the relay when the user closed it', async () => {
