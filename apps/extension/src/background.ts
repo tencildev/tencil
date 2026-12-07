@@ -181,10 +181,8 @@ async function loadCloud(
     clicked: boolean,
 ): Promise<Discovery['state']> {
     const { state } = await discover();
-    if (state !== 'ok') {
-        await show(tabId, refusals[state]);
-        return state;
-    }
+    // What the badge says then depends on the site: the caller's to show.
+    if (state !== 'ok') return state;
     const target = { tabId };
     const [relay] = await chrome.scripting.executeScript({
         target,
@@ -524,9 +522,13 @@ chrome.action.onClicked.addListener(async tab => {
         // Tencil Cloud switched off is today's "no daemon", the remembered site included.
         // So is a page on plain `http` that isn't on this computer.
         const state = takesCloud(origin) ? await loadCloud(tabId, origin, true) : 'off';
-        if (state !== 'off') return;
-        await show(tabId, 'no-daemon');
-        if (!cloud) await rememberLocal(origin);
+        if (state === 'ok') return;
+        // A site on this computer is the daemon's first. Whatever keeps Tencil Cloud away
+        // (switched off, out of reach, a newer protocol), it is as it was before there was
+        // a cloud: start the daemon, and the site is remembered for when it runs.
+        const asBefore = state === 'off' || isLoopback(origin);
+        await show(tabId, asBefore ? 'no-daemon' : refusals[state]);
+        if (asBefore && !cloud) await rememberLocal(origin);
     } catch (error) {
         console.warn('Tencil could not load into this page', error);
         await show(tabId, 'off');
@@ -560,7 +562,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
             (await origins(CLOUD_KEY)).includes(origin) &&
             (await chrome.permissions.contains({ origins: [`${origin}/*`] }))
         ) {
-            await loadCloud(tabId, origin, false);
+            const state = await loadCloud(tabId, origin, false);
+            if (state !== 'ok') await show(tabId, refusals[state]);
         }
     } catch (error) {
         console.warn('Tencil could not load into this page', error);

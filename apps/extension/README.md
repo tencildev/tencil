@@ -38,6 +38,9 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   then does cloud mode start; otherwise the badge shows `!`, as it did before. The answer
   is used only when its sign-in addresses are on the Tencil Cloud this build was made for
   and every address in it is `https` (or `http` on this computer).
+- On a site on this computer, anything but a yes from Tencil Cloud (switched off, out of
+  reach, a newer protocol) is as it was before there was a cloud: the badge says to start
+  the daemon, and the site is remembered, so it loads once the daemon runs.
 - Cloud mode works on `https` pages and on sites on this computer (`localhost`,
   `127.0.0.1`, `*.localhost`, `[::1]`). On any other `http` page whoever sits on the network
   could be the page, so it shows `!`, as without Tencil Cloud.
@@ -90,7 +93,8 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   into it by itself: Chrome offers "Allow" in its extensions menu. Sites on this computer
   are the daemon's and open in Tencil Cloud for the current page only.
 - The badge is a blue `ON` in cloud mode, a blue `...` while Tencil Cloud waits for you,
-  and `!` when Tencil Cloud can't be reached or needs a newer extension.
+  and `!` when Tencil Cloud can't be reached or needs a newer extension (on a deployed
+  site: on this computer `!` always says to start the daemon). A click on `!` asks again.
 - No new permission: the window is opened with `chrome.windows.create`, which needs none.
   The extension may ask for `https` sites only (`optional_host_permissions`).
 - The icons in `public/` are `icon.svg` (the Tencil mark, as on tencil.dev) rendered at 16, 32, 48

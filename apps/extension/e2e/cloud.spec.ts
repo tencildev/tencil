@@ -579,11 +579,23 @@ test('asks for an update when Tencil Cloud speaks a newer protocol', async ({
     cloud,
 }) => {
     cloud.discovery = 'outdated';
-    await page.goto(LOCAL_SITE);
+    await page.goto(DEPLOYED_SITE);
     await clickTencil(worker, page);
 
     await expect
         .poll(async () => (await badge(worker, page)).title)
         .toBe('Update the Tencil extension to use Tencil Cloud.');
     await expect(overlay(page)).toHaveCount(0);
+
+    // A site on this computer is the daemon's: it is told to start that, as before there
+    // was a cloud, and remembered for when it runs.
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe("Tencil isn't running. Start it with `tencil start`, then click again.");
+    await expect(overlay(page)).toHaveCount(0);
+    await expect
+        .poll(() => worker.evaluate(() => chrome.storage.local.get('enabledOrigins')))
+        .toEqual({ enabledOrigins: [LOCAL_SITE] });
 });

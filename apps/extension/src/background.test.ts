@@ -358,6 +358,30 @@ describe('a click without a daemon', () => {
         expect(chromeWorld.injected).toEqual([]);
     });
 
+    it('says to start the daemon on this computer, whatever keeps Tencil Cloud away', async () => {
+        for (const cloud of [
+            () => {
+                throw new TypeError('Failed to fetch');
+            },
+            () => json(200, { ...discovery, protocol: 2 }),
+            () => json(200, { ...discovery, runnerUrl: 'http://runner.tencil.dev' }),
+        ]) {
+            chromeWorld = fakeChrome();
+            network(false, cloud);
+            await boot();
+            await click(`${LOCAL}/`);
+
+            expect(chromeWorld.injected).toEqual([]);
+            expect(chromeWorld.badge).toEqual({
+                text: '!',
+                color: '#d93025',
+                title: "Tencil isn't running. Start it with `tencil start`, then click again.",
+            });
+            // Remembered, so it loads once the daemon runs: as before there was a cloud.
+            expect(chromeWorld.local.stored).toEqual({ enabledOrigins: [LOCAL] });
+        }
+    });
+
     it('asks for an update when Tencil Cloud speaks another protocol or lacks sites', async () => {
         for (const answer of [
             { ...discovery, protocol: 2 },
@@ -366,7 +390,7 @@ describe('a click without a daemon', () => {
             chromeWorld = fakeChrome();
             network(false, () => json(200, answer));
             await boot();
-            await click(`${LOCAL}/`);
+            await click(`${DEPLOYED}/`);
 
             expect(chromeWorld.badge).toEqual({
                 text: '!',
