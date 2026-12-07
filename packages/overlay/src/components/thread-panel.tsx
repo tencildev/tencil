@@ -16,16 +16,7 @@ import {
 } from '../lib/state.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
-import {
-    CheckIcon,
-    ChevronIcon,
-    CloseIcon,
-    CodeIcon,
-    ExternalIcon,
-    StopIcon,
-    TrashIcon,
-    UndoIcon,
-} from './icons.tsx';
+import { CheckIcon, CloseIcon, CodeIcon, ExternalIcon, TrashIcon, UndoIcon } from './icons.tsx';
 import { Markdown } from './markdown.tsx';
 import { pinNumbers, sendQueued } from './pins.tsx';
 import { PromptInput } from './prompt-input.tsx';

@@ -41,6 +41,7 @@ export const MessageImage = z.object({
     name: z.string().optional(),
 });
 export type MessageImage = z.infer<typeof MessageImage>;
+
 /** Who wrote a message, when the host knows (Tencil Cloud's signed-in viewer). */
 export const MessageAuthor = z.object({
     name: z.string(),
