@@ -10,6 +10,7 @@ import {
     mentionTitle,
 } from '../lib/comments.ts';
 import { images, providerLabel, requestImage, send, threads } from '../lib/connection.ts';
+import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
 import {
@@ -22,7 +23,15 @@ import {
 } from '../lib/state.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
-import { CheckIcon, CloseIcon, CodeIcon, ExternalIcon, TrashIcon, UndoIcon } from './icons.tsx';
+import {
+    CheckIcon,
+    CloseIcon,
+    CodeIcon,
+    ExternalIcon,
+    LinkIcon,
+    TrashIcon,
+    UndoIcon,
+} from './icons.tsx';
 import { Markdown } from './markdown.tsx';
 import { pinNumbers, sendQueued } from './pins.tsx';
 import { PromptInput } from './prompt-input.tsx';
@@ -138,6 +147,27 @@ function QueuedComment({ thread }: { thread: Thread }) {
     );
 }
 
+/** Copies the pin's link, which opens this pin on its page. */
+function CopyLinkButton({ link }: { link: string }) {
+    const [copied, setCopied] = useState(false);
+    return (
+        <button
+            type="button"
+            class="icon-button"
+            title={copied ? 'Copied' : 'Copy link to this pin'}
+            aria-label="Copy link to this pin"
+            onClick={() => {
+                void navigator.clipboard?.writeText(link).then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1_500);
+                });
+            }}
+        >
+            {copied ? <CheckIcon /> : <LinkIcon />}
+        </button>
+    );
+}
+
 function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     const context = thread.context;
     const component = context?.components[0];
@@ -166,6 +196,9 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                 )}
             </div>
             <div class="thread-tools">
+                {thread.pageUrl && thread.status !== 'draft' && (
+                    <CopyLinkButton link={pinLink(thread.pageUrl, thread.id)} />
+                )}
                 {thread.provider.url && (
                     <a
                         class="icon-button"

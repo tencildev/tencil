@@ -7,6 +7,7 @@ import { keepHostPlaced } from './lib/host-placement.ts';
 import { isolateEvents } from './lib/isolate-events.ts';
 import { watchNextIndicator } from './lib/next-devtools.ts';
 import { setHost } from './lib/overlay-host.ts';
+import { takePinFromUrl } from './lib/pin-link.ts';
 import { labels } from './lib/shortcuts.ts';
 import { dockHidden } from './lib/state.ts';
 import { styles } from './styles.ts';
@@ -104,6 +105,7 @@ function mount(bridgeUrl: string, build: BuildInfo | undefined, root: string | u
     const uninstall = installPicker(host);
     const unisolate = isolateEvents(host);
     const unwatchNext = watchNextIndicator();
+    takePinFromUrl();
     render(h(App, {}), container);
     connect(bridgeUrl, build, root);
     if (dockHidden.value)

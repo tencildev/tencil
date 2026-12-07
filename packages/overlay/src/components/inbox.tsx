@@ -10,6 +10,7 @@ import {
     send,
     threads,
 } from '../lib/connection.ts';
+import { PENDING_OPEN_KEY } from '../lib/pin-link.ts';
 import { labels } from '../lib/shortcuts.ts';
 import {
     currentPage,
@@ -24,7 +25,6 @@ import { CheckIcon, CloseIcon, CodeIcon } from './icons.tsx';
 import { pinNumbers, pinVariant } from './pins.tsx';
 
 /** Survives the full reload when jumping to a pin on another page. */
-export const PENDING_OPEN_KEY = 'tencil:open';
 
 type Scope = 'page' | 'all' | 'provider';
 
