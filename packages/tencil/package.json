@@ -75,7 +75,7 @@
         "magic-string": "^1.4.3",
         "oxc-parser": "^0.153.0",
         "picocolors": "^1.1.1",
-        "ws": "^8.22.0",
+        "ws": "^8.23.0",
         "zod": "^4.6.6"
     },
     "peerDependencies": {
