@@ -451,7 +451,7 @@ function StatusLine({ thread, steps }: { thread: Thread; steps?: Toggle }) {
     }
     if (thread.status === 'error') {
         return (
-            <div class="status-line status-error">
+            <div class="status-line status-error status-long">
                 {thread.statusDetail ?? 'Something went wrong'}
             </div>
         );

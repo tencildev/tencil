@@ -493,6 +493,8 @@ kbd {
 .status-queued .stop { margin-left: auto; flex: none; }
 .status-queued .status-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-error { color: var(--error); }
+/* Why a run didn't start can be a few sentences (no credits, with where to get them): the line grows with it. */
+.status-long { height: auto; min-height: 1.25rem; overflow-wrap: anywhere; }
 .status-line a { margin-left: auto; color: var(--n-950); font-weight: 500; }
 .status-line .delivery-commit { margin-left: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .delivery-live { color: var(--n-950); }
