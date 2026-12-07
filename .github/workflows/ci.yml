@@ -60,9 +60,7 @@ jobs:
         if: failure()
         with:
           name: playwright-report
-          path: |
-            apps/playground/playwright-report
-            apps/extension/playwright-report
+          path: apps/playground/playwright-report
           retention-days: 7
 
   package:
