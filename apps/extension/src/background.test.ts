@@ -704,7 +704,7 @@ describe('a click while Tencil is not on, on a remembered site', () => {
         expect(chromeWorld.local.stored.cloudOrigins).toEqual([DEPLOYED]);
     });
 
-    it("stays Tencil Cloud's with a daemon running, as on a page load", async () => {
+    it("stays Tencil Cloud's with a daemon running, which takes the page while the cloud is away", async () => {
         let down = true;
         network(true, () => {
             if (down) throw new TypeError('Failed to fetch');
@@ -715,14 +715,18 @@ describe('a click while Tencil is not on, on a remembered site', () => {
         await boot();
         await pageLoaded(`${DEPLOYED}/`);
 
-        await click(`${DEPLOYED}/`);
-        expect(chromeWorld.injected).toEqual([]);
         expect(chromeWorld.badge.title).toBe(RETRY);
+
+        // Tencil Cloud is asked first. While it does not answer, the daemon takes the page.
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
         // Never a daemon's site from here on: that would keep Tencil Cloud off its page loads.
-        expect(chromeWorld.local.stored.enabledOrigins).toBeUndefined();
+        expect(chromeWorld.local.stored).toEqual({ cloudOrigins: [DEPLOYED] });
 
         down = false;
-        await click(`${DEPLOYED}/`);
+        chromeWorld.injected.length = 0;
+        await pageLoaded(`${DEPLOYED}/`);
         expect(chromeWorld.injected).toEqual(CLOUD_MODE);
     });
 

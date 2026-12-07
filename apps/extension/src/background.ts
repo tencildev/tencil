@@ -564,6 +564,9 @@ chrome.action.onClicked.addListener(async tab => {
         // So is a page on plain `http` that isn't on this computer.
         const state = takesCloud(origin) ? await loadCloud(tabId, origin, true) : 'off';
         if (state === 'ok') return;
+        // Tencil Cloud does not serve its site right now: a daemon that runs takes this
+        // page, so the click is never a dead end. The site stays Tencil Cloud's.
+        if (cloud && (await daemonRunning())) return await loadLocal(tabId, origin);
         // A site on this computer is the daemon's first. Whatever keeps Tencil Cloud away
         // (switched off, out of reach, a newer protocol), it is as it was before there was
         // a cloud: start the daemon, and the site is remembered for when it runs.

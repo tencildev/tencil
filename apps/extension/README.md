@@ -130,7 +130,9 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 Limits: a strict `connect-src` CSP still blocks the overlay's connection to the
 daemon (not the relay's to Tencil Cloud). Sites that aren't on localhost need
 `tencil start --allow-origin <origin>`, and the overlay asks which project they belong
-to. While a daemon runs, a click always uses it: stop it to try Tencil Cloud.
+to. While a daemon runs, a click uses it: stop it to try Tencil Cloud on a new site. A
+site remembered for Tencil Cloud asks Tencil Cloud first, and the daemon takes the page
+when Tencil Cloud does not answer.
 
 ## A Tencil Cloud of your own
 
