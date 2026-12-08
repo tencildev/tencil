@@ -28,6 +28,8 @@ export interface Shown {
 export type RelayRequest =
     | { type: 'relay.view' }
     | { type: 'relay.act'; action: unknown }
+    /** The daemon's overlay loads next: the relay is the second place a comment can go. */
+    | { type: 'relay.side'; known: boolean }
     | { type: 'relay.close' };
 
 /** False once the extension was updated or reloaded under this page. */
@@ -102,6 +104,10 @@ if (installed?.alive()) {
                 return;
             case 'relay.act':
                 relay.act(message.action as Parameters<typeof relay.act>[0]);
+                respond(true);
+                return;
+            case 'relay.side':
+                relay.side(message.known === true);
                 respond(true);
                 return;
             case 'relay.close':

@@ -8,15 +8,21 @@ import type {
 } from '@tencildev/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
+    cloudBlocked,
+    cloudSide,
+    openCloudSide,
     provider,
     providerMachines,
     providerModels,
     providerThreads,
+    type RunSide,
     refreshProviderMachines,
     refreshProviderModels,
     refreshProviderThreads,
     refreshThreadModels,
+    runOn,
     send,
+    setRunOn,
     settings,
     threadModels,
     threadModelsKey,
@@ -29,6 +35,7 @@ import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
+import { postRelay } from '../lib/relay.ts';
 import { captureElement } from '../lib/screenshot.ts';
 import {
     batchAvailable,
@@ -85,8 +92,11 @@ export function Composer() {
     useEffect(() => {
         composerTarget.value = null;
     }, [providerId]);
-    // A batch always starts its own thread.
-    const existing = batchMode.value ? null : composerTarget.value;
+    // Tencil Cloud next to the daemon: this comment runs there, as a pull request.
+    const side = cloudSide.value;
+    const cloud = side !== null && runOn.value === 'cloud';
+    // A batch always starts its own thread, and so does a comment for Tencil Cloud.
+    const existing = batchMode.value || cloud ? null : composerTarget.value;
     // Another thread, or the next comment, starts from what that thread runs on.
     useEffect(() => {
         setThreadModel(null);
@@ -104,18 +114,23 @@ export function Composer() {
     if (!point) return null;
     const size = { width: WIDTH, height };
     const { left, top, origin } = drag.place(popoverPosition(point, size), size);
-    const target = provider.value;
-    const ready = target?.state === 'ready';
-    const batching = batchMode.value;
-    // A continued thread keeps its own machine; only new threads can pick one.
-    const machines = existing || !otherMachines ? undefined : machineChoices(target?.id);
+    const target = cloud ? side.provider : provider.value;
+    const blocked = cloud ? cloudBlocked.value : null;
+    const ready = cloud ? blocked === null : target?.state === 'ready';
+    // The batch is the daemon's: a comment for Tencil Cloud goes out by itself.
+    const batching = !cloud && batchMode.value;
+    // A continued thread keeps its own machine; only new threads can pick one. Tencil
+    // Cloud runs on machines and a model of its own, so there is nothing to pick there.
+    const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
     // Models are this machine's; another machine runs its project's default.
     const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
-    const models = existing
-        ? continuedModelChoices(target?.id, existing.id, threadModel)
-        : elsewhere
-          ? undefined
-          : modelChoices(target?.id);
+    const models = cloud
+        ? undefined
+        : existing
+          ? continuedModelChoices(target?.id, existing.id, threadModel)
+          : elsewhere
+            ? undefined
+            : modelChoices(target?.id);
     // Only a change goes with the comment; the thread otherwise keeps its model.
     const switchTo =
         existing &&
@@ -135,18 +150,22 @@ export function Composer() {
             }
             const id = newId();
             const anchor = { ...pending.anchor, selector: context.selector };
-            const ok = send({
-                type: 'thread.create',
-                id,
-                pageUrl: location.href,
-                prompt,
-                anchor,
-                context,
-                attachments,
-                ...(existing ? { providerThreadId: existing.id } : {}),
-                ...(existing && switchTo ? { model: switchTo } : {}),
-                ...(batching ? { draft: true } : {}),
-            });
+            const runSide: RunSide = cloud ? 'cloud' : 'local';
+            const ok = send(
+                {
+                    type: 'thread.create',
+                    id,
+                    pageUrl: location.href,
+                    prompt,
+                    anchor,
+                    context,
+                    attachments,
+                    ...(existing ? { providerThreadId: existing.id } : {}),
+                    ...(existing && switchTo ? { model: switchTo } : {}),
+                    ...(batching ? { draft: true } : {}),
+                },
+                runSide,
+            );
             if (!ok) return;
             const now = new Date().toISOString();
             const optimistic: Thread = {
@@ -173,7 +192,7 @@ export function Composer() {
                 createdAt: now,
                 updatedAt: now,
             };
-            upsertLocal(optimistic);
+            upsertLocal(optimistic, runSide);
             draft.value = null;
             // Queued: straight on to the next element.
             if (batching) startPicking();
@@ -199,12 +218,19 @@ export function Composer() {
                     <CodeIcon />
                     {pending.label}
                 </span>
-                {target && batching && (
+                {cloud && (
+                    <span class="composer-provider composer-cloud" title="Runs on Tencil Cloud">
+                        <span class="composer-provider-label">
+                            → {side.link ? `Pull request · ${side.link.repo}` : 'Tencil Cloud'}
+                        </span>
+                    </span>
+                )}
+                {!cloud && target && batching && (
                     <span class="composer-provider composer-batch">
                         → Batch · {queuedThreads.value.length} queued
                     </span>
                 )}
-                {target && !batching && (
+                {!cloud && target && !batching && (
                     <button
                         type="button"
                         class={`composer-provider${menu === 'target' ? ' open' : ''}`}
@@ -218,8 +244,17 @@ export function Composer() {
                     </button>
                 )}
             </div>
+            {side && (
+                <RunOnSwitch
+                    on={cloud ? 'cloud' : 'local'}
+                    onPick={next => {
+                        setMenu(null);
+                        setRunOn(next);
+                    }}
+                />
+            )}
             {pending.measuredTo && rulerOn.value && <MeasuredTo pending={pending} />}
-            {menu === 'target' && !batching && (
+            {menu === 'target' && !cloud && !batching && (
                 <TargetMenu
                     onPick={summary => {
                         composerTarget.value = summary;
@@ -249,13 +284,15 @@ export function Composer() {
             )}
             <PromptInput
                 placeholder={
-                    batching
-                        ? 'Add a comment to the batch…'
-                        : !ready
-                          ? 'Waiting for the agent connection…'
-                          : existing
-                            ? 'Continue the thread with this element…'
-                            : 'What should change here?'
+                    cloud
+                        ? (blocked ?? 'What should change here?')
+                        : batching
+                          ? 'Add a comment to the batch…'
+                          : !ready
+                            ? 'Waiting for the agent connection…'
+                            : existing
+                              ? 'Continue the thread with this element…'
+                              : 'What should change here?'
                 }
                 autoFocus
                 busy={busy}
@@ -275,7 +312,7 @@ export function Composer() {
                 >
                     <CameraIcon />
                 </button>
-                {batchAvailable.value && (
+                {!cloud && batchAvailable.value && (
                     <button
                         type="button"
                         class={`toggle${batching ? ' toggle-on' : ''}`}
@@ -321,7 +358,8 @@ export function Composer() {
                     />
                 )}
             </PromptInput>
-            {!ready && target?.detail && <p class="hint">{target.detail}</p>}
+            {cloud && <CloudHint />}
+            {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
             {elsewhere && !batching && (
                 <p class="hint">
                     Runs in this repository on {machines?.current?.label}, with its default model.
@@ -329,6 +367,66 @@ export function Composer() {
                 </p>
             )}
         </div>
+    );
+}
+
+/** Where this comment runs: on this machine, or on Tencil Cloud as a pull request. */
+function RunOnSwitch({ on, onPick }: { on: RunSide; onPick: (side: RunSide) => void }) {
+    const option = (side: RunSide, label: string, title: string) => (
+        <button
+            type="button"
+            class={on === side ? 'active' : ''}
+            aria-pressed={on === side}
+            title={title}
+            onClick={() => onPick(side)}
+        >
+            {label}
+        </button>
+    );
+    return (
+        // biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser.
+        <div class="segmented run-on" role="group" aria-label="Where this comment runs">
+            {option('local', 'This computer', 'The agent on this computer changes your files')}
+            {option('cloud', 'Tencil Cloud', 'Tencil Cloud opens a pull request on GitHub')}
+        </div>
+    );
+}
+
+/** Under the comment box, for Tencil Cloud: where the change ends up, or what is in the way. */
+function CloudHint() {
+    const side = cloudSide.value;
+    if (!side) return null;
+    if (side.state === 'setup') {
+        return (
+            <p class="hint hint-row">
+                Finish setting up Tencil Cloud in the Tencil window.
+                <button
+                    type="button"
+                    class="hint-action"
+                    onClick={() => postRelay('up', { kind: 'window' })}
+                >
+                    Open
+                </button>
+            </p>
+        );
+    }
+    if (side.state === 'closed') {
+        return (
+            <p class="hint hint-row">
+                Can't reach Tencil Cloud. Retrying…
+                <button type="button" class="hint-action" onClick={openCloudSide}>
+                    Retry
+                </button>
+            </p>
+        );
+    }
+    // Anything else in the way is said in the comment box itself.
+    if (side.state !== 'open' || cloudBlocked.value || !side.link) return null;
+    return (
+        <p class="hint hint-plain">
+            Arrives as a pull request into {side.link.branch} of {side.link.repo}. Nothing changes
+            on this computer.
+        </p>
     );
 }
 

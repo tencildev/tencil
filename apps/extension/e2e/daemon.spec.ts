@@ -1,0 +1,221 @@
+import type { BrowserContext, Page } from '@playwright/test';
+import {
+    asPageScript,
+    badge,
+    clickTencil,
+    DEV_SITE,
+    expect,
+    OPEN_SITE,
+    setupWindow,
+    setupWindows,
+    test,
+    untouched,
+} from './browser.ts';
+
+/**
+ * The built extension in a real Chromium, with a daemon on this computer and a fake
+ * Tencil Cloud: the daemon's overlay is on the page, the relay beside it, and each
+ * comment picks where it runs.
+ */
+test.use({ daemon: true });
+
+const overlay = (page: Page) => page.locator('tencil-overlay');
+const connected = (page: Page) => overlay(page).locator('.status-dot.status-ok');
+const composer = (page: Page) => overlay(page).locator('.composer');
+const runOn = (page: Page, name: 'This computer' | 'Tencil Cloud') =>
+    composer(page).getByRole('button', { name, exact: true });
+const row = (setup: Page, name: string) =>
+    setup.locator('.row').filter({ has: setup.locator('.name', { hasText: name }) });
+const ON = 'Tencil is on for this site. Click to turn it off.';
+
+/** Comment mode, and a click on something of the page's: the comment box opens beside it. */
+async function pick(page: Page, text = 'Add to cart'): Promise<void> {
+    await page.keyboard.press('c');
+    // Another element each time: the pin of an earlier comment sits where it was clicked.
+    await page.getByText(text, { exact: true }).click();
+    await expect(composer(page).locator('textarea')).toBeVisible();
+}
+
+async function comment(page: Page, text: string): Promise<void> {
+    const box = composer(page).locator('textarea');
+    await expect(box).toBeEnabled();
+    await box.fill(text);
+    await box.press('Enter');
+}
+
+/** The window that came up by itself: sign in, pick the repository and the branch, confirm. */
+async function link(context: BrowserContext, repo: string, branch: string): Promise<void> {
+    const setup = await setupWindow(context);
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await row(setup, repo).click();
+    await row(setup, branch).click();
+    await setup.getByRole('button', { name: 'Link', exact: true }).click();
+    await expect.poll(() => setupWindows(context).length, { timeout: 8000 }).toBe(0);
+}
+
+const created = (cloud: { received: Array<{ type: string }> }) =>
+    cloud.received.filter(message => message.type === 'thread.create');
+
+test('sends one comment to this computer and the next to Tencil Cloud', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    // Three comments and a setup window: more than one test usually does.
+    test.setTimeout(90_000);
+    await page.goto(DEV_SITE);
+    await clickTencil(worker, page);
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
+
+    // The comment box offers both, and starts on this computer.
+    await pick(page);
+    await expect(runOn(page, 'This computer')).toHaveAttribute('aria-pressed', 'true');
+    await expect(runOn(page, 'Tencil Cloud')).toHaveAttribute('aria-pressed', 'false');
+    // Tencil Cloud has not heard of this site: nobody picked it.
+    expect(cloud.hellos).toHaveLength(0);
+
+    await comment(page, 'Make this button green');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 10_000,
+    });
+    await expect(thread.locator('.side-tag')).toHaveCount(0);
+    expect(cloud.hellos).toHaveLength(0);
+    await page.keyboard.press('Escape');
+
+    // The pick is a press on the page: the relay opens its socket, and the window of the
+    // extension comes up for the setup that follows.
+    await pick(page, 'Storefront');
+    await runOn(page, 'Tencil Cloud').click();
+    await link(context, 'acme/storefront', 'preview');
+    await expect(composer(page)).toContainText('Pull request · acme/storefront');
+    await expect(composer(page)).toContainText('pull request into preview of acme/storefront');
+    // The badge stayed the daemon's all along.
+    expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
+
+    await comment(page, 'Make this button red');
+    await expect.poll(() => created(cloud)).toHaveLength(1);
+    expect(created(cloud)[0]).toMatchObject({ prompt: 'Make this button red' });
+    await expect(thread.locator('.side-tag')).toHaveText('Cloud');
+    await expect(thread.locator('.message-user')).toHaveText('Make this button red');
+    // Both pins are on the page, one of each.
+    await expect(overlay(page).locator('.pin')).toHaveCount(2);
+
+    // Back on this computer, the next comment is the daemon's again.
+    await page.keyboard.press('Escape');
+    await pick(page, 'A page with no Tencil in it.');
+    await runOn(page, 'This computer').click();
+    await comment(page, 'Make this button blue');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 10_000,
+    });
+    expect(created(cloud)).toHaveLength(1);
+});
+
+test('opens no socket to Tencil Cloud for a page that asks without a press', async ({
+    page,
+    worker,
+    cloud,
+}) => {
+    await page.goto(DEV_SITE);
+    await clickTencil(worker, page);
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    await untouched(page);
+
+    // What the overlay posts when Tencil Cloud is picked, from a script, with no click.
+    await asPageScript(
+        page,
+        `window.postMessage({ tencilRelay: 1, dir: 'up', kind: 'open' }, location.origin)`,
+    );
+    await page.waitForTimeout(1500);
+    expect(cloud.hellos).toHaveLength(0);
+    expect(cloud.sockets()).toBe(0);
+});
+
+test('has the pins of both again after a reload, and forgets Tencil Cloud when turned off', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    test.setTimeout(90_000);
+    await page.goto(DEV_SITE);
+    await clickTencil(worker, page);
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    await pick(page);
+    await runOn(page, 'Tencil Cloud').click();
+    await link(context, 'acme/storefront', 'preview');
+    const hellos = cloud.hellos.length;
+
+    // A site on this computer is remembered for the daemon, and now known to Tencil
+    // Cloud too: the overlay asks for its socket by itself, with no press.
+    await page.reload();
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => cloud.hellos.length).toBeGreaterThan(hellos);
+    await pick(page);
+    // The switch is where it was left.
+    await expect(runOn(page, 'Tencil Cloud')).toHaveAttribute('aria-pressed', 'true');
+    await expect(composer(page)).toContainText('Pull request · acme/storefront');
+    await page.keyboard.press('Escape');
+
+    // Off, and on again: Tencil Cloud is not asked until it is picked once more.
+    await clickTencil(worker, page);
+    await expect(overlay(page)).toHaveCount(0);
+    await expect.poll(() => cloud.sockets()).toBe(0);
+    // The badge is the last thing turning off does: a click before it would turn off twice.
+    await expect.poll(async () => (await badge(worker, page)).text).toBe('');
+    const before = cloud.hellos.length;
+    await clickTencil(worker, page);
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    await pick(page);
+    await expect(runOn(page, 'This computer')).toHaveAttribute('aria-pressed', 'true');
+    expect(cloud.hellos).toHaveLength(before);
+});
+
+test('gives a linked deployed site both, and starts it on Tencil Cloud', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    test.setTimeout(90_000);
+    const status = overlay(page).locator('.status-button');
+    await page.goto(OPEN_SITE);
+    await clickTencil(worker, page);
+    // The daemon is there, and does not know this site: that is what the toolbar says
+    // while comments go to this computer.
+    await expect(status).toHaveAttribute('aria-label', /Site not allowed yet/, {
+        timeout: 15_000,
+    });
+    await pick(page);
+    await runOn(page, 'Tencil Cloud').click();
+    await link(context, 'acme/storefront', 'preview');
+    await expect(status).toHaveAttribute('aria-label', /Tencil Cloud$/);
+    await page.keyboard.press('Escape');
+
+    // As a site linked while no daemon ran: the switch was never touched there.
+    await page.evaluate(() => localStorage.removeItem('tencil:run-on'));
+    const hellos = cloud.hellos.length;
+    cloud.received.length = 0;
+
+    // Remembered for Tencil Cloud, its page loads get both while a daemon runs: the
+    // daemon's overlay, and Tencil Cloud beside it, asked at once.
+    await page.reload();
+    await expect(status).toHaveAttribute('aria-label', /Tencil Cloud$/, { timeout: 15_000 });
+    await expect(connected(page)).toBeVisible();
+    expect(cloud.hellos.length).toBeGreaterThan(hellos);
+    expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
+
+    await pick(page);
+    await expect(runOn(page, 'Tencil Cloud')).toHaveAttribute('aria-pressed', 'true');
+    await comment(page, 'Make this button red');
+    await expect.poll(() => created(cloud)).toHaveLength(1);
+
+    // And the daemon is a switch away, with what it has to say about this site.
+    await page.keyboard.press('Escape');
+    await pick(page, 'Storefront');
+    await runOn(page, 'This computer').click();
+    await expect(status).toHaveAttribute('aria-label', /Site not allowed yet/);
+});

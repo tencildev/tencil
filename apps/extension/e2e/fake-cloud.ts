@@ -272,15 +272,17 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
 /**
  * A site that was never built for Tencil, behind a policy that lets it connect nowhere
  * and takes no inline styles. With `tls` it is served over `https`, as a deployed site is.
+ * `open`: without that policy, as a dev server is, so the daemon's overlay can connect.
  */
 export async function startSite(
     port: number,
     tls?: { key: Buffer; cert: Buffer },
+    open = false,
 ): Promise<{ close(): Promise<void> }> {
     const serve = (_request: IncomingMessage, response: ServerResponse) => {
         response.writeHead(200, {
             'content-type': 'text/html',
-            'content-security-policy': "connect-src 'none'; style-src 'self'",
+            ...(!open && { 'content-security-policy': "connect-src 'none'; style-src 'self'" }),
         });
         response.end(`<!doctype html>
 <title>A deployed site</title>

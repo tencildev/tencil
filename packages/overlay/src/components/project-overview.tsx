@@ -1,6 +1,7 @@
 import type { ProjectSource } from '@tencildev/protocol';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
+    cloudSide,
     isCloud,
     isRelay,
     project,
@@ -21,6 +22,8 @@ const LTR = '\u200e';
 export function ProjectOverview() {
     const source = projectSource.value;
     const link = siteLink.value;
+    // Tencil Cloud next to the daemon: what this site is linked to there, under the daemon's.
+    const cloudLink = cloudSide.value?.link;
     return (
         <div class="settings-section overview">
             {link && isRelay() ? (
@@ -30,6 +33,7 @@ export function ProjectOverview() {
             ) : (
                 <p class="settings-help">Pins on this page go to this project.</p>
             )}
+            {cloudLink && <SiteLink repo={cloudLink.repo} branch={cloudLink.branch} beside />}
         </div>
     );
 }
@@ -37,14 +41,19 @@ export function ProjectOverview() {
 /**
  * A page without a build: the repository and branch the user linked this site to on
  * Tencil Cloud. Changing it happens in the extension's window, out of the page's reach.
+ * `beside`: next to a daemon, where only the comments sent to Tencil Cloud go there.
  */
-function SiteLink({ repo, branch }: { repo: string; branch: string }) {
+function SiteLink({ repo, branch, beside }: { repo: string; branch: string; beside?: boolean }) {
     return (
         <div class="overview-block">
             <p class="settings-label site-link">
-                Linked to {repo} on {branch}.
+                {beside ? 'Tencil Cloud: linked' : 'Linked'} to {repo} on {branch}.
             </p>
-            <p class="settings-help">Changes arrive as pull requests.</p>
+            <p class="settings-help">
+                {beside
+                    ? 'Comments you send to Tencil Cloud arrive as pull requests.'
+                    : 'Changes arrive as pull requests.'}
+            </p>
             {isLoopbackHost(location.hostname) && <p class="settings-help">{LOOPBACK_NOTE}</p>}
             <span class="detection-actions">
                 <button

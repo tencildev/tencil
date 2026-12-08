@@ -14,6 +14,7 @@
         "@playwright/test": "^1.64.0",
         "@tencildev/overlay": "workspace:*",
         "@tencildev/protocol": "workspace:*",
+        "@tencildev/testing": "workspace:*",
         "@tencildev/tsconfig": "workspace:*",
         "@types/chrome": "^0.1.0",
         "@types/ws": "^8.18.2",

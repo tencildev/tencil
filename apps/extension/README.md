@@ -7,7 +7,9 @@ again to turn it off.
 With a daemon on this machine (`tencil start`) the overlay talks to it, as it always
 did. Without one, the extension reaches [Tencil Cloud](https://cloud.tencil.dev): you
 sign in, say once which repository and branch the site is built from, and changes
-arrive as pull requests.
+arrive as pull requests. With a daemon you have both: the comment box has a switch, "This
+computer" or "Tencil Cloud", so one comment changes the files on your machine and the
+next one arrives as a pull request.
 
 ## Try it
 
@@ -30,6 +32,43 @@ Then `chrome://extensions` → Developer mode → Load unpacked → `apps/extens
   current page only.
 - The badge shows `ON`, or `!` when the daemon isn't running. A click on `!` tries again:
   only a click while Tencil is on turns it off and forgets the site.
+
+With a daemon, Tencil Cloud is a switch away:
+
+- Before the daemon's script, the click puts the relay (`relay.js`, see below) on the
+  page too, in the extension's own world, and tells the page it is there
+  (`window.__TENCIL_CLOUD__`). The overlay stays the daemon's, with its socket to the
+  daemon: the relay is the second place a comment can go. Not on plain `http` pages that
+  aren't on this computer, where Tencil Cloud never works, and not on a page that has
+  Tencil already.
+- Nothing goes to Tencil Cloud by that. The relay opens no socket, and the service worker
+  asks Tencil Cloud nothing, until the overlay asks for the socket: when you pick "Tencil
+  Cloud" in the comment box, or on a site you linked from this browser before, where its
+  pins show at once.
+- The overlay is in the page, so the page could ask for that socket itself. On a site
+  that never used Tencil Cloud the relay opens its first socket only right after a click
+  or a key press on the page, which it hears itself (`isTrusted`), as your click on the
+  switch is. That is a low hurdle, not a wall: a script can't press for you, but it can
+  wait for your next press and ask behind it. Tencil Cloud then hears of the site, and of
+  the page's address once you are signed in. Nothing is linked by it, and nothing runs.
+- The badge stays the daemon's `ON`, and a click on it turns Tencil off, also while
+  Tencil Cloud waits for you: the overlay says what is waiting, and its "Open" brings up
+  the window (once in 5 seconds at most, as below). Signing in, linking and signing out
+  are that window's, as without a daemon.
+- A linked site that isn't on this computer is remembered as Tencil Cloud's, as without a
+  daemon. Its page loads get both while a daemon runs, and Tencil Cloud alone while none
+  does. It is never the daemon's site too: those wait for the daemon on every load. A
+  site on this computer stays the daemon's, and the extension only keeps that it was
+  linked, so the overlay asks for Tencil Cloud's socket by itself there.
+- The switch is the overlay's, and the overlay is the daemon's own version. The overlay
+  says on the page that it offers the switch, and the extension reads that back. Under a
+  daemon from before the switch the relay is turned off again: the page is the daemon's
+  alone, as before. A site remembered for Tencil Cloud would lose Tencil Cloud that way,
+  so there the daemon's overlay comes off and Tencil Cloud goes in alone, as before the
+  switch; the daemon takes the page only while Tencil Cloud can't.
+- On a site remembered for Tencil Cloud the switch starts on "Tencil Cloud" until you
+  move it: the daemon may not even know that site. Everywhere else it starts on "This
+  computer", and stays where you left it.
 
 Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-view.ts`,
 `src/auth.ts`):
@@ -108,7 +147,7 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   Tencil Cloud: "Sign out of the extension" in Tencil Cloud's settings does that.
 - A linked site that isn't on this computer is remembered once Chrome lets the extension
   into it by itself: Chrome offers "Allow" in its extensions menu. Sites on this computer
-  are the daemon's and open in Tencil Cloud for the current page only.
+  are the daemon's and, without one, open in Tencil Cloud for the current page only.
 - The badge is a blue `ON` in cloud mode, a blue `...` while Tencil Cloud waits for you,
   and `!` when Tencil Cloud can't be reached or needs a newer extension (on a deployed
   site: on this computer `!` always says to start the daemon). A click on `!` asks again.
@@ -130,9 +169,11 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 Limits: a strict `connect-src` CSP still blocks the overlay's connection to the
 daemon (not the relay's to Tencil Cloud). Sites that aren't on localhost need
 `tencil start --allow-origin <origin>`, and the overlay asks which project they belong
-to. While a daemon runs, a click uses it: stop it to try Tencil Cloud on a new site. A
-site remembered for Tencil Cloud asks Tencil Cloud first, and the daemon takes the page
-when Tencil Cloud does not answer.
+to. While a daemon runs, a click uses it, with Tencil Cloud in the comment box's switch: a
+site remembered for Tencil Cloud is the daemon's page too then, and no longer Tencil
+Cloud's alone. A daemon whose overlay is from before the switch shows none: a site
+remembered for Tencil Cloud then gets Tencil Cloud alone, as before the switch, and any
+other site the daemon alone. Update the daemon to have both.
 
 ## A Tencil Cloud of your own
 

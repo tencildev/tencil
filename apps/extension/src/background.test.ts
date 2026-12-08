@@ -74,8 +74,17 @@ function fakeChrome() {
         made: [] as MadeWindow[],
         focused: [] as number[],
         /** What the service worker told the relay in a tab, and what that answers. */
-        toRelay: [] as Array<{ tabId: number; request: { type: string; action?: unknown } }>,
-        relay: (_request: { type: string }): unknown => undefined,
+        toRelay: [] as Array<{
+            tabId: number;
+            request: { type: string; action?: unknown; known?: boolean };
+        }>,
+        // It takes its place beside a daemon when told (`relay.side`), and says so.
+        relay: (request: { type: string }): unknown =>
+            request.type === 'relay.side' ? true : undefined,
+        /** What the page was told when the relay went in beside a daemon (`markCloud`). */
+        marked: [] as unknown[],
+        /** The overlay that loads offers the switch (`tookCloud`). Not one from an older daemon. */
+        took: true,
         /** What it told its setup windows. */
         toWindow: [] as unknown[],
         tabRemoved: event(),
@@ -153,6 +162,7 @@ function fakeChrome() {
                 world: string;
                 files?: string[];
                 func?: { name: string };
+                args?: unknown[];
             }) => {
                 const what = details.files?.[0] ?? details.func?.name ?? '';
                 if (world.needsAccess && !world.granted.has(world.needsAccess)) {
@@ -160,6 +170,7 @@ function fakeChrome() {
                 }
                 if (what === 'isLoaded') return [{ result: world.loaded }];
                 if (what === 'hasOverlay') return [{ result: world.own }];
+                if (what === 'tookCloud') return [{ result: world.took }];
                 if (what === 'isThere') {
                     // A script goes only into a document that is still there.
                     if (details.target.documentIds?.[0] !== world.document) {
@@ -168,6 +179,7 @@ function fakeChrome() {
                     return [{ result: true }];
                 }
                 world.injected.push(`${details.world} ${what}`);
+                if (what === 'markCloud') world.marked.push(details.args?.[0]);
                 return [
                     {
                         // `present`: the page has an overlay already, so no tag is added.
@@ -220,6 +232,8 @@ function network(daemon: boolean, cloud: () => Response = () => json(200, discov
 }
 
 const CLOUD_MODE = ['ISOLATED relay.js', 'MAIN markRelay', 'MAIN overlay.js'];
+/** With a daemon: the relay first, then the page is told, then the daemon's own overlay. */
+const BOTH = ['ISOLATED relay.js', 'MAIN markCloud', 'MAIN loadScript'];
 
 let chromeWorld: ReturnType<typeof fakeChrome>;
 
@@ -297,7 +311,7 @@ async function closedByUser(windowId: number | undefined): Promise<void> {
 
 function tabs(): Record<
     string,
-    { mode: string; origin: string; setup?: boolean; documentId?: string }
+    { mode: string; origin: string; setup?: boolean; documentId?: string; side?: boolean }
 > {
     return (chromeWorld.session.stored.tencilTabs ?? {}) as never;
 }
@@ -321,12 +335,39 @@ afterEach(() => {
 });
 
 describe('a click with a daemon running', () => {
-    it("loads the daemon's overlay, as before, and never asks Tencil Cloud", async () => {
+    it('turns the relay off again under an overlay from before the switch', async () => {
+        const fetched = network(true);
+        chromeWorld.took = false;
+        await boot();
+        await click(`${LOCAL}/`);
+
+        // The daemon alone, as before: the relay is closed, and no window opens for the page.
+        expect(chromeWorld.injected).toEqual(BOTH);
+        expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual([
+            'relay.side',
+            'relay.close',
+        ]);
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
+        expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+        expect(chromeWorld.session.stored.tencilTabs).toEqual({
+            7: { mode: 'local', origin: LOCAL },
+        });
+    });
+
+    it("loads the daemon's overlay with the relay beside it, and never asks Tencil Cloud", async () => {
         const fetched = network(true);
         await boot();
         await click(`${LOCAL}/settings`);
 
-        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        // The relay hears which mode this is before the page is told it is there.
+        expect(chromeWorld.injected).toEqual(BOTH);
+        expect(chromeWorld.toRelay).toEqual([
+            { tabId: 7, request: { type: 'relay.side', known: false } },
+        ]);
+        expect(chromeWorld.marked).toEqual([false]);
+        expect(tabs()).toEqual({
+            7: { mode: 'local', origin: LOCAL, documentId: DOCUMENT, side: true },
+        });
         expect(chromeWorld.badge).toEqual({
             text: 'ON',
             color: '#1a1a1a',
@@ -342,13 +383,34 @@ describe('a click with a daemon running', () => {
         await boot();
         await click(`${DEPLOYED}/`);
 
-        // As before: the badge says Tencil is on, which it is.
-        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        // As before: the badge says Tencil is on, which it is. Nothing goes in, the relay
+        // included: that overlay is not ours to put Tencil Cloud beside.
+        expect(chromeWorld.injected).toEqual([]);
+        expect(chromeWorld.toRelay).toEqual([]);
         expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
         expect(tabs()).toEqual({});
 
         await click(`${DEPLOYED}/`);
-        expect(chromeWorld.injected).toEqual(['MAIN loadScript', 'MAIN loadScript']);
+        expect(chromeWorld.injected).toEqual([]);
+    });
+
+    it('takes the relay back when an overlay of the page comes up while it loads', async () => {
+        network(true);
+        await boot();
+        // Not there when asked, there when the tag would be added.
+        const execute = chrome.scripting.executeScript;
+        chrome.scripting.executeScript = (async (details: { func?: { name: string } }) => {
+            if (details.func?.name === 'loadScript') chromeWorld.own = true;
+            return execute(details as never);
+        }) as never;
+        await click(`${DEPLOYED}/`);
+
+        expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual([
+            'relay.side',
+            'relay.close',
+        ]);
+        expect(tabs()).toEqual({});
+        expect(chromeWorld.badge.text).toBe('ON');
     });
 
     it('loads into a deployed site for this page only', async () => {
@@ -356,8 +418,51 @@ describe('a click with a daemon running', () => {
         await boot();
         await click(`${DEPLOYED}/`);
 
-        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.injected).toEqual(BOTH);
         expect(chromeWorld.local.stored).toEqual({});
+    });
+
+    it('loads the daemon alone on plain http that is not on this computer', async () => {
+        network(true);
+        await boot();
+        await click('http://shop.example/');
+
+        // Tencil Cloud takes no such page, so its relay has no place there either.
+        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.toRelay).toEqual([]);
+        expect(tabs()).toEqual({ 7: { mode: 'local', origin: 'http://shop.example' } });
+    });
+
+    it('loads the daemon alone, as before, when the relay cannot go in or does not answer', async () => {
+        network(true);
+        chromeWorld.relay = () => undefined;
+        await boot();
+        await click(`${LOCAL}/`);
+
+        // An unmarked page: the overlay never asks that relay for anything.
+        expect(chromeWorld.injected).toEqual(['ISOLATED relay.js', 'MAIN loadScript']);
+        expect(chromeWorld.marked).toEqual([]);
+        expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual([
+            'relay.side',
+            'relay.close',
+        ]);
+        expect(tabs()).toEqual({ 7: { mode: 'local', origin: LOCAL } });
+        expect(chromeWorld.badge.text).toBe('ON');
+    });
+
+    it('tells the page a site is known once it was linked here, from either list', async () => {
+        for (const stored of [{ cloudOrigins: [DEPLOYED] }, { cloudSideOrigins: [DEPLOYED] }]) {
+            chromeWorld = fakeChrome();
+            network(true);
+            Object.assign(chromeWorld.local.stored, stored);
+            await boot();
+            await click(`${DEPLOYED}/`);
+
+            expect(chromeWorld.toRelay).toEqual([
+                { tabId: 7, request: { type: 'relay.side', known: true } },
+            ]);
+            expect(chromeWorld.marked).toEqual([true]);
+        }
     });
 });
 
@@ -633,11 +738,27 @@ describe('a click while Tencil is on', () => {
         expect(chromeWorld.injected).toEqual(CLOUD_MODE);
     });
 
-    it('leaves the relay alone when the daemon was on: there is none', async () => {
+    it('turns the daemon off and takes the relay beside it along', async () => {
         network(true);
+        chromeWorld.local.stored.cloudSideOrigins = [LOCAL, 'https://other.example'];
         await boot();
         await click(`${LOCAL}/`);
+        chromeWorld.toRelay.length = 0;
         await click(`${LOCAL}/`);
+
+        expect(chromeWorld.toRelay).toEqual([{ tabId: 7, request: { type: 'relay.close' } }]);
+        expect(chromeWorld.injected).toEqual([...BOTH, 'MAIN unload']);
+        expect(tabs()).toEqual({});
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        // Turned off, the site is forgotten: the next time Tencil Cloud waits for a press.
+        expect(chromeWorld.local.stored.cloudSideOrigins).toEqual(['https://other.example']);
+    });
+
+    it('leaves the relay alone when the daemon was on alone: there is none', async () => {
+        network(true);
+        await boot();
+        await click('http://shop.example/');
+        await click('http://shop.example/');
 
         expect(chromeWorld.toRelay).toEqual([]);
         expect(chromeWorld.injected).toEqual(['MAIN loadScript', 'MAIN unload']);
@@ -704,12 +825,16 @@ describe('a click while Tencil is not on, on a remembered site', () => {
         expect(chromeWorld.local.stored.cloudOrigins).toEqual([DEPLOYED]);
     });
 
-    it("stays Tencil Cloud's with a daemon running, which takes the page while the cloud is away", async () => {
-        let down = true;
-        network(true, () => {
-            if (down) throw new TypeError('Failed to fetch');
-            return json(200, discovery);
+    it("stays Tencil Cloud's with a daemon running, which takes the click with the relay beside it", async () => {
+        const daemon = { running: false };
+        const fetched = vi.fn(async (input: string) => {
+            if (input === 'http://localhost:4747/tencil.js' && daemon.running) {
+                return new Response(null, { status: 200 });
+            }
+            // Tencil Cloud is away all along.
+            throw new TypeError('Failed to fetch');
         });
+        vi.stubGlobal('fetch', fetched);
         chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
         chromeWorld.granted.add(`${DEPLOYED}/*`);
         await boot();
@@ -717,17 +842,49 @@ describe('a click while Tencil is not on, on a remembered site', () => {
 
         expect(chromeWorld.badge.title).toBe(RETRY);
 
-        // Tencil Cloud is asked first. While it does not answer, the daemon takes the page.
+        // The daemon runs now: the click is its, whatever Tencil Cloud does, which is not
+        // asked. The relay goes in beside it, and the site is known there.
+        daemon.running = true;
+        fetched.mockClear();
         await click(`${DEPLOYED}/`);
-        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.injected).toEqual(BOTH);
+        expect(chromeWorld.marked).toEqual([true]);
         expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
-        // Never a daemon's site from here on: that would keep Tencil Cloud off its page loads.
+        expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+        // Never a daemon's site from here on: its page loads would wait for the daemon.
         expect(chromeWorld.local.stored).toEqual({ cloudOrigins: [DEPLOYED] });
+    });
 
-        down = false;
-        chromeWorld.injected.length = 0;
-        await pageLoaded(`${DEPLOYED}/`);
-        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+    it("is Tencil Cloud's alone under a daemon whose overlay is from before the switch", async () => {
+        network(true);
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        // An older daemon serves an overlay that leaves the mark as it found it.
+        chromeWorld.took = false;
+        await boot();
+        await click(`${DEPLOYED}/`);
+
+        // The daemon's overlay comes off again, and Tencil Cloud goes in as before the switch.
+        expect(chromeWorld.injected).toEqual([...BOTH, 'MAIN unload', ...CLOUD_MODE]);
+        expect(chromeWorld.badge.title).toBe(
+            'Tencil Cloud is on for this site. Click to turn it off.',
+        );
+        expect(chromeWorld.local.stored).toEqual({ cloudOrigins: [DEPLOYED] });
+    });
+
+    it('falls back to that daemon alone while Tencil Cloud is away', async () => {
+        network(true, () => {
+            throw new TypeError('Failed to fetch');
+        });
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        chromeWorld.took = false;
+        await boot();
+        await click(`${DEPLOYED}/`);
+
+        // No relay the second time: that overlay has no use for it.
+        expect(chromeWorld.injected).toEqual([...BOTH, 'MAIN unload', 'MAIN loadScript']);
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
     });
 
     it('stays remembered while Tencil Cloud is switched off, and not as a site of the daemon', async () => {
@@ -763,15 +920,15 @@ describe('a click while Tencil is not on, on a remembered site', () => {
 
         daemon.running = true;
         await click(`${LOCAL}/`);
-        expect(chromeWorld.injected).toEqual(['MAIN loadScript']);
+        expect(chromeWorld.injected).toEqual(BOTH);
         expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
         expect(chromeWorld.local.stored.enabledOrigins).toEqual([LOCAL]);
     });
 });
 
 describe('a page load', () => {
-    it('loads a remembered deployed site from Tencil Cloud, daemon or not', async () => {
-        network(true);
+    it('loads a remembered deployed site from Tencil Cloud alone without a daemon', async () => {
+        network(false);
         chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
         chromeWorld.granted.add(`${DEPLOYED}/*`);
         await boot();
@@ -779,6 +936,40 @@ describe('a page load', () => {
 
         expect(chromeWorld.injected).toEqual(CLOUD_MODE);
         expect(chromeWorld.badge.color).toBe('#3b8dff');
+    });
+
+    it('loads a remembered deployed site from the daemon with a daemon, the relay beside it', async () => {
+        const fetched = network(true);
+        chromeWorld.local.stored.cloudOrigins = [DEPLOYED];
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await pageLoaded(`${DEPLOYED}/cart`);
+
+        // Both: the daemon's overlay, and Tencil Cloud a switch away in its comment box.
+        expect(chromeWorld.injected).toEqual(BOTH);
+        expect(chromeWorld.marked).toEqual([true]);
+        expect(chromeWorld.badge).toEqual({
+            text: 'ON',
+            color: '#1a1a1a',
+            title: 'Tencil is on for this site. Click to turn it off.',
+        });
+        expect(tabs()).toEqual({
+            7: { mode: 'local', origin: DEPLOYED, documentId: DOCUMENT, side: true },
+        });
+        // Nothing is asked of Tencil Cloud to get there, and the site stays its own.
+        expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
+        expect(chromeWorld.local.stored).toEqual({ cloudOrigins: [DEPLOYED] });
+    });
+
+    it('loads a remembered local site with the relay beside the daemon, known or not', async () => {
+        network(true);
+        chromeWorld.local.stored.enabledOrigins = [LOCAL];
+        chromeWorld.local.stored.cloudSideOrigins = [LOCAL];
+        await boot();
+        await pageLoaded(`${LOCAL}/`);
+
+        expect(chromeWorld.injected).toEqual(BOTH);
+        expect(chromeWorld.marked).toEqual([true]);
     });
 
     it('leaves a deployed site alone once Chrome took the access away', async () => {
@@ -808,9 +999,41 @@ describe('a page load', () => {
         await click(`${DEPLOYED}/`);
         expect(chromeWorld.badge.text).toBe('ON');
 
+        chromeWorld.document = 'document-2';
         await tabChanged('loading', `${DEPLOYED}/next`);
         expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
         expect(tabs()).toEqual({});
+    });
+
+    it('stays on, with the relay beside the daemon, when a single-page app changes its address', async () => {
+        network(true);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        chromeWorld.injected.length = 0;
+
+        // The same document: the relay's socket and the window it may have are still good.
+        await tabChanged('loading', `${DEPLOYED}/next`);
+        await pageLoaded(`${DEPLOYED}/next`);
+        expect(chromeWorld.injected).toEqual([]);
+        expect(chromeWorld.badge.text).toBe('ON');
+        expect(tabs()).toEqual({ 7: expect.objectContaining({ mode: 'local', side: true }) });
+    });
+
+    it('takes the relay beside the daemon away with the page it was in', async () => {
+        network(true);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        await ask({ type: 'cloud.view', view: picker, seq: 1, setup: true }, `${DEPLOYED}/`);
+        await ask({ type: 'cloud.window' }, `${DEPLOYED}/`);
+        expect(chromeWorld.windows.size).toBe(1);
+
+        // A load that began in the old page ends in the new one.
+        await tabChanged('loading', `${DEPLOYED}/next`);
+        chromeWorld.document = 'document-2';
+        await pageLoaded(`${DEPLOYED}/next`);
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(tabs()).toEqual({});
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
     });
 
     it('keeps what a click turned on when a load from before it is heard late', async () => {
@@ -901,6 +1124,65 @@ describe('remembering a linked site', () => {
 
         expect(chromeWorld.session.stored).toEqual({ cloudPendingOrigins: [] });
         expect(chromeWorld.removed).toEqual([`${DEPLOYED}/*`]);
+    });
+
+    it('knows a site on this computer once it was linked beside a daemon, and loads nothing by it', async () => {
+        network(true);
+        await boot();
+        await click(`${LOCAL}/`);
+
+        expect(await ask({ type: 'cloud.linked', origin: LOCAL }, `${LOCAL}/`)).toEqual({
+            ok: true,
+        });
+        // Never Tencil Cloud's to load into: the site stays the daemon's.
+        expect(chromeWorld.local.stored).toEqual({
+            enabledOrigins: [LOCAL],
+            cloudSideOrigins: [LOCAL],
+        });
+        expect(chromeWorld.requested).toEqual([]);
+
+        // The next page there: the overlay may ask for Tencil Cloud at once.
+        chromeWorld.document = 'document-2';
+        chromeWorld.marked.length = 0;
+        await pageLoaded(`${LOCAL}/next`);
+        expect(chromeWorld.marked).toEqual([true]);
+    });
+
+    it("knows a deployed site linked beside a daemon, and keeps it out of the daemon's sites", async () => {
+        network(true);
+        chromeWorld.granted.add(`${DEPLOYED}/*`);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        // The extension had access, so the click remembered it for the daemon.
+        expect(chromeWorld.local.stored).toEqual({ enabledOrigins: [DEPLOYED] });
+
+        await ask({ type: 'cloud.linked', origin: DEPLOYED }, `${DEPLOYED}/`);
+        // Tencil Cloud's now: as the daemon's too, its page loads would wait for the daemon.
+        expect(chromeWorld.local.stored).toEqual({
+            enabledOrigins: [],
+            cloudSideOrigins: [DEPLOYED],
+            cloudOrigins: [DEPLOYED],
+        });
+    });
+
+    it('knows nothing by a relay that is not beside a daemon in that tab', async () => {
+        network(false);
+        await boot();
+        await click(`${LOCAL}/`);
+        await ask({ type: 'cloud.linked', origin: LOCAL }, `${LOCAL}/`);
+
+        // Tencil Cloud alone, on this computer: for the current page only, as before.
+        expect(chromeWorld.local.stored).toEqual({});
+
+        // Nor by the page a tab beside a daemon has left.
+        chromeWorld = fakeChrome();
+        network(true);
+        await boot();
+        await click(`${LOCAL}/`);
+        await ask({ type: 'cloud.linked', origin: LOCAL }, `${LOCAL}/`, {
+            documentId: 'document-0',
+        });
+        expect(chromeWorld.local.stored).toEqual({ enabledOrigins: [LOCAL] });
     });
 });
 
@@ -1154,12 +1436,77 @@ describe('the setup window', () => {
         expect(chromeWorld.made).toEqual([]);
         expect(chromeWorld.badge).toEqual({});
 
-        // Nor for one the daemon serves.
-        await click(`${LOCAL}/`);
-        await ask({ type: 'cloud.window' }, `${LOCAL}/`);
-        await ask({ type: 'cloud.view', view: picker, seq: 1, setup: true }, `${LOCAL}/`);
+        // Nor for one the daemon serves alone.
+        await click('http://shop.example/');
+        await ask({ type: 'cloud.window' }, 'http://shop.example/');
+        await ask(
+            { type: 'cloud.view', view: picker, seq: 1, setup: true },
+            'http://shop.example/',
+        );
         expect(chromeWorld.made).toEqual([]);
         expect(chromeWorld.badge.text).toBe('ON');
+    });
+
+    it("opens beside a daemon only when the overlay asks, and the badge stays the daemon's", async () => {
+        network(true);
+        await boot();
+        await click(`${LOCAL}/`);
+        const ON = {
+            text: 'ON',
+            color: '#1a1a1a',
+            title: 'Tencil is on for this site. Click to turn it off.',
+        };
+
+        // The click was for the daemon: a setup that shows up right after opens nothing.
+        await ask({ type: 'cloud.view', view: picker, seq: 1, setup: true }, `${LOCAL}/`);
+        expect(chromeWorld.made).toEqual([]);
+        expect(chromeWorld.badge).toEqual(ON);
+        expect(tabs()[7]?.setup).toBeUndefined();
+
+        // The overlay's "Open": the window, as a page of the extension, for that tab.
+        await ask({ type: 'cloud.window' }, `${LOCAL}/`);
+        expect(chromeWorld.made).toEqual([
+            expect.objectContaining({ url: `${SETUP}?tab=7`, type: 'popup' }),
+        ]);
+        // What the relay shows next goes to it, and the badge still says nothing of it.
+        await ask({ type: 'cloud.view', view: picker, seq: 2, setup: true }, `${LOCAL}/`);
+        expect(chromeWorld.toWindow).toEqual([
+            { type: 'setup.view', tabId: 7, view: picker, seq: 2, setup: true },
+        ]);
+        expect(chromeWorld.badge).toEqual(ON);
+
+        // The window is that tab's to talk to: what to draw, and the site it is for.
+        chromeWorld.relay = () => ({ view: picker, seq: 2, setup: true });
+        expect(await fromWindow({ type: 'setup.hello' })).toEqual({
+            origin: LOCAL,
+            view: picker,
+            seq: 2,
+            setup: true,
+        });
+
+        // Setup is over: the window closes, the daemon's badge stays.
+        await ask({ type: 'cloud.view', view: null, seq: 3, setup: false }, `${LOCAL}/`);
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(chromeWorld.badge).toEqual(ON);
+    });
+
+    it('turns Tencil off on a click beside a daemon, also while setup waits', async () => {
+        network(true);
+        await boot();
+        await click(`${LOCAL}/`);
+        await ask({ type: 'cloud.view', view: picker, seq: 1, setup: true }, `${LOCAL}/`);
+        await ask({ type: 'cloud.window' }, `${LOCAL}/`);
+        expect(chromeWorld.windows.size).toBe(1);
+        chromeWorld.toRelay.length = 0;
+
+        // Not the window coming forward, as where Tencil Cloud is on alone.
+        chromeWorld.loaded = true;
+        await click(`${LOCAL}/`);
+        expect(chromeWorld.focused).toEqual([]);
+        expect(chromeWorld.windows.size).toBe(0);
+        expect(chromeWorld.toRelay).toContainEqual({ tabId: 7, request: { type: 'relay.close' } });
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
+        expect(tabs()).toEqual({});
     });
 
     it('hears only the page Tencil Cloud went into: not another site, not an older page', async () => {
@@ -1363,9 +1710,11 @@ describe('what a setup window asks', () => {
     it('signs every tab out: their relays hold sockets opened with the old token', async () => {
         await setUp();
         await click('https://blog.example/', 8);
-        // With a daemon there is no relay, and nobody to tell.
+        // With a daemon the relay is beside its overlay, and hears it too.
         network(true);
         await click(`${LOCAL}/`, 9);
+        // With a daemon alone there is no relay, and nobody to tell.
+        await click('http://shop.example/', 10);
         chromeWorld.toRelay.length = 0;
 
         await fromWindow({ type: 'setup.act', action: { kind: 'sign-out' } });
@@ -1374,6 +1723,7 @@ describe('what a setup window asks', () => {
         expect(chromeWorld.toRelay).toEqual([
             { tabId: 7, request: signedOut },
             { tabId: 8, request: signedOut },
+            { tabId: 9, request: signedOut },
         ]);
     });
 

@@ -340,6 +340,21 @@ kbd {
 }
 .model-toggle, .machine-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
 .composer-batch { color: var(--accent-text); }
+/* Where the comment runs: this computer, or Tencil Cloud. Both halves are as wide. */
+.segmented.run-on { margin-right: 0; }
+.run-on button { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-on button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.composer-cloud { color: var(--accent-text); }
+.hint-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hint-row .hint-action { flex: none; font-size: 12px; }
+.hint.hint-plain { color: var(--n-600); }
+/* A pin of Tencil Cloud's, where pins can be the daemon's too. */
+.side-tag {
+  flex: none; padding: 0 6px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-text);
+  font-size: 10px; font-weight: 500; line-height: 16px;
+}
+.inbox-item-meta .side-tag { display: inline-block; margin-right: 6px; }
 .model-toggle-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-toggle svg, .machine-toggle svg { flex: none; }
 .model-toggle svg:last-child, .machine-toggle svg:last-child { transition: transform 150ms var(--ease-out); }

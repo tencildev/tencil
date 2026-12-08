@@ -2,11 +2,18 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+/** A deployed site, on `https`, that lets its scripts connect: to a daemon on this computer too. */
+export const OPEN_PORT = 47393;
+/** A dev server: a site on this computer that lets its scripts connect, to the daemon too. */
+export const DEV_PORT = 47394;
 export const CLOUD_PORT = 47395;
 /** A site on this computer, and a deployed one on plain `http`, which Tencil Cloud refuses. */
 export const SITE_PORT = 47396;
 /** The deployed site as deployed sites are: on `https`. */
 export const SECURE_PORT = 47397;
+/** A daemon of these tests' own, with a fake T3 Code behind it (`daemon` in `browser.ts`). */
+export const DAEMON_PORT = 47398;
+export const T3_PORT = 47399;
 /** A deployed site: any name that isn't this computer's, pointed at it by the browser. */
 export const DEPLOYED_HOST = 'storefront.test';
 

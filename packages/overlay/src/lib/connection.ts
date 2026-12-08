@@ -1,4 +1,4 @@
-import { batch, signal } from '@preact/signals';
+import { batch, computed, signal } from '@preact/signals';
 import type {
     BuildInfo,
     ClientMessageInput,
@@ -13,9 +13,11 @@ import type {
     ServerMessage,
     Thread,
     UpdateStatus,
+    Viewer,
 } from '@tencildev/protocol';
 import { forgetToken, relaySetup, signInRequired, storedToken, viewer } from './cloud-auth.ts';
 import { newId } from './id.ts';
+import { postRelay } from './relay.ts';
 import { RelaySocket } from './relay-socket.ts';
 
 export type BridgeState = 'connecting' | 'open' | 'closed';
@@ -75,6 +77,58 @@ export const siteLink = signal<{ origin: string; repo: string; branch: string } 
 export const images = signal<ReadonlyMap<string, string | null | false>>(new Map());
 export const lastError = signal<{ message: string; threadId?: string; at: number } | null>(null);
 
+/** Where a comment runs: the daemon on this machine, or Tencil Cloud next to it. */
+export type RunSide = 'local' | 'cloud';
+
+/**
+ * Tencil Cloud next to the daemon, through the extension's relay. `idle`: not asked for
+ * yet. `setup`: the extension's window needs the user. `open`: it serves this page.
+ */
+export interface CloudSide {
+    state: 'idle' | 'connecting' | 'setup' | 'open' | 'closed';
+    /** The repository and branch this site is linked to there. */
+    link: { repo: string; branch: string } | null;
+    provider: ProviderInfo | null;
+    viewer: Viewer | null;
+}
+
+/**
+ * Set on a page with a daemon where the Tencil extension also offers Tencil Cloud
+ * (`window.__TENCIL_CLOUD__`): each comment then picks where it runs. Null everywhere else.
+ */
+export const cloudSide = signal<CloudSide | null>(null);
+/** Where the next comment runs. Only ever `cloud` while `cloudSide` is offered. */
+export const runOn = signal<RunSide>('local');
+/** The pins Tencil Cloud sent, or that were sent to it. Every other pin is the daemon's. */
+const cloudThreads = signal<ReadonlySet<string>>(new Set());
+
+/** Why a comment can't go to Tencil Cloud right now, if it can't. */
+export const cloudBlocked = computed(() => {
+    const side = cloudSide.value;
+    if (!side) return 'Tencil Cloud is not on this page';
+    switch (side.state) {
+        case 'idle':
+        case 'connecting':
+            return 'Connecting to Tencil Cloud…';
+        case 'setup':
+            return 'Set up Tencil Cloud to comment from here';
+        case 'closed':
+            return "Can't reach Tencil Cloud";
+    }
+    if (side.viewer?.access === 'read') {
+        return 'View only: you need write access to the repository to pin';
+    }
+    if (side.provider?.state !== 'ready') {
+        return side.provider?.detail ?? 'Waiting for Tencil Cloud…';
+    }
+    return null;
+});
+
+/** The pin is Tencil Cloud's, on a page that has the daemon too. */
+export function isCloudThread(id: string): boolean {
+    return cloudThreads.value.has(id);
+}
+
 /** What the connection uses of a socket: the browser's, or the one the relay holds. */
 interface Socket extends EventTarget {
     readonly readyState: number;
@@ -97,17 +151,36 @@ let pageRoot: string | undefined;
 let relay = false;
 let stopComingBack: (() => void) | undefined;
 
+/** The relay's socket to Tencil Cloud, next to the daemon's (`cloudSide`). */
+let cloudSocket: RelaySocket | undefined;
+let cloudRetry = 500;
+let cloudRetryTimer: ReturnType<typeof setTimeout> | undefined;
+/** The relay answered nothing: it leaves a question it doesn't trust unanswered. */
+let cloudWaitTimer: ReturnType<typeof setTimeout> | undefined;
+/** When "Tencil Cloud" was last picked in the switch, for the window that may follow. */
+let cloudPickedAt = Number.NEGATIVE_INFINITY;
+/** Which side each image was asked on: the same one is asked again after it comes back. */
+const imageSides = new Map<string, RunSide>();
+
+const RUN_ON_KEY = 'tencil:run-on';
+/** The relay asks Tencil Cloud where to connect, which takes 5 seconds at most. */
+const CLOUD_WAIT_MS = 12_000;
+/** A setup that shows up this soon after the pick opens the extension's window by itself. */
+const CLOUD_PICK_MS = 4000;
+
 export function connect(url: string, build?: BuildInfo, root?: string): void {
     bridgeUrl = url;
     pageBuild = build;
     relay = build === undefined && window.__TENCIL_RELAY__?.version === 1;
     // Tencil Cloud finds a page without a build by its origin, not by a folder.
     pageRoot = relay ? undefined : root;
+    offerCloud();
     // Starting the daemon or allowing the site happens in a terminal or another tab:
     // try again as soon as the developer is back, rather than on the next retry.
     const comeBack = () => {
         if (document.visibilityState === 'hidden') return;
         if (originBlocked.value || bridgeState.value === 'closed') reconnect();
+        if (cloudSide.value?.state === 'closed') openCloudSide();
     };
     window.addEventListener('focus', comeBack);
     document.addEventListener('visibilitychange', comeBack);
@@ -127,6 +200,7 @@ export function disconnect(): void {
     const previous = socket;
     socket = undefined;
     previous?.close();
+    closeCloudSide();
 }
 
 /** Tencil Cloud rather than the daemon on this machine. */
@@ -171,12 +245,35 @@ export function daemonHost(): string {
     }
 }
 
-export function send(message: ClientMessageInput): boolean {
-    if (socket?.readyState !== WebSocket.OPEN) {
-        lastError.value = { message: 'Not connected to the Tencil bridge', at: Date.now() };
+/**
+ * A message about a pin goes to the side that pin is on. A new pin (`thread.create`)
+ * goes where the caller says (`side`). Everything else is the daemon's: settings,
+ * preferences, the provider's lists, the project, the batch.
+ */
+function sideOf(message: ClientMessageInput): RunSide {
+    const threadId = (message as { threadId?: unknown }).threadId;
+    return typeof threadId === 'string' && isCloudThread(threadId) ? 'cloud' : 'local';
+}
+
+/** The socket of a side, once it can take a message. Tencil Cloud: once it serves this page. */
+function openSocket(side: RunSide): Socket | undefined {
+    if (side === 'cloud') return cloudSide.value?.state === 'open' ? cloudSocket : undefined;
+    return socket?.readyState === WebSocket.OPEN ? socket : undefined;
+}
+
+export function send(message: ClientMessageInput, side: RunSide = sideOf(message)): boolean {
+    const target = openSocket(side);
+    if (!target) {
+        lastError.value = {
+            message:
+                side === 'cloud'
+                    ? 'Not connected to Tencil Cloud'
+                    : 'Not connected to the Tencil bridge',
+            at: Date.now(),
+        };
         return false;
     }
-    socket.send(JSON.stringify(message));
+    target.send(JSON.stringify(message));
     return true;
 }
 
@@ -185,34 +282,60 @@ export function send(message: ClientMessageInput): boolean {
  * browser's socket or the extension's relay. Without one nothing is sent and nothing is
  * said, unlike `send`: what is asked for is asked for again later.
  */
-function ask(message: ClientMessageInput): void {
-    if (socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify(message));
+function ask(message: ClientMessageInput, side: RunSide = 'local'): void {
+    openSocket(side)?.send(JSON.stringify(message));
 }
 
-/** An image that could not be asked for is asked for again on the next `ready`. */
+/** An image that could not be asked for is asked for again on its side's next `ready`. */
 function askForImage(id: string): void {
-    ask({ type: 'image.get', id });
+    ask({ type: 'image.get', id }, imageSides.get(id));
 }
 
-/** Ask the bridge for an image a message shows, once. */
-export function requestImage(id: string): void {
+/**
+ * Ask the bridge for an image a message shows, once. `threadId`: the pin that shows it,
+ * so the question goes to the side that pin is on.
+ */
+export function requestImage(id: string, threadId?: string): void {
     if (images.value.has(id)) return;
+    if (threadId !== undefined && isCloudThread(threadId)) imageSides.set(id, 'cloud');
     images.value = new Map(images.value).set(id, null);
     askForImage(id);
 }
 
-/** Ask again for images still on their way when the connection dropped. */
-function requestPendingImages(): void {
+/** Ask again for images still on their way when a side's connection dropped. */
+function requestPendingImages(side: RunSide): void {
     for (const [id, dataUrl] of images.value) {
-        if (dataUrl === null) askForImage(id);
+        if (dataUrl === null && (imageSides.get(id) ?? 'local') === side) askForImage(id);
     }
 }
 
-/** Optimistic insert so a new pin renders before the bridge round-trips. */
-export function upsertLocal(thread: Thread): void {
+/**
+ * Optimistic insert so a new pin renders before the bridge round-trips. `side`: a pin
+ * that was just sent to Tencil Cloud is Tencil Cloud's from here on.
+ */
+export function upsertLocal(thread: Thread, side?: RunSide): void {
+    if (side === 'cloud' && !isCloudThread(thread.id)) {
+        cloudThreads.value = new Set(cloudThreads.value).add(thread.id);
+    }
     const next = new Map(threads.value);
     next.set(thread.id, thread);
+    threads.value = next;
+}
+
+/** The pins a side sent with its `ready` take the place of its own, and of no other's. */
+function replaceThreads(side: RunSide, list: Thread[]): void {
+    const next = new Map<string, Thread>();
+    for (const [id, thread] of threads.value) {
+        if ((isCloudThread(id) ? 'cloud' : 'local') !== side) next.set(id, thread);
+    }
+    for (const thread of list) next.set(thread.id, thread);
+    if (side === 'cloud') cloudThreads.value = new Set(list.map(thread => thread.id));
+    threads.value = next;
+}
+
+function removeThread(threadId: string): void {
+    const next = new Map(threads.value);
+    next.delete(threadId);
     threads.value = next;
 }
 
@@ -300,9 +423,9 @@ function handle(message: ServerMessage): void {
                 if (update.value?.state === 'restarting') updatedFrom.value = daemonVersion.value;
                 daemonVersion.value = message.version;
                 update.value = message.update ?? null;
-                threads.value = new Map(message.threads.map(thread => [thread.id, thread]));
+                replaceThreads('local', message.threads);
             });
-            requestPendingImages();
+            requestPendingImages('local');
             return;
         case 'origin.blocked':
             originBlocked.value = { origin: message.origin, approveUrl: message.approveUrl };
@@ -364,12 +487,9 @@ function handle(message: ServerMessage): void {
         case 'image':
             images.value = new Map(images.value).set(message.id, message.dataUrl ?? false);
             return;
-        case 'thread.removed': {
-            const next = new Map(threads.value);
-            next.delete(message.threadId);
-            threads.value = next;
+        case 'thread.removed':
+            removeThread(message.threadId);
             return;
-        }
         case 'provider.models': {
             if (message.providerThreadId) {
                 const next = new Map(threadModels.value);
@@ -410,6 +530,191 @@ function handle(message: ServerMessage): void {
     }
 }
 
+/**
+ * The extension put its relay next to the daemon's overlay: Tencil Cloud is offered as a
+ * second place to run a comment. Never on a page with a build or without a daemon, where
+ * Tencil Cloud is the whole connection already.
+ */
+function offerCloud(): void {
+    const marker = window.__TENCIL_CLOUD__;
+    if (pageBuild !== undefined || relay || marker?.version !== 1) {
+        closeCloudSide();
+        return;
+    }
+    // The extension reads this back: an overlay from before the switch never sets it.
+    marker.taken = true;
+    // A site that used Tencil Cloud before: its pins are part of this page from the start.
+    // The switch is where it was left. Never touched, it starts on Tencil Cloud there: the
+    // site was linked while no daemon ran, and is one the daemon may not even know.
+    const known = marker.known === true;
+    batch(() => {
+        cloudSide.value = { state: 'idle', link: null, provider: null, viewer: null };
+        runOn.value = known && storedRunOn() !== 'local' ? 'cloud' : 'local';
+    });
+    if (known) openCloudSide();
+}
+
+/** What the switch was last set to on this site, or null when it never was. */
+function storedRunOn(): RunSide | null {
+    try {
+        const stored = localStorage.getItem(RUN_ON_KEY);
+        return stored === 'cloud' || stored === 'local' ? stored : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The switch in the comment box. Remembered per site, in this browser. Call it from the
+ * user's click: on a site Tencil Cloud doesn't know yet, the relay opens a socket only
+ * right after a press on the page.
+ */
+export function setRunOn(side: RunSide): void {
+    const cloud = cloudSide.value;
+    if (side === 'cloud' && !cloud) return;
+    runOn.value = side;
+    try {
+        localStorage.setItem(RUN_ON_KEY, side);
+    } catch {
+        // Storage can be blocked; the choice just won't persist.
+    }
+    if (side !== 'cloud' || !cloud) return;
+    cloudPickedAt = Date.now();
+    if (cloud.state === 'idle' || cloud.state === 'closed') openCloudSide();
+}
+
+function setCloud(change: Partial<CloudSide>): void {
+    const current = cloudSide.value;
+    if (current) cloudSide.value = { ...current, ...change };
+}
+
+/** Ask the relay for a socket to Tencil Cloud: the first, or a fresh one ("Retry"). */
+export function openCloudSide(): void {
+    if (!cloudSide.value) return;
+    clearTimeout(cloudRetryTimer);
+    clearTimeout(cloudWaitTimer);
+    // A relay socket that closed still listens, for the relay connecting again on its own.
+    cloudSocket?.close();
+    setCloud({ state: 'connecting' });
+    const ws = new RelaySocket();
+    cloudSocket = ws;
+    const heard = () => clearTimeout(cloudWaitTimer);
+    const closed = () => {
+        if (cloudSocket !== ws) return;
+        heard();
+        setCloud({ state: 'closed' });
+        cloudRetryTimer = setTimeout(openCloudSide, cloudRetry);
+        cloudRetry = Math.min(cloudRetry * 2, 10_000);
+    };
+    // No word at all: said like a socket that closed, so "Retry" is there to press.
+    cloudWaitTimer = setTimeout(closed, CLOUD_WAIT_MS);
+    ws.addEventListener('open', () => {
+        // The relay says `hello` itself, with the token: there is nothing to send here.
+        heard();
+        clearTimeout(cloudRetryTimer);
+        cloudRetry = 500;
+        // The relay can be back on its own after a close: connecting again until its `ready`.
+        if (cloudSide.value?.state === 'closed') setCloud({ state: 'connecting' });
+    });
+    ws.addEventListener('message', event => {
+        heard();
+        try {
+            handleCloud(JSON.parse(String((event as MessageEvent).data)) as ServerMessage);
+        } catch (error) {
+            console.warn('[tencil] bad message', error);
+        }
+    });
+    ws.addEventListener('close', closed);
+    ws.addEventListener('setup', event => {
+        heard();
+        setUpCloud((event as MessageEvent<boolean>).data);
+    });
+}
+
+/** The extension's window needs the user before Tencil Cloud serves this site, or (false) it's done. */
+function setUpCloud(pending: boolean): void {
+    if (!pending) {
+        // `ready` came first when the site got linked: only a setup that was called off is left.
+        if (cloudSide.value?.state === 'setup') setCloud({ state: 'connecting' });
+        return;
+    }
+    // Who is signed in, if anyone, is the window's to know until the site is linked.
+    setCloud({ state: 'setup', link: null, viewer: null });
+    // The user just picked Tencil Cloud: the window comes up without a second click.
+    if (Date.now() - cloudPickedAt >= CLOUD_PICK_MS) return;
+    cloudPickedAt = Number.NEGATIVE_INFINITY;
+    postRelay('up', { kind: 'window' });
+}
+
+/**
+ * What Tencil Cloud says next to the daemon. Its pins join the daemon's, and the rest
+ * stays in `cloudSide`: the provider, the settings, the project and whoever is signed in
+ * on this page are the daemon's, and nothing here touches them.
+ */
+function handleCloud(message: ServerMessage): void {
+    switch (message.type) {
+        case 'ready':
+            batch(() => {
+                // The link follows right after (`site.linked`): the one before it stays up
+                // meanwhile, so a socket that came back doesn't blink.
+                setCloud({
+                    state: 'open',
+                    provider: message.provider,
+                    viewer: message.viewer ?? null,
+                });
+                replaceThreads('cloud', message.threads);
+            });
+            requestPendingImages('cloud');
+            return;
+        case 'site.linked':
+            setCloud({ link: { repo: message.repo, branch: message.branch } });
+            return;
+        case 'provider.status':
+            setCloud({ provider: message.provider });
+            return;
+        case 'thread.upsert':
+            upsertLocal(message.thread, 'cloud');
+            return;
+        case 'thread.removed': {
+            removeThread(message.threadId);
+            const ids = new Set(cloudThreads.value);
+            if (ids.delete(message.threadId)) cloudThreads.value = ids;
+            return;
+        }
+        case 'image':
+            images.value = new Map(images.value).set(message.id, message.dataUrl ?? false);
+            return;
+        case 'error':
+            lastError.value = {
+                message: message.message,
+                threadId: message.threadId,
+                at: Date.now(),
+            };
+            return;
+    }
+}
+
+/** Tencil Cloud leaves this page for good, with its pins: the overlay is going. */
+export function closeCloudSide(): void {
+    clearTimeout(cloudRetryTimer);
+    clearTimeout(cloudWaitTimer);
+    cloudRetry = 500;
+    cloudPickedAt = Number.NEGATIVE_INFINITY;
+    const previous = cloudSocket;
+    cloudSocket = undefined;
+    previous?.close();
+    imageSides.clear();
+    if (!cloudSide.value && cloudThreads.value.size === 0) return;
+    batch(() => {
+        const next = new Map(threads.value);
+        for (const id of cloudThreads.value) next.delete(id);
+        threads.value = next;
+        cloudThreads.value = new Set();
+        cloudSide.value = null;
+        runOn.value = 'local';
+    });
+}
+
 /** A provider's name, e.g. for a pin made with a provider that is no longer the default. */
 export function providerLabel(id: string): string {
     return settings.value?.providers.find(option => option.id === id)?.label ?? id;
@@ -434,6 +739,8 @@ export function refreshThreadModels(
     // Not through the extension's relay: a site picks no model on Tencil Cloud, and the
     // relay passes no `thread.model` on, so a picker there would do nothing.
     if (relay) return;
+    // Nor for a pin that is Tencil Cloud's on a page with a daemon: the daemon doesn't know it.
+    if ('threadId' in thread && isCloudThread(thread.threadId)) return;
     if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'provider.models', ...thread }));
     }
