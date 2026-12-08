@@ -10,8 +10,8 @@ on:
 # While the repository is private, GitHub bills every minute (macOS at 10x and Windows at 2x the Linux
 # rate, each job rounded up to a whole minute), so macOS and Windows only run on a push to master. Once
 # it's public, GitHub-hosted runners are free and every pull request is tested on all three, forks included.
-# Linux runs on Checklane and macOS on Blacksmith (GitHub's macOS runners kept leaving the job queued
-# until it was cancelled). Windows stays on GitHub: neither offers it.
+# Linux runs on Checklane, macOS and Windows on Blacksmith (Checklane offers neither, and GitHub's macOS
+# runners kept leaving the job queued until it was cancelled).
 permissions:
   contents: read
 
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'push' || !github.event.repository.private) && '["checklane-2vcpu", "blacksmith-6vcpu-macos-latest", "windows-latest"]' || '["checklane-2vcpu"]') }}
+        os: ${{ fromJSON((github.event_name == 'push' || !github.event.repository.private) && '["checklane-2vcpu", "blacksmith-6vcpu-macos-latest", "blacksmith-4vcpu-windows-2025"]' || '["checklane-2vcpu"]') }}
         node: [22]
         include:
           - os: checklane-2vcpu
