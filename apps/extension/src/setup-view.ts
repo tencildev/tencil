@@ -10,14 +10,14 @@ import type { SetupAction, SetupView } from './relay.ts';
 const styles = /* css */ `
 :root {
   --surface: #fff; --text: hsl(60 4% 5%); --muted: hsl(105 2% 40%); --line: hsl(90 2% 89%);
-  --hover: hsl(120 2% 94%); --accent: hsl(214 67% 51%); --accent-soft: hsl(214 67% 51% / 0.12);
+  --hover: hsl(120 2% 94%); --accent: hsl(214 67% 51%);
   --accent-text: hsl(214 58% 32%); --error: #d93036; --warn-soft: hsl(38 92% 50% / 0.14);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --surface: hsl(90 2% 10%); --text: hsl(120 4% 96%); --muted: hsl(105 2% 64%);
-    --line: hsl(100 2% 21%); --hover: hsl(90 2% 15%); --accent-soft: hsl(214 67% 51% / 0.2);
+    --line: hsl(100 2% 21%); --hover: hsl(90 2% 15%);
     --accent-text: hsl(214 67% 69%); --error: #ff6369; --warn-soft: hsl(38 92% 50% / 0.16);
     color-scheme: dark;
   }
@@ -86,7 +86,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .row:hover:not(:disabled) { background: var(--hover); }
 .row:focus-visible { outline-offset: -2px; }
-.row.selected { background: var(--accent-soft); color: var(--accent-text); }
+/* The one the list starts on, or the one linked now: filled, so nobody has to look for it. */
+.row.selected, .row.selected:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.row.selected:hover:not(:disabled) { filter: brightness(1.08); }
+.row.selected .name { font-weight: 600; }
+.row.selected .tag { color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55); }
+.row.selected .spinner { border-color: rgb(255 255 255 / 0.4); border-top-color: #fff; }
+.row.selected:focus-visible { outline-offset: 2px; }
 .row:disabled { opacity: 0.5; }
 .row.busy { opacity: 1; }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
