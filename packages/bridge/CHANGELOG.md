@@ -1,5 +1,16 @@
 # @tencildev/bridge
 
+## 0.8.0
+
+### Minor Changes
+
+- [#54](https://github.com/tencildev/tencil/pull/54) [`64c16f4`](https://github.com/tencildev/tencil/commit/64c16f4815e9dabf979ec991bf591aa48ed448c1) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Change the model of a thread that already exists. The pin's popover and the comment box for a thread you continue now show the model menu, and the rest of that thread runs on the model you pick. The change shows in the thread as a short note. It works for T3 Code, Codex and Claude Code. With T3 Code builds before orchestration v2, a thread can only switch between the models of its own agent. Claude Code also gets the model menu for new threads, listing Claude Code's own models. Providers opt in with the new `Provider.threadModels` and `SendMessageInput.model`.
+
+### Patch Changes
+
+- Updated dependencies [[`64c16f4`](https://github.com/tencildev/tencil/commit/64c16f4815e9dabf979ec991bf591aa48ed448c1)]:
+  - @tencildev/protocol@0.11.0
+
 ## 0.7.0
 
 ### Minor Changes
