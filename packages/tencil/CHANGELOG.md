@@ -1,5 +1,15 @@
 # tencil
 
+## 0.18.0
+
+### Minor Changes
+
+- [#54](https://github.com/tencildev/tencil/pull/54) [`64c16f4`](https://github.com/tencildev/tencil/commit/64c16f4815e9dabf979ec991bf591aa48ed448c1) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Change the model of a thread that already exists. The pin's popover and the comment box for a thread you continue now show the model menu, and the rest of that thread runs on the model you pick. The change shows in the thread as a short note. It works for T3 Code, Codex and Claude Code. With T3 Code builds before orchestration v2, a thread can only switch between the models of its own agent. Claude Code also gets the model menu for new threads, listing Claude Code's own models. Providers opt in with the new `Provider.threadModels` and `SendMessageInput.model`.
+
+### Patch Changes
+
+- [#71](https://github.com/tencildev/tencil/pull/71) [`8bf2556`](https://github.com/tencildev/tencil/commit/8bf25562e35db2f0e616d9b9609c965f148c5157) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The Update button in the overlay's settings shows up soon after a release. The daemon now looks for a new Tencil about once an hour instead of once a day, and also when a page connects (at most once every ten minutes). Before, a daemon that started just before a release only saw it a day later.
+
 ## 0.17.0
 
 ### Minor Changes
