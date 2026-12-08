@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto';
 import {
     ClientMessage,
+    dataUrlType,
     type ImageAttachment,
+    type MessageImage,
     PROTOCOL_VERSION,
     type ProjectSettings,
     type Provider,
+    type ProviderMachines,
     type ProviderMessage,
     type ServerMessage,
     type Thread,
@@ -13,6 +17,7 @@ import {
     type Viewer,
 } from '@tencildev/protocol';
 import type { GlobalContextStore } from './global-context.ts';
+import { type ImageStore, MemoryImageStore } from './image-store.ts';
 import type { ProjectProviders } from './project-providers.ts';
 import {
     batchTitle,
@@ -33,6 +38,8 @@ export interface BridgeClient {
 export interface BridgeOptions {
     providers: ProjectProviders;
     store: ThreadStore;
+    /** Where images in agent messages go; in memory when the host has nowhere to keep them. */
+    images?: ImageStore;
     project: { name: string; root: string };
     version: string;
     /**
@@ -66,6 +73,7 @@ export class Bridge {
     readonly #pendingBroadcast = new Map<string, ReturnType<typeof setTimeout>>();
     /** Screenshots of queued comments, kept in memory until the batch is sent. */
     readonly #draftAttachments = new Map<string, ImageAttachment[]>();
+    readonly #images: ImageStore;
     #offInfo: () => void = () => {};
     readonly #offDefault: () => void;
     readonly #offSettings: () => void;
@@ -73,6 +81,7 @@ export class Bridge {
 
     constructor(options: BridgeOptions) {
         this.#options = options;
+        this.#images = options.images ?? new MemoryImageStore();
         this.#followDefault();
         this.#offDefault = options.providers.onDefaultChange(() => {
             this.#followDefault();
@@ -166,6 +175,9 @@ export class Bridge {
                     if (message.provider) await providers.setDefault(message.provider);
                     if (message.batch !== undefined) await providers.setBatch(message.batch);
                     if (message.ruler !== undefined) await providers.setRuler(message.ruler);
+                    if (message.otherMachines !== undefined) {
+                        await providers.setOtherMachines(message.otherMachines);
+                    }
                     if (message.context !== undefined) await providers.setContext(message.context);
                     if (message.globalContext !== undefined) {
                         const { globalContext } = this.#options;
@@ -188,6 +200,34 @@ export class Bridge {
                 case 'thread.model':
                     await this.#switchModel(message.threadId, message.model);
                     return;
+                case 'provider.machines': {
+                    const provider = this.#provider();
+                    // Off: don't ask the provider at all (T3 Code would sign in to its MCP for it).
+                    const listing = this.#options.providers.otherMachines
+                        ? provider.listMachines?.()
+                        : undefined;
+                    const answer = (listed?: ProviderMachines) =>
+                        client.send({
+                            type: 'provider.machines',
+                            provider: provider.id,
+                            ...(listed ?? { machines: [] }),
+                        });
+                    if (!listing) return answer();
+                    // Not waited for: T3 Code signs in for this, and a comment sent meanwhile
+                    // would wait behind it.
+                    void listing.then(answer, (error: unknown) =>
+                        client.send({
+                            type: 'error',
+                            message: error instanceof Error ? error.message : String(error),
+                        }),
+                    );
+                    return;
+                }
+                case 'machine.select': {
+                    const { providers } = this.#options;
+                    await providers.setMachine(providers.defaultId, message.machine);
+                    return;
+                }
                 case 'thread.reply':
                     await this.#reply(message);
                     return;
@@ -207,11 +247,17 @@ export class Bridge {
                         anchor: message.anchor,
                     }));
                     return;
+                case 'image.get': {
+                    const dataUrl = await this.#images.get(message.id);
+                    client.send({ type: 'image', id: message.id, ...(dataUrl && { dataUrl }) });
+                    return;
+                }
                 case 'thread.delete': {
                     const thread = this.#options.store.get(message.threadId);
                     this.#draftAttachments.delete(message.threadId);
                     if (this.#options.store.delete(message.threadId)) {
                         this.#broadcast({ type: 'thread.removed', threadId: message.threadId });
+                        if (thread) this.#dropImages(thread);
                     }
                     if (!thread?.provider.threadId) return;
                     // Deleting the last open pin is done with the thread, as resolving it is.
@@ -249,7 +295,7 @@ export class Bridge {
         this.#offGlobalContext();
         for (const unwatch of this.#watches.values()) unwatch();
         for (const timer of this.#pendingBroadcast.values()) clearTimeout(timer);
-        await this.#options.store.flush();
+        await Promise.all([this.#options.store.flush(), this.#images.flush?.()]);
     }
 
     /* --------------------------------- actions --------------------------------- */
@@ -287,6 +333,7 @@ export class Bridge {
                 }),
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
+                machine: this.#options.providers.machineFor(provider.id),
             });
             this.#update(thread.id, current => ({
                 ...current,
@@ -387,6 +434,7 @@ export class Bridge {
                 text,
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
+                machine: this.#options.providers.machineFor(provider.id),
             });
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
@@ -684,7 +732,10 @@ export class Bridge {
             }
         };
         const unwatch = provider.watch(providerThreadId, {
-            message: message => each(thread => mergeMessage(thread, message)),
+            message: message => {
+                const stored = this.#storeImages(message);
+                each(thread => mergeMessage(thread, stored));
+            },
             status: (status, statusDetail) => each(thread => ({ ...thread, status, statusDetail })),
             delivery: delivery => each(thread => ({ ...thread, delivery })),
             step: step => each(thread => mergeStep(thread, step)),
@@ -720,6 +771,32 @@ export class Bridge {
             );
     }
 
+    /* --------------------------------- images ---------------------------------- */
+
+    /** Move a message's images into the image store; the thread keeps their ids. */
+    #storeImages({ images, ...message }: ProviderMessage): ThreadMessage {
+        if (!images?.length) return message;
+        const refs: MessageImage[] = [];
+        for (const image of images) {
+            const mimeType = dataUrlType(image.dataUrl);
+            if (!mimeType) continue;
+            const id = createHash('sha256').update(image.dataUrl).digest('hex').slice(0, 32);
+            this.#images.put(id, image.dataUrl);
+            refs.push({ id, mimeType, ...(image.name && { name: image.name }) });
+        }
+        return refs.length ? { ...message, images: refs } : message;
+    }
+
+    /** A pin was deleted: forget the images no other pin shows. */
+    #dropImages(deleted: Thread): void {
+        const ids = imageIds(deleted);
+        if (ids.size === 0) return;
+        for (const thread of this.#options.store.list()) {
+            for (const id of imageIds(thread)) ids.delete(id);
+        }
+        for (const id of ids) this.#images.delete(id);
+    }
+
     /* -------------------------------- providers -------------------------------- */
 
     /** The provider new pins go to. */
@@ -746,12 +823,15 @@ export class Bridge {
     #settings(): ProjectSettings {
         const { providers } = this.#options;
         const model = providers.modelFor(providers.defaultId);
+        const machine = providers.machineFor(providers.defaultId);
         return {
             provider: providers.defaultId,
             providers: providers.choices,
             ...(model ? { model } : {}),
+            ...(machine ? { machine } : {}),
             batch: providers.batch,
             ruler: providers.ruler,
+            otherMachines: providers.otherMachines,
             context: providers.context,
             ...(this.#options.globalContext && {
                 globalContext: this.#options.globalContext.get(),
@@ -808,6 +888,12 @@ function watchKey(providerId: string, providerThreadId: string): string {
     return `${providerId}:${providerThreadId}`;
 }
 
+function imageIds(thread: Thread): Set<string> {
+    return new Set(
+        thread.messages.flatMap(message => message.images?.map(image => image.id) ?? []),
+    );
+}
+
 function localMessage(text: string, createdAt: string): ThreadMessage {
     return {
         id: `${LOCAL_PREFIX}${crypto.randomUUID()}`,
@@ -818,7 +904,7 @@ function localMessage(text: string, createdAt: string): ThreadMessage {
     };
 }
 
-export function mergeMessage(thread: Thread, incoming: ProviderMessage): Thread {
+export function mergeMessage(thread: Thread, incoming: ThreadMessage): Thread {
     const message: ThreadMessage = {
         ...incoming,
         text: incoming.role === 'user' ? stripContext(incoming.text) : incoming.text,

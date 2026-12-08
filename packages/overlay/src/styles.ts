@@ -331,17 +331,20 @@ kbd {
 .target-option.selected { background: var(--n-100); }
 .target-option-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .target-option-meta { color: var(--n-500); flex: none; }
+.target-option:disabled { opacity: 0.5; cursor: default; }
+.target-option-icon { display: flex; flex: none; color: var(--n-500); }
 .target-empty { margin: 0; padding: 7px 8px; color: var(--n-500); font-size: 12px; }
 .menu-group {
   display: flex; align-items: center; gap: 6px; margin: 0;
   padding: 8px 8px 3px; color: var(--n-500); font-size: 11px; font-weight: 500;
 }
-.model-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
+.model-toggle, .machine-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
 .composer-batch { color: var(--accent-text); }
 .model-toggle-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.model-toggle svg:last-child { flex: none; transition: transform 150ms var(--ease-out); }
-.model-toggle.open { color: var(--n-950); background: var(--n-100); }
-.model-toggle.open svg:last-child { transform: rotate(180deg); }
+.model-toggle svg, .machine-toggle svg { flex: none; }
+.model-toggle svg:last-child, .machine-toggle svg:last-child { transition: transform 150ms var(--ease-out); }
+.model-toggle.open, .machine-toggle.open { color: var(--n-950); background: var(--n-100); }
+.model-toggle.open svg:last-child, .machine-toggle.open svg:last-child { transform: rotate(180deg); }
 .thread-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--n-400); }
 .inbox-item .thread-dot { margin: 7px 4px 0 2px; }
 .thread-dot-working, .thread-dot-starting { background: var(--live); animation: live 1.6s ease-in-out infinite; }
@@ -460,6 +463,39 @@ kbd {
   align-self: center; max-width: 85%; text-align: center;
   font-size: 12px; line-height: 1rem; color: var(--n-500);
 }
+.message-assistant > * + * { margin-top: 0.75rem; }
+.message-images { display: grid; gap: 8px; }
+.message-image {
+  display: block; width: 100%; min-height: 64px; max-height: 240px; overflow: hidden;
+  border-radius: 10px; background: var(--n-100); box-shadow: 0 0 0 1px var(--n-200);
+  cursor: zoom-in; transition: box-shadow 150ms var(--ease-out);
+}
+.message-image:disabled { cursor: default; }
+.message-image:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--n-400); }
+.message-image img { display: block; width: 100%; max-height: 240px; object-fit: cover; object-position: top; }
+.message-image-missing {
+  display: grid; place-items: center; cursor: default; color: var(--n-600); font-size: 12px;
+}
+.image-viewer-scrim {
+  position: fixed; inset: 0; pointer-events: auto; background: rgba(0, 0, 0, 0.6);
+  transition: opacity 180ms var(--ease-out);
+  @starting-style { opacity: 0; }
+}
+.image-viewer {
+  position: fixed; inset: 0; display: grid; place-items: center; padding: 48px 16px;
+  pointer-events: auto;
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+  @starting-style { opacity: 0; transform: scale(0.98); }
+}
+.image-viewer img {
+  max-width: 100%; max-height: 100%; object-fit: contain;
+  border-radius: 10px; box-shadow: var(--shadow); background: var(--n-50);
+}
+.image-viewer-close {
+  position: fixed; top: 12px; right: 12px; width: 32px; height: 32px;
+  color: #fff; background: rgba(0, 0, 0, 0.4);
+}
+.image-viewer-close:hover { background: rgba(0, 0, 0, 0.6); }
 
 /* Markdown, after the Eyes assistant: quiet weight, generous leading. */
 .md { font-size: 13px; }
@@ -1061,6 +1097,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 /* Reduced motion keeps fades (they aid comprehension) but drops movement. */
 @media (prefers-reduced-motion: reduce) {
   .popover, .inbox, .toast, .toolbar-hint, .settings-panel, .message-user, .pin-body,
+  .image-viewer,
   .tool, .icon-button, .toggle, .stop, .send, .segmented button, .inbox-item {
     transition-property: opacity, background-color, color;
   }

@@ -2,14 +2,17 @@ import { signal } from '@preact/signals';
 import type {
     ElementContext,
     ImageAttachment,
+    ProviderMachine,
     ProviderThreadSummary,
     Thread,
 } from '@tencildev/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
     provider,
+    providerMachines,
     providerModels,
     providerThreads,
+    refreshProviderMachines,
     refreshProviderModels,
     refreshProviderThreads,
     refreshThreadModels,
@@ -35,12 +38,13 @@ import {
     draft,
     layoutTick,
     openThreadId,
+    otherMachinesAvailable,
     queuedThreads,
     rulerOn,
     startPicking,
 } from '../lib/state.ts';
 import { AgentIcon } from './agent-icons.tsx';
-import { CameraIcon, ChevronIcon, CloseIcon, CodeIcon, LayersIcon } from './icons.tsx';
+import { CameraIcon, ChevronIcon, CloseIcon, CodeIcon, LayersIcon, MachineIcon } from './icons.tsx';
 import { timeAgo } from './inbox.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { PromptInput } from './prompt-input.tsx';
@@ -60,7 +64,7 @@ export function Composer() {
     const [height, setHeight] = useState(140);
     const [withScreenshot, setWithScreenshot] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [menu, setMenu] = useState<'target' | 'model' | null>(null);
+    const [menu, setMenu] = useState<'target' | 'model' | 'machine' | null>(null);
     /** A model picked for the continued thread, sent with this comment. */
     const [threadModel, setThreadModel] = useState<string | null>(null);
     // A new pick is a new composer: it starts beside its pin again.
@@ -68,11 +72,15 @@ export function Composer() {
 
     const providerReady = provider.value?.state === 'ready';
     const providerId = provider.value?.id;
+    const otherMachines = otherMachinesAvailable.value;
     useEffect(() => {
         if (!pending || !providerReady) return;
         refreshProviderThreads();
         refreshProviderModels();
     }, [pending, providerReady, providerId]);
+    useEffect(() => {
+        if (pending && providerReady && otherMachines) refreshProviderMachines();
+    }, [pending, providerReady, providerId, otherMachines]);
     // A thread picked from the previous provider's list can't take the pin.
     useEffect(() => {
         composerTarget.value = null;
@@ -99,9 +107,15 @@ export function Composer() {
     const target = provider.value;
     const ready = target?.state === 'ready';
     const batching = batchMode.value;
+    // A continued thread keeps its own machine; only new threads can pick one.
+    const machines = existing || !otherMachines ? undefined : machineChoices(target?.id);
+    // Models are this machine's; another machine runs its project's default.
+    const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
     const models = existing
         ? continuedModelChoices(target?.id, existing.id, threadModel)
-        : modelChoices(target?.id);
+        : elsewhere
+          ? undefined
+          : modelChoices(target?.id);
     // Only a change goes with the comment; the thread otherwise keeps its model.
     const switchTo =
         existing &&
@@ -213,6 +227,15 @@ export function Composer() {
                     }}
                 />
             )}
+            {menu === 'machine' && machines && (
+                <MachineMenu
+                    choices={machines}
+                    onPick={machine => {
+                        send({ type: 'machine.select', machine });
+                        setMenu(null);
+                    }}
+                />
+            )}
             {menu === 'model' && models && (
                 <ModelMenu
                     choices={models}
@@ -271,6 +294,20 @@ export function Composer() {
                         <LayersIcon />
                     </button>
                 )}
+                {machines && (
+                    <button
+                        type="button"
+                        class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
+                        onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
+                        title="Machine the new thread runs on"
+                    >
+                        <MachineIcon />
+                        <span class="model-toggle-label">
+                            {machines.current?.label ?? 'This machine'}
+                        </span>
+                        <ChevronIcon />
+                    </button>
+                )}
                 {models && (
                     <ModelToggle
                         choices={models}
@@ -285,6 +322,12 @@ export function Composer() {
                 )}
             </PromptInput>
             {!ready && target?.detail && <p class="hint">{target.detail}</p>}
+            {elsewhere && !batching && (
+                <p class="hint">
+                    Runs in this repository on {machines?.current?.label}, with its default model.
+                    Screenshots stay here.
+                </p>
+            )}
         </div>
     );
 }
@@ -384,6 +427,88 @@ function continuedModelChoices(
     const find = (id: string | null | undefined) => list.models.find(model => model.id === id);
     const current = find(picked) ?? find(pinned) ?? find(list.current);
     return { models: list.models, current, picked: current?.id ?? null };
+}
+
+interface MachineChoices {
+    machines: ProviderMachine[];
+    /** The machine new threads run on: the picked one, else the provider's default. */
+    current?: ProviderMachine;
+    picked: string | null;
+    fallback?: ProviderMachine;
+}
+
+/**
+ * Offered when there's more than one machine, or when a machine is still picked
+ * that's gone: new threads fail rather than run elsewhere, so it must stay changeable.
+ */
+function machineChoices(providerId: string | undefined): MachineChoices | undefined {
+    const list = providerMachines.value;
+    if (!list || list.provider !== providerId || list.machines.length === 0) return undefined;
+    const saved = settings.value?.machine;
+    const fallback = list.machines.find(machine => machine.id === list.defaultMachine);
+    const pickedId = saved && saved !== fallback?.id ? saved : null;
+    const missing = pickedId && !list.machines.some(machine => machine.id === pickedId);
+    const machines = missing
+        ? [
+              ...list.machines,
+              { id: pickedId, label: 'Picked machine', reachable: false, detail: 'Not linked now' },
+          ]
+        : list.machines;
+    if (machines.length < 2) return undefined;
+    return {
+        machines,
+        current: machines.find(machine => machine.id === pickedId) ?? fallback,
+        picked: pickedId,
+        fallback,
+    };
+}
+
+function MachineMenu({
+    choices,
+    onPick,
+}: {
+    choices: MachineChoices;
+    onPick: (machine: string | null) => void;
+}) {
+    return (
+        <div class="target-menu" role="listbox">
+            {choices.machines.map(machine => {
+                const isDefault = machine.id === choices.fallback?.id;
+                const selected = isDefault
+                    ? choices.picked === null
+                    : choices.picked === machine.id;
+                return (
+                    <button
+                        key={machine.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        disabled={!machine.reachable}
+                        title={machine.detail}
+                        class={`target-option${selected ? ' selected' : ''}`}
+                        onClick={() => onPick(isDefault ? null : machine.id)}
+                    >
+                        <span class="target-option-icon">
+                            <MachineIcon />
+                        </span>
+                        <span class="target-option-title">{machine.label}</span>
+                        {isDefault && machine.label !== 'This machine' && (
+                            <span class="target-option-meta">This machine</span>
+                        )}
+                        {!machine.reachable && (
+                            <span class="target-option-meta">
+                                {/expired/i.test(machine.detail ?? '')
+                                    ? 'Link expired'
+                                    : /not linked/i.test(machine.detail ?? '')
+                                      ? 'Not linked'
+                                      : 'Offline'}
+                            </span>
+                        )}
+                    </button>
+                );
+            })}
+        </div>
+    );
 }
 
 function TargetMenu({ onPick }: { onPick: (summary: ProviderThreadSummary | null) => void }) {

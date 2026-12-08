@@ -22,12 +22,15 @@ export {
 export { FakeRegistry, type FakeRegistryOptions } from './fake-registry.ts';
 export {
     CODEX_PROVIDER,
+    type FakeLinkedMachine,
     type FakeMessage,
     type FakeProject,
     type FakeProvider,
+    type FakeRemoteThread,
     type FakeT3Options,
     FakeT3Server,
     type FakeThread,
     type FakeToolCall,
 } from './fake-t3-server.ts';
+export { testScreenshot } from './test-image.ts';
 export { waitFor } from './wait-for.ts';
