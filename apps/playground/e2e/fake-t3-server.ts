@@ -1,10 +1,64 @@
-import { CODEX_PROVIDER, FakeT3Server } from '@tencildev/testing';
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { CODEX_PROVIDER, FakeT3Server, type FakeToolCall } from '@tencildev/testing';
+
+const DEMO_TOOLS: FakeToolCall[] = [
+    { type: 'file_search', durationMs: 900, fields: { pattern: 'PricingCard' } },
+    {
+        type: 'command_execution',
+        durationMs: 700,
+        fields: { input: 'cat src/components/pricing-card.tsx' },
+    },
+    { type: 'command_execution', durationMs: 600, fields: { input: 'cat src/styles.css' } },
+    { type: 'file_search', durationMs: 1200, fields: { pattern: '--accent' } },
+    {
+        type: 'file_change',
+        durationMs: 1800,
+        fields: { fileName: 'src/components/pricing-card.tsx' },
+    },
+    { type: 'file_change', durationMs: 1100, fields: { fileName: 'src/styles.css' } },
+    { type: 'command_execution', durationMs: 2600, fields: { input: 'pnpm typecheck' } },
+    { type: 'command_execution', durationMs: 1400, fields: { input: 'pnpm test pricing-card' } },
+];
+
+const REPO = 'github.com/tencildev/tencil';
 
 /** Fake T3 Code for the browser tests; Playwright starts this as a web server. */
 const port = Number(process.env.FAKE_T3_PORT ?? 47390);
+/** `FAKE_T3_DEMO=1`: every turn plays a run of tool calls first, to look at the overlay by hand. */
+const demo = process.env.FAKE_T3_DEMO === '1';
 const server = await FakeT3Server.start({
     port,
+    // The orchestration protocol current T3 Code builds speak: it has the agent's screenshots.
+    protocol: 2,
+    label: 'Studio',
+    // What the stand-in `t3` CLI prints, so Tencil signs in to `/mcp` as it would for real.
+    pairingCode: process.env.FAKE_T3_PAIRING_CODE,
+    projects: [
+        {
+            id: 'tencil',
+            title: 'tencil',
+            workspaceRoot: realpathSync.native(resolve(import.meta.dirname, '../../..')),
+            repositoryIdentity: { canonicalKey: REPO },
+        },
+    ],
+    linkedMachines: [
+        {
+            environmentId: 'env-macbook',
+            label: 'MacBook Pro',
+            projects: [
+                {
+                    id: 'tencil-mac',
+                    title: 'tencil',
+                    workspaceRoot: '/Users/me/Code/tencil',
+                    repositoryIdentity: { canonicalKey: REPO },
+                },
+            ],
+        },
+        { environmentId: 'env-vps', label: 'VPS', status: 'expired', projects: [] },
+    ],
     chunkDelayMs: 25,
+    ...(demo ? { protocol: 2 as const, tools: DEMO_TOOLS } : {}),
     providers: [
         CODEX_PROVIDER,
         {

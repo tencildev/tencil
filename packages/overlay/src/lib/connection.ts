@@ -6,6 +6,7 @@ import type {
     ProjectSettings,
     ProjectSource,
     ProviderInfo,
+    ProviderMachine,
     ProviderModel,
     ProviderProject,
     ProviderThreadSummary,
@@ -48,12 +49,27 @@ export const providerModels = signal<{
     models: ProviderModel[];
     defaultModel?: string;
 } | null>(null);
+/** Models each thread can switch to, by `threadModelsKey`; `current` is what it runs on now. */
+export const threadModels = signal<
+    ReadonlyMap<string, { models: ProviderModel[]; current?: string }>
+>(new Map());
+/** Machines the default provider can start threads on (null until fetched or unsupported). */
+export const providerMachines = signal<{
+    provider: string;
+    machines: ProviderMachine[];
+    defaultMachine?: string;
+} | null>(null);
 /** Set when the daemon can't tell which project this page belongs to. */
 export const projectChoices = signal<Array<{ root: string; title: string }> | null>(null);
 /** Set when the daemon refused this site; the developer can allow it at `approveUrl`. */
 export const originBlocked = signal<{ origin: string; approveUrl: string } | null>(null);
 /** What to do when there are no project choices. */
 export const projectChoicesHint = signal<string | undefined>(undefined);
+/**
+ * Images agent messages refer to, by id: a data URL once the bridge sent it,
+ * `null` while asked for, `false` when the bridge doesn't have it.
+ */
+export const images = signal<ReadonlyMap<string, string | null | false>>(new Map());
 export const lastError = signal<{ message: string; threadId?: string; at: number } | null>(null);
 
 let socket: WebSocket | undefined;
@@ -126,6 +142,21 @@ export function send(message: ClientMessageInput): boolean {
     return true;
 }
 
+/** Ask the bridge for an image a message shows, once. */
+export function requestImage(id: string): void {
+    if (images.value.has(id)) return;
+    images.value = new Map(images.value).set(id, null);
+    if (socket?.readyState === WebSocket.OPEN)
+        socket.send(JSON.stringify({ type: 'image.get', id }));
+}
+
+/** Ask again for images still on their way when the connection dropped. */
+function requestPendingImages(): void {
+    for (const [id, dataUrl] of images.value) {
+        if (dataUrl === null) socket?.send(JSON.stringify({ type: 'image.get', id }));
+    }
+}
+
 /** Optimistic insert so a new pin renders before the bridge round-trips. */
 export function upsertLocal(thread: Thread): void {
     const next = new Map(threads.value);
@@ -195,6 +226,7 @@ function handle(message: ServerMessage): void {
                 update.value = message.update ?? null;
                 threads.value = new Map(message.threads.map(thread => [thread.id, thread]));
             });
+            requestPendingImages();
             return;
         case 'origin.blocked':
             originBlocked.value = { origin: message.origin, approveUrl: message.approveUrl };
@@ -240,10 +272,14 @@ function handle(message: ServerMessage): void {
                 providerThreads.value = null;
                 providerProject.value = null;
                 providerModels.value = null;
+                providerMachines.value = null;
             });
             return;
         case 'thread.upsert':
             upsertLocal(message.thread);
+            return;
+        case 'image':
+            images.value = new Map(images.value).set(message.id, message.dataUrl ?? false);
             return;
         case 'thread.removed': {
             const next = new Map(threads.value);
@@ -251,11 +287,28 @@ function handle(message: ServerMessage): void {
             threads.value = next;
             return;
         }
-        case 'provider.models':
+        case 'provider.models': {
+            if (message.providerThreadId) {
+                const next = new Map(threadModels.value);
+                next.set(threadModelsKey(message.provider, message.providerThreadId), {
+                    models: message.models,
+                    current: message.defaultModel,
+                });
+                threadModels.value = next;
+                return;
+            }
             providerModels.value = {
                 provider: message.provider,
                 models: message.models,
                 defaultModel: message.defaultModel,
+            };
+            return;
+        }
+        case 'provider.machines':
+            providerMachines.value = {
+                provider: message.provider,
+                machines: message.machines,
+                defaultMachine: message.defaultMachine,
             };
             return;
         case 'provider.threads':
@@ -288,6 +341,25 @@ export function refreshProviderThreads(): void {
 export function refreshProviderModels(): void {
     if (socket?.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: 'provider.models' }));
+    }
+}
+
+export function threadModelsKey(provider: string, providerThreadId: string): string {
+    return `${provider}:${providerThreadId}`;
+}
+
+/** Ask which models a pin's thread, or a thread of the default provider, can switch to. */
+export function refreshThreadModels(
+    thread: { threadId: string } | { providerThreadId: string },
+): void {
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'provider.models', ...thread }));
+    }
+}
+
+export function refreshProviderMachines(): void {
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'provider.machines' }));
     }
 }
 

@@ -3,6 +3,7 @@ import type { ProviderInfo } from './messages.ts';
 import type {
     Delivery,
     MessageRole,
+    ProviderMachine,
     ProviderModel,
     ProviderProject,
     ProviderThreadSummary,
@@ -33,6 +34,13 @@ export interface Provider {
     listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }>;
     /** Models new threads can run on, and the one they use by default. Optional. */
     listModels?(): Promise<ProviderModels>;
+    /**
+     * Models an existing thread can switch to, with `defaultModel` the one it runs
+     * on now. Only providers that can change a thread's model mid-way have it.
+     */
+    threadModels?(providerThreadId: string): Promise<ProviderModels>;
+    /** Machines new threads can run on, and the one they use by default. Optional. */
+    listMachines?(): Promise<ProviderMachines>;
     /** Deep link into the provider UI for a thread, when it has one. */
     threadUrl(providerThreadId: string): string | undefined;
     createThread(input: CreateThreadInput): Promise<CreatedThread>;
@@ -59,12 +67,23 @@ export interface CreateThreadInput {
     attachments: ImageAttachment[];
     /** A `ProviderModel.id` the user picked; the provider's default when absent or unknown. */
     model?: string;
+    /**
+     * A `ProviderMachine.id` the user picked; the provider's default when absent. One that
+     * can't be reached fails, so a thread never runs on a machine the user didn't pick.
+     */
+    machine?: string;
 }
 
 export interface ProviderModels {
     models: ProviderModel[];
     /** `ProviderModel.id` new threads use when none is picked. */
     defaultModel?: string;
+}
+
+export interface ProviderMachines {
+    machines: ProviderMachine[];
+    /** `ProviderMachine.id` new threads use when none is picked. */
+    defaultMachine?: string;
 }
 
 export interface CreatedThread {
@@ -78,6 +97,8 @@ export interface SendMessageInput {
     providerThreadId: string;
     text: string;
     attachments: ImageAttachment[];
+    /** A `ProviderModel.id` from `threadModels`: this turn and the next ones run on it. */
+    model?: string;
 }
 
 export interface ProviderMessage {
@@ -86,6 +107,18 @@ export interface ProviderMessage {
     text: string;
     streaming: boolean;
     createdAt: string;
+    /**
+     * Images the agent took or read while it worked (a tool's screenshot), sent
+     * whole with every update of the message. A message may carry only images.
+     */
+    images?: ProviderImage[];
+}
+
+/** An image as the agent produced it. See `agentImage` for the types the overlay shows. */
+export interface ProviderImage {
+    /** `data:image/png;base64,…` */
+    dataUrl: string;
+    name?: string;
 }
 
 export interface ThreadSink {

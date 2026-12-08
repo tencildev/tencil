@@ -1,4 +1,9 @@
-import type { ImageAttachment, ProviderMessage, ThreadStatus } from '@tencildev/protocol';
+import type {
+    ImageAttachment,
+    ProviderMessage,
+    ThreadStatus,
+    ThreadStep,
+} from '@tencildev/protocol';
 import type { RpcSocket } from '../rpc-socket.ts';
 
 export type RuntimeMode = 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
@@ -12,7 +17,14 @@ export interface ModelSelection {
 
 export interface TrackerUpdate {
     messages: ProviderMessage[];
+    /**
+     * Finished tool calls whose output T3 Code left off the stream; images in it
+     * show once read with `orchestration.getTurnItem` (V2 only).
+     */
+    toolItems?: Array<{ id: string; createdAt: string }>;
     status?: { status: Exclude<ThreadStatus, 'starting' | 'draft'>; detail?: string };
+    /** Tool calls of the latest turn that started or changed (V2 only). */
+    steps?: ThreadStep[];
     gone?: boolean;
 }
 
@@ -39,6 +51,8 @@ export interface SendInput {
     threadId: string;
     text: string;
     attachments: ImageAttachment[];
+    /** Switch the thread to this model from this turn on. */
+    modelSelection?: ModelSelection;
     busy: boolean;
     runtimeMode: RuntimeMode;
     interactionMode: 'default' | 'plan';
@@ -52,6 +66,8 @@ export interface SendInput {
  */
 export interface ProtocolAdapter {
     readonly version: 1 | 2;
+    /** A thread can move to another agent (Codex → Claude), not just another model of its own. */
+    readonly switchesAgents: boolean;
     createProject(
         socket: RpcSocket,
         input: { projectId: string; title: string; workspaceRoot: string },

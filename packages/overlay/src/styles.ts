@@ -340,17 +340,20 @@ kbd {
 .target-option.selected { background: var(--n-100); }
 .target-option-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .target-option-meta { color: var(--n-500); flex: none; }
+.target-option:disabled { opacity: 0.5; cursor: default; }
+.target-option-icon { display: flex; flex: none; color: var(--n-500); }
 .target-empty { margin: 0; padding: 7px 8px; color: var(--n-500); font-size: 12px; }
 .menu-group {
   display: flex; align-items: center; gap: 6px; margin: 0;
   padding: 8px 8px 3px; color: var(--n-500); font-size: 11px; font-weight: 500;
 }
-.model-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
+.model-toggle, .machine-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
 .composer-batch { color: var(--accent-text); }
 .model-toggle-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.model-toggle svg:last-child { flex: none; transition: transform 150ms var(--ease-out); }
-.model-toggle.open { color: var(--n-950); background: var(--n-100); }
-.model-toggle.open svg:last-child { transform: rotate(180deg); }
+.model-toggle svg, .machine-toggle svg { flex: none; }
+.model-toggle svg:last-child, .machine-toggle svg:last-child { transition: transform 150ms var(--ease-out); }
+.model-toggle.open, .machine-toggle.open { color: var(--n-950); background: var(--n-100); }
+.model-toggle.open svg:last-child, .machine-toggle.open svg:last-child { transform: rotate(180deg); }
 .thread-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--n-400); }
 .inbox-item .thread-dot { margin: 7px 4px 0 2px; }
 .thread-dot-working, .thread-dot-starting { background: var(--live); animation: live 1.6s ease-in-out infinite; }
@@ -464,6 +467,44 @@ kbd {
   @starting-style { opacity: 0; transform: translateY(8px); filter: blur(4px); }
 }
 .message-assistant { color: var(--n-950); }
+/* Tencil's own notes in the thread, e.g. a model switch: a quiet line between the turns. */
+.message-system {
+  align-self: center; max-width: 85%; text-align: center;
+  font-size: 12px; line-height: 1rem; color: var(--n-500);
+}
+.message-assistant > * + * { margin-top: 0.75rem; }
+.message-images { display: grid; gap: 8px; }
+.message-image {
+  display: block; width: 100%; min-height: 64px; max-height: 240px; overflow: hidden;
+  border-radius: 10px; background: var(--n-100); box-shadow: 0 0 0 1px var(--n-200);
+  cursor: zoom-in; transition: box-shadow 150ms var(--ease-out);
+}
+.message-image:disabled { cursor: default; }
+.message-image:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--n-400); }
+.message-image img { display: block; width: 100%; max-height: 240px; object-fit: cover; object-position: top; }
+.message-image-missing {
+  display: grid; place-items: center; cursor: default; color: var(--n-600); font-size: 12px;
+}
+.image-viewer-scrim {
+  position: fixed; inset: 0; pointer-events: auto; background: rgba(0, 0, 0, 0.6);
+  transition: opacity 180ms var(--ease-out);
+  @starting-style { opacity: 0; }
+}
+.image-viewer {
+  position: fixed; inset: 0; display: grid; place-items: center; padding: 48px 16px;
+  pointer-events: auto;
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+  @starting-style { opacity: 0; transform: scale(0.98); }
+}
+.image-viewer img {
+  max-width: 100%; max-height: 100%; object-fit: contain;
+  border-radius: 10px; box-shadow: var(--shadow); background: var(--n-50);
+}
+.image-viewer-close {
+  position: fixed; top: 12px; right: 12px; width: 32px; height: 32px;
+  color: #fff; background: rgba(0, 0, 0, 0.4);
+}
+.image-viewer-close:hover { background: rgba(0, 0, 0, 0.6); }
 
 /* Markdown, after the Eyes assistant: quiet weight, generous leading. */
 .md { font-size: 13px; }
@@ -517,26 +558,87 @@ kbd {
   box-shadow: 0 0 0 1px var(--n-200); font-size: 12px;
 }
 
-/* A provider's steps for the turn (Tencil Cloud: sandbox, clone, install, the agent's tool calls). */
-.steps-toggle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--n-600); }
-.steps-toggle:hover { color: var(--n-900); }
-.steps-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.steps-toggle svg { flex: none; color: var(--n-500); transition: transform 150ms var(--ease-out); }
-.steps-toggle.open svg { transform: rotate(180deg); }
-.steps {
-  display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto;
-  margin: 0 2px 10px; padding: 10px 12px; list-style: none; border-radius: 0.875rem;
-  background: var(--n-100); color: var(--n-700); font-size: 12px; line-height: 1rem;
+/*
+ * The turn's activity: a provider's steps (the agent's tool calls; on Tencil
+ * Cloud also sandbox, clone, install). Live, it's a header that opens a rolling
+ * window of the newest calls; done, one line that opens the full list.
+ */
+.activity {
+  display: grid; gap: 6px; padding: 8px 10px 9px;
+  border-radius: 0.875rem; background: var(--n-100);
+  color: var(--n-700); font-size: 12px; line-height: 16px;
+  transition: opacity 250ms var(--ease-out), translate 250ms var(--ease-out);
+  @starting-style { opacity: 0; translate: 0 4px; }
 }
-.step { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.step-child { padding-left: 20px; color: var(--n-600); }
-.step-mark { display: inline-grid; place-items: center; width: 12px; flex: none; color: var(--n-500); }
-.step-mark svg { width: 12px; height: 12px; }
-.step-done .step-mark { color: var(--done); }
-.step-failed, .step-failed .step-mark { color: var(--error); }
-.step-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.step-detail { margin-left: 6px; color: var(--n-500); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; }
-.step-time { flex: none; color: var(--n-500); font-variant-numeric: tabular-nums; }
+.activity-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; }
+.activity-toggle {
+  display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 20px;
+  padding: 0; color: inherit; text-align: left;
+}
+button.activity-toggle { cursor: pointer; }
+.activity-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.activity-toggle > svg { flex: none; color: var(--n-500); transition: transform 150ms var(--ease-out); }
+button.activity-toggle:hover > svg { color: var(--n-900); }
+.activity.open .activity-toggle > svg { transform: rotate(180deg); }
+.activity-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--n-900); }
+.activity-waiting .activity-title { color: var(--warn); }
+.waiting-dot { width: 6px; height: 6px; border-radius: 999px; background: #e69a10; flex: none; }
+.activity-clock { flex: none; color: var(--n-500); font-variant-numeric: tabular-nums; }
+.activity-stop {
+  display: grid; place-items: center; width: 20px; height: 20px; margin-right: -4px;
+  border-radius: 999px; color: var(--n-600); flex: none;
+}
+.activity-stop svg { width: 12px; height: 12px; }
+.activity-open { flex: none; color: var(--n-950); font-weight: 500; }
+/* A window \`--rows\` high; the list sits on its floor and slides up as steps arrive. */
+.activity-window {
+  height: calc(var(--rows) * 22px - 6px); overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  transition: height 320ms var(--ease-out);
+}
+.activity-window-full {
+  mask-image: linear-gradient(to bottom, transparent, #000 14px);
+}
+.activity-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.activity-step {
+  display: flex; align-items: center; gap: 8px; min-width: 0; height: 16px;
+  color: var(--n-600);
+  transition: color 300ms ease, opacity 300ms var(--ease-out), filter 300ms var(--ease-out);
+  @starting-style { opacity: 0; filter: blur(3px); }
+}
+.activity-step.step-running { color: var(--n-900); }
+.activity-step.step-failed { color: var(--error); }
+.activity-step.step-skipped { opacity: 0.6; }
+.activity-step.step-child { padding-left: 20px; }
+.activity-icon { display: grid; place-items: center; width: 12px; flex: none; color: var(--n-500); }
+.activity-icon svg { width: 12px; height: 12px; }
+.activity-icon .dot { width: 4px; height: 4px; border-radius: 999px; background: currentColor; }
+.step-running .activity-icon { color: var(--live); }
+.step-failed .activity-icon { color: var(--error); }
+.activity-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-label .shimmer { display: inline; }
+.activity-time { flex: none; color: var(--n-500); font-variant-numeric: tabular-nums; }
+.activity-done { padding: 0; background: none; }
+.activity-summary {
+  display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%;
+  padding: 2px 0; color: var(--n-600); text-align: left;
+}
+.activity-summary:hover { color: var(--n-900); }
+.activity-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.activity-summary > svg { flex: none; color: var(--n-500); transition: transform 150ms var(--ease-out); }
+.activity-done.open .activity-summary > svg { transform: rotate(180deg); }
+.activity-check { color: var(--done); }
+.activity-all {
+  max-height: 220px; overflow-y: auto; padding: 8px 10px;
+  border-radius: 0.875rem; background: var(--n-100);
+  transition: opacity 200ms var(--ease-out);
+  @starting-style { opacity: 0; }
+}
+
+/* Hovering a busy pin: who it is and what its agent is doing. */
+.peek { padding: 8px; display: grid; gap: 6px; cursor: pointer; }
+.peek-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0 4px; font-size: 12px; }
+.peek-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--n-700); }
 
 /* A color wave across the label, one character at a time. */
 .shimmer { display: inline-flex; align-items: center; line-height: 1; user-select: none; }
@@ -989,6 +1091,7 @@ kbd {
   .icon-button:hover { background: var(--n-100); color: var(--n-950); }
   .divider:hover::before { background: rgba(255, 255, 255, 0.35); }
   .toggle:hover, .stop:hover { background: var(--n-100); }
+  .activity-stop:hover { background: var(--n-200); color: var(--n-950); }
   .inbox-item:hover { background: var(--n-100); }
   .project-picker-option:hover { background: rgba(255, 255, 255, 0.08); }
   .composer-provider:hover, .target-option:hover { background: var(--n-100); color: var(--n-950); }
@@ -1003,6 +1106,7 @@ kbd {
 /* Reduced motion keeps fades (they aid comprehension) but drops movement. */
 @media (prefers-reduced-motion: reduce) {
   .popover, .inbox, .toast, .toolbar-hint, .settings-panel, .message-user, .pin-body,
+  .image-viewer,
   .tool, .icon-button, .toggle, .stop, .send, .segmented button, .inbox-item {
     transition-property: opacity, background-color, color;
   }
@@ -1012,5 +1116,6 @@ kbd {
   @keyframes pin-bloom { from { opacity: 0; } }
   @keyframes pin-dissolve { to { opacity: 0; } }
   .shimmer > span[aria-hidden], .status-ping, .live-dot { animation: none; }
+  .activity-window, .activity-step { transition: none; }
 }
 `;

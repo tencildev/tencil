@@ -1,5 +1,31 @@
 # tencil
 
+## 0.17.0
+
+### Minor Changes
+
+- [#45](https://github.com/tencildev/tencil/pull/45) [`1d62856`](https://github.com/tencildev/tencil/commit/1d62856023723c399c6006cc8dc735a83cdc824a) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Screenshots the agent takes while it works now show in the pin's thread, under its reply: browser screenshots from MCP tools and image files it reads, from Claude Code, Codex and T3 Code. Click one to see it full size. The daemon keeps them next to the project's pins, so they're still there after a reload, and drops them with the pin. T3 Code builds on the older orchestration protocol and Ensemble still send text only.
+
+- [#44](https://github.com/tencildev/tencil/pull/44) [`070bd75`](https://github.com/tencildev/tencil/commit/070bd75ce3a0d773460b0c83d55547b8085c7fce) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - T3 Code pins can run on another machine. When T3 Code links to other computers (Settings → Labs → Linked environments), the composer shows a machine picker next to the model picker. The thread starts in the same repository on that machine. Tencil signs in to T3 Code's MCP on its own, so there is nothing to set up. Replies from another machine refresh every few seconds, and screenshots stay on this machine. To keep every pin on this machine, turn off Settings → Agent → Other machines; that also hides the picker.
+
+## 0.16.0
+
+### Minor Changes
+
+- [#34](https://github.com/tencildev/tencil/pull/34) [`c1adb1f`](https://github.com/tencildev/tencil/commit/c1adb1f1f74821a0110c623f72177b104e3378fb) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - See what the agent is doing while a pin works. The thread shows a live clock, Stop and the
+  newest tool calls ("Reading app.tsx", "Ran pnpm test") as they happen; once the turn is done
+  they fold into one line, such as "Read 3 files, edited 2 files · 13s", that opens the full
+  list. Hover a working pin to see the same activity without opening it. Claude Code and T3 Code
+  report their tool calls. `ThreadStep` gains an optional `kind` (`read`, `search`, `edit`,
+  `command`, `web`, `agent` or `tool`) for its icon, and `FakeT3Server` takes `tools`: tool calls
+  each V2 turn makes before it replies.
+
+## 0.15.2
+
+### Patch Changes
+
+- [#59](https://github.com/tencildev/tencil/pull/59) [`5da1513`](https://github.com/tencildev/tencil/commit/5da1513e11e40aef7f95ba88d3cd03d163876754) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Using Tencil no longer closes an open combobox on the page, like a Base UI or shadcn searchable select. You can click the toolbar, comment on an option and type while it stays open.
+
 ## 0.15.1
 
 ### Patch Changes

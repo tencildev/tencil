@@ -60,7 +60,7 @@ jobs:
     # Off until the store is set up (apps/extension/README.md, "Releasing"): set the repository
     # variable EXTENSION_RELEASE_ENABLED=true.
     if: github.repository == 'tencildev/tencil' && github.ref == 'refs/heads/master' && vars.EXTENSION_RELEASE_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    runs-on: checklane-2vcpu
     env:
       PUBLISHER_ID: ${{ vars.CHROME_WEBSTORE_PUBLISHER_ID }}
       EXTENSION_ID: ${{ vars.CHROME_WEBSTORE_EXTENSION_ID }}

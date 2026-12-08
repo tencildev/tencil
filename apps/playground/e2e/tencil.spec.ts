@@ -62,6 +62,33 @@ test('pins a prompt on an element and streams the reply into it', async ({ page 
     await expect(overlay(page).locator('.pin.pin-done')).toHaveCount(1);
 });
 
+test('shows the screenshot the agent takes and opens it full size', async ({ page }) => {
+    await openPlayground(page);
+    await pinElement(page, 'Choose Pro', 'Take a screenshot after making it green');
+
+    const thread = overlay(page).locator('.thread');
+    const shot = thread.locator('.message-image img');
+    await expect(shot).toBeVisible({ timeout: 10_000 });
+    await expect(shot).toHaveAttribute('src', /^data:image\/png;base64,/);
+    await expect(thread.locator('.message-assistant').last()).toContainText('Updated it.');
+
+    await thread.locator('.message-image').click();
+    const viewer = overlay(page).getByRole('dialog', { name: 'Screenshot from the agent' });
+    await expect(viewer.locator('img')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+    await expect(thread).toBeVisible();
+
+    // Still there after a reload, from the daemon's image store.
+    await page.reload();
+    await expect(overlay(page).locator('.status-dot.status-ok')).toBeVisible({ timeout: 15_000 });
+    await overlay(page).locator('.pin .pin-body').last().click();
+    await expect(overlay(page).locator('.thread .message-image img')).toBeVisible();
+    // Later tests count the pins on the page.
+    await overlay(page).getByRole('button', { name: 'Delete' }).click();
+    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+});
+
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {
     await openPlayground(page);
     // The pin itself is a 0×0 anchor; its body is what you see and click.
@@ -328,6 +355,115 @@ test('picks the agent and model new threads run on', async ({ page }) => {
     await toggle.click();
     await composer.getByRole('option', { name: /^Default/ }).click();
     await expect(toggle).toHaveText('GPT Test');
+});
+
+test("changes a thread's model from its popover, for the rest of the thread", async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: 'Claude Test', exact: true }).click();
+    await composer.locator('textarea').fill('Tighten the heading');
+    await composer.locator('textarea').press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 10_000,
+    });
+
+    // The thread runs on Claude; this T3 Code can switch it to any agent's model.
+    const toggle = thread.locator('.model-toggle');
+    await expect(toggle).toHaveText('Claude Test');
+    await toggle.click();
+    await expect(thread.getByRole('option')).toHaveText([
+        'GPT Test',
+        'Claude Test',
+        'Claude Test Mini',
+    ]);
+    await thread.getByRole('option', { name: 'Claude Test Mini' }).click();
+    await expect(thread.locator('.message-system')).toHaveText('Switched to Claude Test Mini');
+    await expect(toggle).toHaveText('Claude Test Mini');
+
+    const reply = thread.locator('textarea');
+    await reply.fill('And a little bolder');
+    await reply.press('Enter');
+    await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
+    await expect(thread.locator('.message-system')).toHaveCount(1);
+    await expect(toggle).toHaveText('Claude Test Mini');
+    await thread.getByTitle('Close (Esc)').click();
+
+    // Back to T3 Code's default for the tests after this one.
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: /^Default/ }).click();
+    await expect(composer.locator('.model-toggle')).toHaveText('GPT Test');
+});
+
+test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    await expect(machine).toHaveText('Studio');
+    await machine.click();
+    // An expired link is shown but can't be picked.
+    await expect(composer.getByRole('option', { name: /VPS/ })).toBeDisabled();
+    await composer.getByRole('option', { name: 'MacBook Pro' }).click();
+    await expect(machine).toHaveText('MacBook Pro');
+    // That machine runs its own default model, so the model picker steps aside.
+    await expect(composer.locator('.model-toggle')).toHaveCount(0);
+    await expect(composer.locator('.hint')).toContainText('on MacBook Pro');
+
+    const input = composer.locator('textarea');
+    await input.fill('Make the heading bolder');
+    await input.press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 15_000,
+    });
+
+    // Back to this machine for the tests after this one.
+    await thread.getByTitle('Close (Esc)').click();
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
+    await expect(composer.locator('.model-toggle')).toBeVisible();
+});
+
+test('turns other machines off in settings', async ({ page }) => {
+    await openPlayground(page);
+    const settings = overlay(page).locator('.settings-panel');
+    const otherMachines = settings.getByRole('switch', { name: /Other machines/ });
+    const composer = overlay(page).locator('.composer');
+    const openSettings = async () => {
+        await overlay(page).locator('.tool[title="Settings"]').click();
+        await settings.getByRole('button', { name: 'Agent', exact: true }).click();
+    };
+
+    await openSettings();
+    await expect(otherMachines).toBeChecked();
+    await otherMachines.click();
+    await expect(otherMachines).not.toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(composer.locator('.model-toggle')).toBeVisible();
+    await expect(composer.locator('.machine-toggle')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // On again for the tests after this one.
+    await openSettings();
+    await otherMachines.click();
+    await expect(otherMachines).toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await expect(composer.locator('.machine-toggle')).toHaveText('Studio');
 });
 
 test('queues several comments and sends them as one thread', async ({ page }) => {

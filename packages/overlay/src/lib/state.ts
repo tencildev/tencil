@@ -47,6 +47,8 @@ export const rulerAnchor = signal<{
 } | null>(null);
 export const draft = signal<Draft | null>(null);
 export const openThreadId = signal<string | null>(null);
+/** An image from a thread, shown full size over the page. */
+export const viewedImage = signal<{ src: string; alt: string } | null>(null);
 export const inboxOpen = signal(false);
 export const settingsOpen = signal(false);
 export type SettingsSection =
@@ -118,6 +120,15 @@ export function setRulerAvailable(on: boolean): void {
     const current = settings.value;
     if (!current || !send({ type: 'settings.update', ruler: on })) return;
     settings.value = { ...current, ruler: on };
+}
+
+/** New threads can run on other machines; a bridge from before the setting leaves it out. */
+export const otherMachinesAvailable = computed(() => settings.value?.otherMachines !== false);
+
+export function setOtherMachinesAvailable(on: boolean): void {
+    const current = settings.value;
+    if (!current || !send({ type: 'settings.update', otherMachines: on })) return;
+    settings.value = { ...current, otherMachines: on };
 }
 
 export function toggleRuler(): void {

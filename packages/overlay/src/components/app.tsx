@@ -13,8 +13,10 @@ import { dark } from '../lib/theme.ts';
 import { AreaSelection } from './area-selection.tsx';
 import { Composer } from './composer.tsx';
 import { Highlight } from './highlight.tsx';
+import { ImageViewer } from './image-viewer.tsx';
 import { Inbox, PENDING_OPEN_KEY, revealAnchor } from './inbox.tsx';
 import { MeasureGuides } from './measure-guides.tsx';
+import { PinPeek } from './pin-peek.tsx';
 import { Pins } from './pins.tsx';
 import { SettingsPanel } from './settings-panel.tsx';
 import { ThreadPanel } from './thread-panel.tsx';
@@ -37,12 +39,14 @@ export function App() {
             <AreaSelection />
             <MeasureGuides />
             <Pins />
+            <PinPeek />
             <Composer />
             <ThreadPanel />
             <Inbox />
             <Toast />
             <Toolbar />
             {settingsOpen.value && mode.value !== 'picking' && <SettingsPanel />}
+            <ImageViewer />
         </div>
     );
 }

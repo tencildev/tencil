@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { Anchor, ElementContext, ImageAttachment } from './context.ts';
-import type { ProviderModel, ProviderProject, ProviderThreadSummary, Thread } from './thread.ts';
+import {
+    MessageImage,
+    type ProviderMachine,
+    type ProviderModel,
+    type ProviderProject,
+    type ProviderThreadSummary,
+    type Thread,
+} from './thread.ts';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -117,6 +124,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
         providerThreadId: z.string().optional(),
         /** Queue it for a batch (`drafts.send`) instead of sending it now. */
         draft: z.boolean().optional(),
+        /** With `providerThreadId`: switch that thread to this model from this message on. */
+        model: z.string().min(1).optional(),
     }),
     /** Rewrite a queued comment. */
     z.object({
@@ -140,8 +149,18 @@ export const ClientMessage = z.discriminatedUnion('type', [
         title: z.string().optional(),
     }),
     z.object({ type: z.literal('provider.threads') }),
-    /** The models new threads of the default provider can run on. */
-    z.object({ type: z.literal('provider.models') }),
+    /**
+     * The models new threads of the default provider can run on. With a pin
+     * (`threadId`) or a thread of the default provider (`providerThreadId`):
+     * the models that thread can switch to.
+     */
+    z.object({
+        type: z.literal('provider.models'),
+        threadId: z.string().optional(),
+        providerThreadId: z.string().optional(),
+    }),
+    /** The machines new threads of the default provider can run on. */
+    z.object({ type: z.literal('provider.machines') }),
     /** List the projects this page could belong to, to switch (local daemon only). */
     z.object({ type: z.literal('project.choices') }),
     /** Attach this page to a project folder (answer to `project.unknown`, or a switch). */
@@ -155,6 +174,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
         attachments: z.array(ImageAttachment).max(4).default([]),
     }),
     z.object({ type: z.literal('thread.interrupt'), threadId: z.string() }),
+    /** The bytes of an image a message refers to (`MessageImage`). */
+    z.object({ type: z.literal('image.get'), id: MessageImage.shape.id }),
     z.object({ type: z.literal('thread.resolve'), threadId: z.string(), resolved: z.boolean() }),
     z.object({ type: z.literal('thread.delete'), threadId: z.string() }),
     /** Re-anchor a pin that was dragged somewhere else. */
@@ -165,6 +186,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
         provider: z.string().min(1).optional(),
         batch: z.boolean().optional(),
         ruler: z.boolean().optional(),
+        otherMachines: z.boolean().optional(),
         /** Instructions for every pin of this project; empty clears them. */
         context: z.string().max(CONTEXT_MAX).optional(),
         /** Instructions for every pin of every project (where the host keeps them). */
@@ -172,6 +194,10 @@ export const ClientMessage = z.discriminatedUnion('type', [
     }),
     /** Run new threads of the default provider on this model; null goes back to its default. */
     z.object({ type: z.literal('model.select'), model: z.string().min(1).nullable() }),
+    /** Run the rest of this pin's thread on another model, from its next message on. */
+    z.object({ type: z.literal('thread.model'), threadId: z.string(), model: z.string().min(1) }),
+    /** Run new threads of the default provider on this machine; null goes back to its default. */
+    z.object({ type: z.literal('machine.select'), machine: z.string().min(1).nullable() }),
     /** Install the latest Tencil and restart the daemon on it (local daemon only). */
     z.object({ type: z.literal('update.start') }),
     /** Save some preferences on this machine (local daemon only); unnamed ones stay. */
@@ -205,10 +231,17 @@ export const ProjectSettings = z.object({
     providers: z.array(ProviderOption),
     /** Model picked for the provider's new threads; unset means the provider's default. */
     model: z.string().optional(),
+    /** Machine picked for the provider's new threads; unset means the provider's default. */
+    machine: z.string().optional(),
     /** New comments are queued and sent together. */
     batch: z.boolean(),
     /** The toolbar offers the ruler: spacing while picking, distances with Alt. */
     ruler: z.boolean(),
+    /**
+     * New threads can run on other machines the provider links to; off keeps them on this
+     * one and leaves the picker out. Older bridges leave it out: treat that as on.
+     */
+    otherMachines: z.boolean().optional(),
     /** Instructions that go with every pin of this project; empty when there are none. */
     context: z.string(),
     /**
@@ -278,12 +311,23 @@ export type ServerMessage =
       }
     | { type: 'thread.upsert'; thread: Thread }
     | { type: 'thread.removed'; threadId: string }
+    /** The answer to `image.get`; no `dataUrl` when the bridge doesn't have it (any more). */
+    | { type: 'image'; id: string; dataUrl?: string }
     | { type: 'provider.threads'; project: ProviderProject; threads: ProviderThreadSummary[] }
     | {
           type: 'provider.models';
           provider: string;
+          /** Set when asked for a thread: the models it can switch to. */
+          providerThreadId?: string;
           models: ProviderModel[];
-          /** What new threads run on when no model is picked. */
+          /** What new threads run on when no model is picked; for a thread, what it runs on. */
           defaultModel?: string;
+      }
+    | {
+          type: 'provider.machines';
+          provider: string;
+          machines: ProviderMachine[];
+          /** Where new threads run when no machine is picked. */
+          defaultMachine?: string;
       }
     | { type: 'error'; message: string; threadId?: string };

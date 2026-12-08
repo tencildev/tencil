@@ -18,6 +18,7 @@ import {
     type SettingsSection,
     setBatchAvailable,
     setDockHidden,
+    setOtherMachinesAvailable,
     setRulerAvailable,
     settingsOpen,
     settingsSection,
@@ -244,41 +245,51 @@ function AgentPage() {
     const info = provider.value;
     if (!current) return <p class="empty">Connecting…</p>;
     return (
-        <div class="settings-section">
-            <p class="settings-label" id="tencil-provider-label">
-                Agent for new pins
-            </p>
-            <fieldset class="settings-options" aria-labelledby="tencil-provider-label">
-                {current.providers.map(option => {
-                    const selected = option.id === current.provider;
-                    return (
-                        <label
-                            key={option.id}
-                            class={`target-option${selected ? ' selected' : ''}`}
-                        >
-                            <input
-                                type="radio"
-                                name="tencil-provider"
-                                class="settings-radio"
-                                checked={selected}
-                                onChange={() =>
-                                    send({ type: 'settings.update', provider: option.id })
-                                }
-                            />
-                            <AgentIcon agent={option.id} size={14} decorative />
-                            <span class="target-option-title">{option.label}</span>
-                            {selected && info?.id === option.id && (
-                                <span class="target-option-meta">{stateLabel(info)}</span>
-                            )}
-                        </label>
-                    );
-                })}
-            </fieldset>
-            {info && info.id === current.provider && info.state !== 'ready' && info.detail && (
-                <p class="settings-status">{info.detail}</p>
+        <>
+            <div class="settings-section">
+                <p class="settings-label" id="tencil-provider-label">
+                    Agent for new pins
+                </p>
+                <fieldset class="settings-options" aria-labelledby="tencil-provider-label">
+                    {current.providers.map(option => {
+                        const selected = option.id === current.provider;
+                        return (
+                            <label
+                                key={option.id}
+                                class={`target-option${selected ? ' selected' : ''}`}
+                            >
+                                <input
+                                    type="radio"
+                                    name="tencil-provider"
+                                    class="settings-radio"
+                                    checked={selected}
+                                    onChange={() =>
+                                        send({ type: 'settings.update', provider: option.id })
+                                    }
+                                />
+                                <AgentIcon agent={option.id} size={14} decorative />
+                                <span class="target-option-title">{option.label}</span>
+                                {selected && info?.id === option.id && (
+                                    <span class="target-option-meta">{stateLabel(info)}</span>
+                                )}
+                            </label>
+                        );
+                    })}
+                </fieldset>
+                {info && info.id === current.provider && info.state !== 'ready' && info.detail && (
+                    <p class="settings-status">{info.detail}</p>
+                )}
+                <p class="settings-help">Pins you already made keep their agent.</p>
+            </div>
+            {current.provider === 't3code' && current.otherMachines !== undefined && (
+                <SwitchRow
+                    label="Other machines"
+                    checked={current.otherMachines}
+                    onChange={setOtherMachinesAvailable}
+                    help="Adds a machine picker to the comment box, to start new pins on computers T3 Code links to (Labs → Linked environments)."
+                />
             )}
-            <p class="settings-help">Pins you already made keep their agent.</p>
-        </div>
+        </>
     );
 }
 

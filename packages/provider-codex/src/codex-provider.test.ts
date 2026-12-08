@@ -317,6 +317,34 @@ describe('Codex provider', () => {
         await waitFor(() => second.lastStatus() === 'idle', { message: 'replayed as idle' });
     });
 
+    it('shows the screenshots Codex takes, live and after a restart', async () => {
+        const codex = new FakeCodexAppServer();
+        codex.items = [
+            {
+                type: 'mcpToolCall',
+                server: 'browser',
+                tool: 'take_screenshot',
+                status: 'completed',
+                result: {
+                    content: [{ type: 'image', mimeType: 'image/png', data: PNG.split(',')[1] }],
+                },
+            },
+        ] as FakeCodexItem[];
+        const { provider, create } = setup({}, codex);
+        const first = recordingSink();
+        const { providerThreadId } = await provider.createThread(newThread());
+        provider.watch(providerThreadId, first.sink);
+        await waitFor(() => first.lastStatus() === 'idle', { message: 'idle' });
+        const shot = [...first.messages.values()].find(m => m.images?.length);
+        expect(shot).toMatchObject({ role: 'assistant', text: '', images: [{ dataUrl: PNG }] });
+        await provider.dispose();
+
+        const second = recordingSink();
+        create().watch(providerThreadId, second.sink);
+        await waitFor(() => second.messages.has(shot!.id), { message: 'replayed screenshot' });
+        expect(second.messages.get(shot!.id)?.images).toEqual([{ dataUrl: PNG }]);
+    });
+
     it('reads the whole thread when Codex has no paginated history for it', async () => {
         const { provider, codex, root } = setup();
         const thread = codex.addThread({
@@ -559,6 +587,47 @@ describe('Codex provider', () => {
                 undefined,
                 'gpt-test',
             ]);
+        });
+    });
+
+    describe('switching models', () => {
+        it("offers a thread Codex's models, naming the one it runs on", async () => {
+            const { provider, codex } = setup();
+            const { providerThreadId } = await provider.createThread(
+                newThread('Picked', { model: 'gpt-test-mini' }),
+            );
+            const { models, defaultModel } = await provider.threadModels(providerThreadId);
+            expect(models.map(model => model.id)).toEqual(['gpt-test', 'gpt-test-mini']);
+            expect(defaultModel).toBe('gpt-test-mini');
+
+            // A thread that never named one runs on Codex's default; an unlisted one is still offered.
+            const theirs = codex.addThread({ cwd: '/elsewhere', model: 'gpt-old' });
+            const old = await provider.threadModels(theirs.id);
+            expect(old.defaultModel).toBe('gpt-old');
+            expect(old.models[0]).toMatchObject({ id: 'gpt-old', label: 'gpt-old' });
+            const none = codex.addThread({ cwd: '/elsewhere' });
+            expect((await provider.threadModels(none.id)).defaultModel).toBe('gpt-test');
+        });
+
+        it('starts the next turn on the picked model, which Codex keeps', async () => {
+            const { provider, codex } = setup();
+            const { providerThreadId } = await provider.createThread(newThread());
+            const { sink, reply } = recordingSink();
+            provider.watch(providerThreadId, sink);
+            await reply();
+            await provider.sendMessage({
+                providerThreadId,
+                text: 'Again',
+                attachments: [],
+                model: 'gpt-test-mini',
+            });
+            expect(codex.requestsOf('turn/start').map(params => params.model)).toEqual([
+                undefined,
+                'gpt-test-mini',
+            ]);
+            expect((await provider.threadModels(providerThreadId)).defaultModel).toBe(
+                'gpt-test-mini',
+            );
         });
     });
 
