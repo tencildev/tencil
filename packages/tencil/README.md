@@ -99,10 +99,11 @@ removes it.
 
 ### Updates
 
-The daemon looks for a new Tencil when it starts and about once a day. When one
-is out, the overlay's settings show it, with an **Update** button: the daemon
-installs the new version into its runtime copy, waits until no thread is running,
-and restarts on it. If the new version doesn't start, the old one keeps running.
+The daemon looks for a new Tencil when it starts, about once an hour, and when a
+page connects. When one is out, the overlay's settings show it, with an **Update**
+button: the daemon installs the new version into its runtime copy, waits until no
+thread is running, and restarts on it. If the new version doesn't start, the old
+one keeps running.
 `npx tencil@latest setup` updates by hand.
 
 Set `TENCIL_NO_UPDATE_CHECK=1` to stop the daemon and the CLI asking the npm
