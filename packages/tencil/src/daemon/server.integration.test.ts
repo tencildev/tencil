@@ -398,13 +398,28 @@ describe('updates', () => {
         const ready = await waitFor(() => page.received.find(m => m.type === 'ready'));
         expect(ready).toMatchObject({ version: VERSION, update: { state: 'idle' } });
         expect(updates(page.received)[0]?.latest).toBeUndefined();
+        // The check on start just ran, so the page doesn't start another.
+        expect(registry.requests).toHaveLength(1);
 
         registry.latest = '999.0.0';
-        // The daemon checks on start and then daily; run the next check now.
+        // The daemon checks on start and then hourly; run the next check now.
         await daemon.checkForUpdates();
         await waitFor(() =>
             page.received.some(m => m.type === 'update' && m.update.latest === '999.0.0'),
         );
+    });
+
+    it('looks again when a page connects a while after the last check', async () => {
+        const registry = await withRegistry(VERSION);
+        const { daemon } = await setup({
+            updates: { check: true, registry: registry.url, pageCheckMs: 0 },
+        });
+        await waitFor(() => registry.requests.length === 1);
+
+        registry.latest = '999.0.0';
+        const page = await connectPage(daemon, 'http://localhost:3001/');
+        await waitFor(() => updates(page.received).some(update => update.latest === '999.0.0'));
+        expect(registry.requests).toHaveLength(2);
     });
 
     it('asks no registry with TENCIL_NO_UPDATE_CHECK set', async () => {

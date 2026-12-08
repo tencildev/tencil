@@ -8,16 +8,18 @@ import {
 } from '../service/self-update.ts';
 import { compareVersions, latestVersion, updateChecksDisabled } from '../service/versions.ts';
 
-const DAY_MS = 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
+const TEN_MINUTES_MS = 10 * 60_000;
 
 export interface UpdateOptions {
     /** Ask the registry at all. Defaults to on, unless opted out (`updateChecksDisabled`). */
     check?: boolean;
     /** Registry base URL; defaults to `registryUrl()`. */
     registry?: string;
-    /** Between checks; a failed one is retried sooner. Defaults to a day. */
+    /** Between checks; a failed one is retried sooner. Defaults to an hour. */
     intervalMs?: number;
+    /** The least time between checks that connecting pages start. Defaults to ten minutes. */
+    pageCheckMs?: number;
     /** Installs the new version (tests fake it); defaults to npm. */
     install?: Installer;
     /** Starts the helper that restarts the daemon (tests fake it). */
@@ -43,8 +45,8 @@ export interface UpdaterOptions extends UpdateOptions {
 }
 
 /**
- * Looks for new Tencil versions (on start, then about daily) and runs an
- * update started from the overlay: install it, wait until no thread is
+ * Looks for new Tencil versions (on start, about hourly, and when a page
+ * connects) and runs an update started from the overlay: install it, wait until no thread is
  * running, then hand over to the helper that restarts the daemon on it.
  *
  * It waits rather than carrying threads across: Claude Code and Codex run
@@ -55,6 +57,8 @@ export class Updater {
     #status: UpdateStatus = { state: 'idle' };
     #timer: ReturnType<typeof setTimeout> | undefined;
     #restartTimer: ReturnType<typeof setTimeout> | undefined;
+    /** When the registry was last asked. */
+    #checkedAt = 0;
     #disposed = false;
 
     constructor(options: UpdaterOptions) {
@@ -78,13 +82,24 @@ export class Updater {
         if (check) void this.check();
     }
 
+    /**
+     * A page connected: check now, unless a check just ran. The person looking
+     * at the page sees a release within minutes, whatever the timer does.
+     */
+    pageConnected(): void {
+        const { check = !updateChecksDisabled(), pageCheckMs = TEN_MINUTES_MS } = this.#options;
+        if (!check || this.#disposed || Date.now() - this.#checkedAt < pageCheckMs) return;
+        void this.check();
+    }
+
     async check(): Promise<void> {
         clearTimeout(this.#timer);
+        this.#checkedAt = Date.now();
         const latest = await latestVersion({ registry: this.#options.registry, timeoutMs: 5_000 });
         if (this.#disposed) return;
         this.#timer = setTimeout(
             () => void this.check(),
-            latest ? (this.#options.intervalMs ?? DAY_MS) : HOUR_MS,
+            latest ? (this.#options.intervalMs ?? HOUR_MS) : TEN_MINUTES_MS,
         );
         this.#timer.unref?.();
         if (!latest) return;
