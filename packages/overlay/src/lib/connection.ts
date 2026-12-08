@@ -50,6 +50,10 @@ export const providerModels = signal<{
     models: ProviderModel[];
     defaultModel?: string;
 } | null>(null);
+/** Models each thread can switch to, by `threadModelsKey`; `current` is what it runs on now. */
+export const threadModels = signal<
+    ReadonlyMap<string, { models: ProviderModel[]; current?: string }>
+>(new Map());
 /** Machines the default provider can start threads on (null until fetched or unsupported). */
 export const providerMachines = signal<{
     provider: string;
@@ -366,13 +370,23 @@ function handle(message: ServerMessage): void {
             threads.value = next;
             return;
         }
-        case 'provider.models':
+        case 'provider.models': {
+            if (message.providerThreadId) {
+                const next = new Map(threadModels.value);
+                next.set(threadModelsKey(message.provider, message.providerThreadId), {
+                    models: message.models,
+                    current: message.defaultModel,
+                });
+                threadModels.value = next;
+                return;
+            }
             providerModels.value = {
                 provider: message.provider,
                 models: message.models,
                 defaultModel: message.defaultModel,
             };
             return;
+        }
         case 'provider.machines':
             providerMachines.value = {
                 provider: message.provider,
@@ -407,6 +421,22 @@ export function refreshProviderThreads(): void {
 
 export function refreshProviderModels(): void {
     ask({ type: 'provider.models' });
+}
+
+export function threadModelsKey(provider: string, providerThreadId: string): string {
+    return `${provider}:${providerThreadId}`;
+}
+
+/** Ask which models a pin's thread, or a thread of the default provider, can switch to. */
+export function refreshThreadModels(
+    thread: { threadId: string } | { providerThreadId: string },
+): void {
+    // Not through the extension's relay: a site picks no model on Tencil Cloud, and the
+    // relay passes no `thread.model` on, so a picker there would do nothing.
+    if (relay) return;
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'provider.models', ...thread }));
+    }
 }
 
 /**
