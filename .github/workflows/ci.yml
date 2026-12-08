@@ -10,7 +10,8 @@ on:
 # While the repository is private, GitHub bills every minute (macOS at 10x and Windows at 2x the Linux
 # rate, each job rounded up to a whole minute), so macOS and Windows only run on a push to master. Once
 # it's public, GitHub-hosted runners are free and every pull request is tested on all three, forks included.
-# macOS runs on Blacksmith: GitHub's macOS runners kept leaving the job queued until it was cancelled.
+# Linux runs on Checklane and macOS on Blacksmith (GitHub's macOS runners kept leaving the job queued
+# until it was cancelled). Windows stays on GitHub: neither offers it.
 permissions:
   contents: read
 
@@ -25,10 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'push' || !github.event.repository.private) && '["ubuntu-latest", "blacksmith-6vcpu-macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'push' || !github.event.repository.private) && '["checklane-2vcpu", "blacksmith-6vcpu-macos-latest", "windows-latest"]' || '["checklane-2vcpu"]') }}
         node: [22]
         include:
-          - os: ubuntu-latest
+          - os: checklane-2vcpu
             node: 24
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +46,7 @@ jobs:
 
   e2e:
     name: Browser end-to-end
-    runs-on: ubuntu-latest
+    runs-on: checklane-2vcpu
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -66,7 +67,7 @@ jobs:
 
   package:
     name: Package contents
-    runs-on: ubuntu-latest
+    runs-on: checklane-2vcpu
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
