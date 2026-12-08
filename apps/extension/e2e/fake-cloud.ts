@@ -23,6 +23,8 @@ export interface FakeCloud {
     refreshStatus: number | undefined;
     /** Milliseconds a refresh takes to answer. */
     refreshDelay: number;
+    /** Milliseconds linking a site takes to answer. */
+    linkDelay: number;
     repositories: string[];
     /** Where the GitHub App is installed from. */
     install: string | undefined;
@@ -220,7 +222,8 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
                     if (refused()) return;
                     const link = { repo: message.repo, branch: message.branch };
                     cloud.links.set(origin ?? '', link);
-                    return serve(link);
+                    setTimeout(() => serve(link), cloud.linkDelay);
+                    return;
                 }
             }
         });
@@ -234,6 +237,7 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
         expiresIn: 7200,
         refreshStatus: undefined,
         refreshDelay: 0,
+        linkDelay: 0,
         repositories: ['acme/storefront', 'acme/secret-plans'],
         install: 'https://github.com/apps/tencil-cloud/installations/new',
         branches: [

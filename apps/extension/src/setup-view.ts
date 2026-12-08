@@ -54,7 +54,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .error { margin: 0; color: var(--error); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .primary, .secondary { padding: 6px 12px; border-radius: 8px; font-weight: 500; }
-.primary { align-self: flex-start; background: var(--accent); color: #fff; }
+.primary {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px;
+  background: var(--accent); color: #fff;
+}
+/* On the accent colour the spinner's own colours would not show. */
+.primary .spinner { border-color: rgb(255 255 255 / 0.4); border-top-color: #fff; }
 .primary:hover:not(:disabled) { filter: brightness(1.08); }
 .primary:disabled { opacity: 0.6; }
 .secondary { box-shadow: inset 0 0 0 1px var(--line); }
@@ -303,6 +308,26 @@ export function createSetup(
                     button('primary', 'Refresh', () => act({ kind: 'refresh' })),
                 ];
             case 'branch': {
+                // A repository nobody pushed to has no branch to build a site from, and no
+                // name typed here would be one: say so instead of an empty list to search.
+                if (view.branches.length === 0 && !view.truncated) {
+                    return [
+                        el('h1', 'title', 'This repository is empty'),
+                        el('p', 'muted', view.repo),
+                        el(
+                            'p',
+                            'text',
+                            'It has no branches yet. Push a first commit to it, or pick another repository.',
+                        ),
+                        el(
+                            'div',
+                            'actions',
+                            button('secondary', 'Pick another repository', () =>
+                                act({ kind: 'back' }),
+                            ),
+                        ),
+                    ];
+                }
                 const ordered = [
                     ...view.branches.filter(branch => branch.name === view.selected),
                     ...view.branches.filter(branch => branch.name !== view.selected),
@@ -352,10 +377,9 @@ export function createSetup(
                 ];
             }
             case 'confirm': {
-                const link = button('primary', view.busy ? el('span', 'spinner') : 'Link', () =>
-                    act({ kind: 'confirm' }),
-                );
-                link.setAttribute('aria-label', 'Link');
+                // The label stays while it works: a button that loses its letters looks broken.
+                const link = button('primary', 'Link', () => act({ kind: 'confirm' }));
+                if (view.busy) link.prepend(el('span', 'spinner'));
                 link.disabled = Boolean(view.busy);
                 const back = button('secondary', 'Back', () => act({ kind: 'back' }));
                 back.disabled = Boolean(view.busy);
