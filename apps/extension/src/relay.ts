@@ -110,7 +110,8 @@ export const NOT_SENT =
 
 /** What the window shows. Titles and button labels are the window's; the rest is decided here. */
 export type SetupView =
-    | { step: 'sign-in'; text?: string; state?: 'waiting' | 'failed' }
+    /** `error`: why the sign-in failed, where Tencil Cloud said so. */
+    | { step: 'sign-in'; text?: string; state?: 'waiting' | 'failed'; error?: string }
     | {
           step: 'repository';
           choices: Array<{ root: string; title: string }>;
@@ -154,7 +155,7 @@ export type SetupView =
  */
 export type SetupAction =
     | { kind: 'sign-in' }
-    | { kind: 'signed-in'; ok: boolean }
+    | { kind: 'signed-in'; ok: boolean; error?: string }
     | { kind: 'signed-out' }
     | { kind: 'repository'; root: string }
     | { kind: 'branch'; name: string }
@@ -788,11 +789,13 @@ export function createRelay(host: RelayHost): Relay {
             switch (action?.kind) {
                 case 'sign-in':
                     if (view?.step !== 'sign-in' || view.state === 'waiting') return;
-                    show({ ...view, state: 'waiting' });
+                    show({ ...view, state: 'waiting', error: undefined });
                     return;
                 case 'signed-in':
                     if (action.ok === true) return void open();
-                    if (view?.step === 'sign-in') show({ ...view, state: 'failed' });
+                    if (view?.step === 'sign-in') {
+                        show({ ...view, state: 'failed', error: action.error });
+                    }
                     return;
                 case 'signed-out':
                     // Nothing more goes out with the old token. The next socket, after a

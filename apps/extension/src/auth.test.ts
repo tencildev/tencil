@@ -156,6 +156,22 @@ describe('signing in', () => {
         expect(world.stored).toEqual({});
     });
 
+    it('passes on why Tencil Cloud refused, only for this sign-in and not its words for developers', async () => {
+        const refusal = (state: string | null, more = '') =>
+            `${REDIRECT}?error=access_denied&error_description=Taken%20already.${more}&state=${state}`;
+        const failed = { ok: false, error: 'Sign-in did not finish. Try again.' };
+
+        world.flow = url => refusal(url.searchParams.get('state'));
+        expect(await auth.signIn()).toEqual({ ok: false, error: 'Taken already.' });
+
+        world.flow = () => refusal('someone-elses');
+        expect(await auth.signIn()).toEqual(failed);
+
+        world.flow = url => refusal(url.searchParams.get('state'), '&hint=The%20user%20denied');
+        expect(await auth.signIn()).toEqual(failed);
+        expect(world.posts).toEqual([]);
+    });
+
     it('fails when Tencil Cloud sends an error, the window is closed or the code is refused', async () => {
         const failed = { ok: false, error: 'Sign-in did not finish. Try again.' };
 

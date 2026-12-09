@@ -1206,6 +1206,12 @@ describe('signing in and out', () => {
         expect(site.wires).toHaveLength(1);
         site.relay.act({ kind: 'sign-in' });
         expect(site.view()).toMatchObject({ state: 'waiting' });
+
+        // Where Tencil Cloud said why, so does the window, until the next try.
+        site.relay.act({ kind: 'signed-in', ok: false, error: 'Taken already.' });
+        expect(site.view()).toMatchObject({ state: 'failed', error: 'Taken already.' });
+        site.relay.act({ kind: 'sign-in' });
+        expect(site.view()).toEqual({ step: 'sign-in', text: 'Sign in again', state: 'waiting' });
     });
 
     it('offers the sign-in again when the window was closed while it waited', async () => {

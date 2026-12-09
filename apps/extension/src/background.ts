@@ -651,7 +651,7 @@ async function answerWindow(
         case 'sign-in': {
             await tell({ kind: 'sign-in' });
             const answer = await signIn();
-            await tell({ kind: 'signed-in', ok: answer.ok });
+            await tell({ kind: 'signed-in', ...answer });
             break;
         }
         case 'sign-in-lost':

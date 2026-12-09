@@ -1700,7 +1700,14 @@ describe('what a setup window asks', () => {
 
         expect(told()).toEqual([
             { type: 'relay.act', action: { kind: 'sign-in' } },
-            { type: 'relay.act', action: { kind: 'signed-in', ok: false } },
+            {
+                type: 'relay.act',
+                action: {
+                    kind: 'signed-in',
+                    ok: false,
+                    error: 'Sign-in did not finish. Try again.',
+                },
+            },
         ]);
     });
 

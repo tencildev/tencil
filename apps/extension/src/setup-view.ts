@@ -266,7 +266,7 @@ export function createSetup(
                     view.state === 'waiting'
                         ? 'Finish signing in in the window that opened.'
                         : view.state === 'failed'
-                          ? 'Sign-in did not finish. Try again.'
+                          ? (view.error ?? 'Sign-in did not finish. Try again.')
                           : (view.text ??
                             'Sign in with GitHub to change this site with Tencil Cloud.');
                 return [
