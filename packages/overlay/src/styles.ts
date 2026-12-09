@@ -361,6 +361,9 @@ kbd {
   box-shadow: var(--shadow), 0 0 0 1px var(--n-200); transform-origin: top left;
 }
 .composer-cloud { color: var(--accent-text); }
+/* A long branch name stops at about 24 characters and never squeezes the element's chip. */
+.composer-cloud .composer-provider-label { max-width: 24ch; }
+.composer-target .chip { flex: none; }
 .hint-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint-row .hint-action { flex: none; font-size: 12px; }
 /* A pin of Tencil Cloud's, where pins can be the daemon's too. */
