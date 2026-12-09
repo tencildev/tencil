@@ -55,7 +55,7 @@ export function AboutSection() {
                         disabled={busy}
                         onClick={() => send({ type: 'update.start' })}
                     >
-                        {busy ? 'Updating…' : status.state === 'failed' ? 'Try again' : 'Update'}
+                        {buttonLabel(status)}
                     </button>
                 </div>
             )}
@@ -142,6 +142,22 @@ function debugText(): string {
         `Page: ${location.origin}${location.pathname}`,
         `Browser: ${navigator.userAgent}`,
     ].join('\n');
+}
+
+/** The Update button names the step it's on, so waiting for threads doesn't read as updating. */
+function buttonLabel(status: UpdateStatus): string {
+    switch (status.state) {
+        case 'installing':
+            return 'Installing…';
+        case 'waiting':
+            return 'Waiting…';
+        case 'restarting':
+            return 'Restarting…';
+        case 'failed':
+            return 'Try again';
+        default:
+            return 'Update';
+    }
 }
 
 function progress(status: UpdateStatus): string {
