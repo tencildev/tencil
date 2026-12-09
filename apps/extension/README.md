@@ -147,7 +147,8 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   Tencil Cloud: "Sign out of the extension" in Tencil Cloud's settings does that.
 - A linked site that isn't on this computer is remembered once Chrome lets the extension
   into it by itself: Chrome offers "Allow" in its extensions menu. Sites on this computer
-  are the daemon's and, without one, open in Tencil Cloud for the current page only.
+  are the daemon's: one linked from this browser loads the daemon while one runs, and
+  Tencil Cloud on every page load while none does.
 - The badge is a blue `ON` in cloud mode, a blue `...` while Tencil Cloud waits for you,
   and `!` when Tencil Cloud can't be reached or needs a newer extension (on a deployed
   site: on this computer `!` always says to start the daemon). A click on `!` asks again.

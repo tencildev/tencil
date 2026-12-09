@@ -568,17 +568,6 @@ describe('a click without a daemon', () => {
         });
     });
 
-    it('opens Tencil Cloud on this computer for the page only: nothing is remembered', async () => {
-        network(false);
-        await boot();
-        await click(`${LOCAL}/`);
-        await ask({ type: 'cloud.linked', origin: LOCAL }, `${LOCAL}/`);
-
-        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
-        expect(chromeWorld.local.stored).toEqual({});
-        expect(chromeWorld.requested).toEqual([]);
-    });
-
     it('takes no answer that signs in somewhere else, or sends anything in the clear', async () => {
         for (const answer of [
             { ...discovery, authorizeUrl: 'https://cloud.tencil.dev.evil.example/oauth/authorize' },
@@ -982,6 +971,26 @@ describe('a page load', () => {
         expect(chromeWorld.badge).toEqual({});
     });
 
+    it('loads Tencil Cloud on a remembered local site linked from here while no daemon runs', async () => {
+        network(false);
+        chromeWorld.local.stored.enabledOrigins = [LOCAL];
+        chromeWorld.local.stored.cloudSideOrigins = [LOCAL];
+        await boot();
+        await pageLoaded(`${LOCAL}/`);
+
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+        expect(chromeWorld.badge.color).toBe('#3b8dff');
+    });
+
+    it('says to start the daemon on a linked local site while Tencil Cloud is away too', async () => {
+        network(false, () => json(503, { message: 'off' }));
+        chromeWorld.local.stored.cloudSideOrigins = [LOCAL];
+        await boot();
+        await pageLoaded(`${LOCAL}/`);
+
+        expect(chromeWorld.badge.title).toContain("Tencil isn't running.");
+    });
+
     it('waits for the daemon on a remembered local site: no falling back to the cloud', async () => {
         const fetched = network(false);
         chromeWorld.local.stored.enabledOrigins = [LOCAL];
@@ -1165,16 +1174,25 @@ describe('remembering a linked site', () => {
         });
     });
 
-    it('knows nothing by a relay that is not beside a daemon in that tab', async () => {
+    it('knows a site on this computer linked with Tencil Cloud alone, and loads it again without a daemon', async () => {
         network(false);
         await boot();
         await click(`${LOCAL}/`);
         await ask({ type: 'cloud.linked', origin: LOCAL }, `${LOCAL}/`);
 
-        // Tencil Cloud alone, on this computer: for the current page only, as before.
-        expect(chromeWorld.local.stored).toEqual({});
+        // Known, never Tencil Cloud's to load into on its own: a daemon still comes first.
+        expect(chromeWorld.local.stored).toEqual({ cloudSideOrigins: [LOCAL] });
+        expect(chromeWorld.requested).toEqual([]);
 
-        // Nor by the page a tab beside a daemon has left.
+        // The next page there, still without a daemon: Tencil Cloud, not "start the daemon".
+        chromeWorld.document = 'document-2';
+        chromeWorld.injected.length = 0;
+        await pageLoaded(`${LOCAL}/next`);
+        expect(chromeWorld.injected).toEqual(CLOUD_MODE);
+        expect(chromeWorld.badge.color).toBe('#3b8dff');
+    });
+
+    it('knows nothing by a relay that is not the current one in that tab', async () => {
         chromeWorld = fakeChrome();
         network(true);
         await boot();

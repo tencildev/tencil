@@ -20,8 +20,9 @@ const ENABLED_KEY = 'enabledOrigins';
 /** Deployed sites linked on Tencil Cloud that we may load into again on our own. */
 const CLOUD_KEY = 'cloudOrigins';
 /**
- * Sites linked on Tencil Cloud while the daemon's overlay was on them, those on this
- * computer included: the overlay there asks for Tencil Cloud's socket by itself.
+ * Sites linked on Tencil Cloud while the daemon's overlay was on them, and sites on this
+ * computer linked from here at all: the overlay there asks for Tencil Cloud's socket by
+ * itself, and without a daemon a page load there gets Tencil Cloud.
  */
 const KNOWN_KEY = 'cloudSideOrigins';
 /** Linked sites Chrome was asked access to, until the user allows it (`storage.session`). */
@@ -287,9 +288,18 @@ async function withoutSwitch(tabId: number, origin: string, clicked: boolean): P
     return true;
 }
 
+/**
+ * A page load on a site the daemon takes. Without a daemon, a site on this computer that
+ * was linked on Tencil Cloud from here gets Tencil Cloud: the badge would otherwise say
+ * to start a daemon nobody needs there. Any other site waits for its daemon.
+ */
 async function inject(tabId: number, origin: string): Promise<void> {
-    if (!(await daemonRunning())) return show(tabId, 'no-daemon');
-    await loadLocal(tabId, origin);
+    if (await daemonRunning()) return loadLocal(tabId, origin);
+    if (isLoopback(origin) && (await origins(KNOWN_KEY)).includes(origin)) {
+        const state = await loadCloud(tabId, origin, false);
+        if (state === 'ok' || state === 'present') return;
+    }
+    await show(tabId, 'no-daemon');
 }
 
 /**
@@ -354,7 +364,8 @@ async function rememberLinked(origin: string): Promise<void> {
 
 /**
  * A site was linked on Tencil Cloud: load into it again on our own from now on, once
- * Chrome lets us. Sites on this computer are the daemon's, so they load on a click only.
+ * Chrome lets us. Sites on this computer stay the daemon's: they are known instead
+ * (`KNOWN_KEY`), and get Tencil Cloud only while no daemon runs.
  */
 async function rememberCloud(tabId: number | undefined, origin: string): Promise<void> {
     if (isLoopback(origin) || !takesCloud(origin)) return;
@@ -587,10 +598,12 @@ async function answerRelay(
             // The page the relay runs in, not whatever origin it names.
             if (message.origin === originOf(sender.url ?? '')) {
                 const origin = message.origin as string;
-                // Linked from beside a daemon: the next page of this site asks for Tencil
-                // Cloud's socket by itself. A site on this computer too, which is
-                // otherwise never remembered for Tencil Cloud.
-                if ((await tabOf(tabId))?.side && (await isCurrent(tabId, sender))) {
+                // Linked from beside a daemon, or on this computer at all: the next page of
+                // this site asks for Tencil Cloud's socket by itself, and a site on this
+                // computer, otherwise never remembered for Tencil Cloud, gets it on a page
+                // load without a daemon.
+                const side = (await tabOf(tabId))?.side === true;
+                if ((side || isLoopback(origin)) && (await isCurrent(tabId, sender))) {
                     await setOrigin(KNOWN_KEY, origin, true);
                 }
                 await rememberCloud(tabId, origin);
@@ -736,8 +749,14 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     const origin = originOf(tab.url);
     if (!origin) return;
     try {
-        // A remembered local site waits for its daemon: it never falls back to the cloud.
-        if ((await origins(ENABLED_KEY)).includes(origin)) return await inject(tabId, origin);
+        // A remembered local site waits for its daemon, unless it is on this computer and
+        // was linked on Tencil Cloud from here: then Tencil Cloud takes it without one.
+        if (
+            (await origins(ENABLED_KEY)).includes(origin) ||
+            (isLoopback(origin) && (await origins(KNOWN_KEY)).includes(origin))
+        ) {
+            return await inject(tabId, origin);
+        }
         if (
             takesCloud(origin) &&
             (await origins(CLOUD_KEY)).includes(origin) &&
