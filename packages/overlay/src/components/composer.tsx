@@ -48,6 +48,7 @@ import {
     otherMachinesAvailable,
     queuedThreads,
     rulerOn,
+    screenshotAvailable,
     startPicking,
 } from '../lib/state.ts';
 import { AgentIcon } from './agent-icons.tsx';
@@ -152,7 +153,8 @@ export function Composer() {
         try {
             const context = withSpacing(await pending.context, pending);
             const attachments: ImageAttachment[] = [];
-            if (withScreenshot) {
+            // Turned off in Settings meanwhile: nothing is attached.
+            if (withScreenshot && screenshotAvailable.value) {
                 const shot = await captureElement(pending.element, getHost());
                 if (shot) attachments.push(shot);
             }
@@ -341,15 +343,17 @@ export function Composer() {
                         </span>
                     )
                 )}
-                <button
-                    type="button"
-                    class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
-                    onClick={() => setWithScreenshot(!withScreenshot)}
-                    title={withScreenshot ? 'Screenshot attached' : 'No screenshot'}
-                    aria-pressed={withScreenshot}
-                >
-                    <CameraIcon />
-                </button>
+                {screenshotAvailable.value && (
+                    <button
+                        type="button"
+                        class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
+                        onClick={() => setWithScreenshot(!withScreenshot)}
+                        title={withScreenshot ? 'Screenshot attached' : 'No screenshot'}
+                        aria-pressed={withScreenshot}
+                    >
+                        <CameraIcon />
+                    </button>
+                )}
                 {!cloud && batchAvailable.value && (
                     <button
                         type="button"
