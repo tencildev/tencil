@@ -65,7 +65,7 @@ import { timeAgo } from './inbox.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
-const WIDTH = 340;
+const WIDTH = 380;
 
 /**
  * Where new pins go: a fresh thread (null) or an existing one. Sticky across
@@ -229,11 +229,21 @@ export function Composer() {
                     {pending.label}
                 </span>
                 {cloud && (
-                    <span class="composer-provider composer-cloud" title="Runs on Tencil Cloud">
+                    // Where the pull request goes; the Tencil window shows the link, with Change.
+                    <button
+                        type="button"
+                        class="composer-provider composer-cloud"
+                        onClick={() => postRelay('up', { kind: 'window' })}
+                        title={
+                            side.link
+                                ? `A pull request into ${side.link.branch} of ${side.link.repo}. Change it in the Tencil window.`
+                                : 'Runs on Tencil Cloud. Open the Tencil window to set it up.'
+                        }
+                    >
                         <span class="composer-provider-label">
-                            → {side.link ? `Pull request · ${side.link.repo}` : 'Tencil Cloud'}
+                            → {side.link ? `PR into ${side.link.branch}` : 'Tencil Cloud'}
                         </span>
-                    </span>
+                    </button>
                 )}
                 {!cloud && target && batching && (
                     <span class="composer-provider composer-batch">

@@ -90,7 +90,7 @@ test('sends one comment to this computer and the next to Tencil Cloud', async ({
     await pick(page, 'Storefront');
     await runOn(page, 'Tencil Cloud').click();
     await link(context, 'acme/storefront', 'preview');
-    await expect(composer(page)).toContainText('Pull request · acme/storefront');
+    await expect(composer(page)).toContainText('PR into preview');
     // The badge stayed the daemon's all along.
     expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
 
@@ -156,7 +156,7 @@ test('has the pins of both again after a reload, and forgets Tencil Cloud when t
     await pick(page);
     // The switch is where it was left.
     await expect(runOn(page, 'Tencil Cloud')).toHaveAttribute('aria-pressed', 'true');
-    await expect(composer(page)).toContainText('Pull request · acme/storefront');
+    await expect(composer(page)).toContainText('PR into preview');
     await page.keyboard.press('Escape');
 
     // Off, and on again: Tencil Cloud is not asked until it is picked once more.
