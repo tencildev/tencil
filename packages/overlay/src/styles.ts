@@ -301,7 +301,8 @@ kbd {
 /* Dragged by the header; its buttons keep their own cursor. */
 .popover-handle { cursor: grab; touch-action: none; user-select: none; }
 .popover-dragging, .popover-dragging .popover-handle { cursor: grabbing; }
-.composer { padding: 10px; display: grid; gap: 8px; }
+/* One column as wide as the box: a full toolbar shrinks its pickers, never the box's edge. */
+.composer { padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .composer-target { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 2px; }
 .composer-measure {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px;
@@ -340,9 +341,18 @@ kbd {
 }
 .model-toggle, .machine-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
 .composer-batch { color: var(--accent-text); }
-/* Where the comment runs: this computer, or Tencil Cloud. Two icons in the toolbar. */
-.segmented.run-on { flex: none; margin-right: 0; padding: 2px; border-radius: 8px; }
-.run-on button { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 6px; }
+/* Where the comment runs: Tencil Cloud, or this computer. Round icons in the toolbar; the
+   picked "This computer" grows to name its machine, cut at about eight characters. */
+.segmented.run-on { flex: none; align-items: center; gap: 2px; margin-right: 0; padding: 2px; border-radius: 999px; }
+.run-on button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: 20px; height: 20px; padding: 0; border-radius: 999px;
+}
+.run-on button.run-on-machine { width: auto; padding: 0 6px 0 4px; }
+.run-on-label { max-width: 8ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.run-on button svg { flex: none; }
+.run-on-machine svg:last-child { transition: transform 150ms var(--ease-out); }
+.run-on-machine.open svg:last-child { transform: rotate(180deg); }
 .run-on button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* A menu of its own beside its toggle, over the page: the box keeps its size. */
 .menu-anchor { position: relative; display: inline-flex; min-width: 0; }
@@ -353,14 +363,13 @@ kbd {
 .composer-cloud { color: var(--accent-text); }
 .hint-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint-row .hint-action { flex: none; font-size: 12px; }
-.hint.hint-plain { color: var(--n-600); }
 /* A pin of Tencil Cloud's, where pins can be the daemon's too. */
 .side-tag {
-  flex: none; padding: 0 6px; border-radius: 999px;
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent-text);
-  font-size: 10px; font-weight: 500; line-height: 16px;
 }
-.inbox-item-meta .side-tag { display: inline-block; margin-right: 6px; }
+.inbox-item-meta .side-tag { display: inline-flex; vertical-align: middle; margin-right: 6px; }
 .model-toggle-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-toggle svg, .machine-toggle svg { flex: none; }
 .model-toggle svg:last-child, .machine-toggle svg:last-child { transition: transform 150ms var(--ease-out); }
@@ -408,7 +417,7 @@ kbd {
 }
 
 .prompt-input {
-  display: grid; gap: 6px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--n-200);
   border-radius: 12px;
@@ -424,8 +433,11 @@ kbd {
 }
 .prompt-input textarea::placeholder { color: var(--n-500); }
 .prompt-input textarea:disabled { opacity: 0.6; }
-.prompt-actions { display: flex; align-items: center; justify-content: space-between; }
-.prompt-extras { display: flex; gap: 4px; }
+.prompt-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.prompt-extras { display: flex; gap: 4px; min-width: 0; }
+/* Only the model picker gives up room when the toolbar is full: icons and Send keep theirs. */
+.prompt-extras > *, .prompt-actions > :last-child { flex: none; }
+.prompt-extras > .model-toggle { flex: 0 1 auto; }
 .send {
   width: 26px; height: 26px; border-radius: 999px;
   display: grid; place-items: center;

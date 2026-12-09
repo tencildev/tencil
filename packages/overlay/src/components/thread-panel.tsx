@@ -27,7 +27,15 @@ import {
     viewedImage,
 } from '../lib/state.ts';
 import { Activity, Shimmer } from './activity.tsx';
-import { CheckIcon, CloseIcon, CodeIcon, ExternalIcon, TrashIcon, UndoIcon } from './icons.tsx';
+import {
+    CheckIcon,
+    CloseIcon,
+    CloudIcon,
+    CodeIcon,
+    ExternalIcon,
+    TrashIcon,
+    UndoIcon,
+} from './icons.tsx';
 import { Markdown } from './markdown.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { pinNumbers, sendQueued } from './pins.tsx';
@@ -199,8 +207,13 @@ function QueuedComment({ thread }: { thread: Thread }) {
 export function SideTag({ threadId }: { threadId: string }) {
     if (!cloudSide.value || !isCloudThread(threadId)) return null;
     return (
-        <span class="side-tag" title="Runs on Tencil Cloud: changes are made using a pull request">
-            Cloud
+        <span
+            class="side-tag"
+            role="img"
+            aria-label="Tencil Cloud"
+            title="Runs on Tencil Cloud: changes are made using a pull request"
+        >
+            <CloudIcon />
         </span>
     );
 }

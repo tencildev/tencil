@@ -91,14 +91,13 @@ test('sends one comment to this computer and the next to Tencil Cloud', async ({
     await runOn(page, 'Tencil Cloud').click();
     await link(context, 'acme/storefront', 'preview');
     await expect(composer(page)).toContainText('Pull request · acme/storefront');
-    await expect(composer(page)).toContainText('pull request into preview of acme/storefront');
     // The badge stayed the daemon's all along.
     expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
 
     await comment(page, 'Make this button red');
     await expect.poll(() => created(cloud)).toHaveLength(1);
     expect(created(cloud)[0]).toMatchObject({ prompt: 'Make this button red' });
-    await expect(thread.locator('.side-tag')).toHaveText('Cloud');
+    await expect(thread.locator('.side-tag')).toHaveAccessibleName('Tencil Cloud');
     await expect(thread.locator('.message-user')).toHaveText('Make this button red');
     // Both pins are on the page, one of each.
     await expect(overlay(page).locator('.pin')).toHaveCount(2);

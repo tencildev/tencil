@@ -6,7 +6,6 @@ import type {
     ProviderThreadSummary,
     Thread,
 } from '@tencildev/protocol';
-import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
     cloudBlocked,
@@ -294,41 +293,53 @@ export function Composer() {
                     draft.value = null;
                 }}
             >
-                {side && (
+                {side ? (
                     <RunOnSwitch
                         on={cloud ? 'cloud' : 'local'}
+                        machines={machines}
+                        machineOpen={menu === 'machine'}
                         onPick={next => {
+                            // "This computer" picked already: a press opens its machines.
+                            if (next === 'local' && !cloud && machines) {
+                                setMenu(menu === 'machine' ? null : 'machine');
+                                return;
+                            }
                             setMenu(null);
                             setRunOn(next);
                         }}
+                        onMachine={machine => {
+                            send({ type: 'machine.select', machine });
+                            setMenu(null);
+                        }}
                     />
-                )}
-                {machines && (
-                    // Its own popover, beside the toggle: the list never pushes the box around.
-                    <span class="menu-anchor">
-                        <button
-                            type="button"
-                            class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
-                            onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
-                            title="Machine the new thread runs on"
-                            aria-expanded={menu === 'machine'}
-                        >
-                            <MachineIcon />
-                            <span class="model-toggle-label">
-                                {machines.current?.label ?? 'This machine'}
-                            </span>
-                            <ChevronIcon />
-                        </button>
-                        {menu === 'machine' && (
-                            <MachineMenu
-                                choices={machines}
-                                onPick={machine => {
-                                    send({ type: 'machine.select', machine });
-                                    setMenu(null);
-                                }}
-                            />
-                        )}
-                    </span>
+                ) : (
+                    machines && (
+                        // Its own popover, beside the toggle: the list never pushes the box around.
+                        <span class="menu-anchor">
+                            <button
+                                type="button"
+                                class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
+                                onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
+                                title="Machine the new thread runs on"
+                                aria-expanded={menu === 'machine'}
+                            >
+                                <MachineIcon />
+                                <span class="model-toggle-label">
+                                    {machines.current?.label ?? 'This machine'}
+                                </span>
+                                <ChevronIcon />
+                            </button>
+                            {menu === 'machine' && (
+                                <MachineMenu
+                                    choices={machines}
+                                    onPick={machine => {
+                                        send({ type: 'machine.select', machine });
+                                        setMenu(null);
+                                    }}
+                                />
+                            )}
+                        </span>
+                    )
                 )}
                 <button
                     type="button"
@@ -384,42 +395,68 @@ export function Composer() {
 }
 
 /**
- * Where this comment runs: on this computer, or on Tencil Cloud as a pull request. Two
- * icons in the toolbar; the title and the label say which is which.
+ * Where this comment runs: Tencil Cloud, as a pull request, or this computer. Two round
+ * icons in the toolbar. Picked, "This computer" grows to name the machine the new thread
+ * runs on, and a press on it then opens the machine list as a popover of its own.
  */
-function RunOnSwitch({ on, onPick }: { on: RunSide; onPick: (side: RunSide) => void }) {
-    const option = (side: RunSide, label: string, title: string, icon: ComponentChildren) => (
-        <button
-            type="button"
-            class={on === side ? 'active' : ''}
-            aria-pressed={on === side}
-            aria-label={label}
-            title={title}
-            onClick={() => onPick(side)}
-        >
-            {icon}
-        </button>
-    );
+function RunOnSwitch({
+    on,
+    machines,
+    machineOpen,
+    onPick,
+    onMachine,
+}: {
+    on: RunSide;
+    machines: MachineChoices | undefined;
+    machineOpen: boolean;
+    onPick: (side: RunSide) => void;
+    onMachine: (machine: string | null) => void;
+}) {
+    const local = on === 'local';
+    const machine = local ? machines?.current?.label : undefined;
     return (
-        // biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser.
-        <div class="segmented run-on" role="group" aria-label="Where this comment runs">
-            {option(
-                'local',
-                'This computer',
-                'This computer: the agent here changes your files',
-                <MachineIcon />,
-            )}
-            {option(
-                'cloud',
-                'Tencil Cloud',
-                'Tencil Cloud: changes are made using a pull request on GitHub',
-                <CloudIcon />,
-            )}
-        </div>
+        // The list sits outside the switch, so the switch's round buttons never shape its rows.
+        <span class="menu-anchor">
+            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser. */}
+            <div class="segmented run-on" role="group" aria-label="Where this comment runs">
+                <button
+                    type="button"
+                    class={on === 'cloud' ? 'active' : ''}
+                    aria-pressed={on === 'cloud'}
+                    aria-label="Tencil Cloud"
+                    title="Tencil Cloud: changes are made using a pull request on GitHub"
+                    onClick={() => onPick('cloud')}
+                >
+                    <CloudIcon />
+                </button>
+                <button
+                    type="button"
+                    class={`${local ? 'active' : ''}${machine ? ' run-on-machine' : ''}${machineOpen ? ' open' : ''}`}
+                    aria-pressed={local}
+                    aria-label="This computer"
+                    aria-expanded={machine ? machineOpen : undefined}
+                    title={
+                        machine
+                            ? `This computer, on ${machine}: pick the machine the new thread runs on`
+                            : 'This computer: the agent here changes your files'
+                    }
+                    onClick={() => onPick('local')}
+                >
+                    <MachineIcon />
+                    {machine && (
+                        <>
+                            <span class="run-on-label">{machine}</span>
+                            <ChevronIcon />
+                        </>
+                    )}
+                </button>
+            </div>
+            {machineOpen && machines && <MachineMenu choices={machines} onPick={onMachine} />}
+        </span>
     );
 }
 
-/** Under the comment box, for Tencil Cloud: where the change ends up, or what is in the way. */
+/** Under the comment box, for Tencil Cloud: what is in the way, while something is. */
 function CloudHint() {
     const side = cloudSide.value;
     if (!side) return null;
@@ -447,14 +484,9 @@ function CloudHint() {
             </p>
         );
     }
-    // Anything else in the way is said in the comment box itself.
-    if (side.state !== 'open' || cloudBlocked.value || !side.link) return null;
-    return (
-        <p class="hint hint-plain">
-            Changes are made using a pull request into {side.link.branch} of {side.link.repo}.
-            Nothing changes on this computer.
-        </p>
-    );
+    // Anything else in the way is said in the comment box itself, and where the change goes
+    // in its header.
+    return null;
 }
 
 const SIDE_WORDS = { top: 'above', right: 'right', bottom: 'below', left: 'left' };
