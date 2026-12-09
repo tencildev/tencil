@@ -6,6 +6,7 @@ import type {
     ProviderThreadSummary,
     Thread,
 } from '@tencildev/protocol';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
     cloudBlocked,
@@ -51,7 +52,15 @@ import {
     startPicking,
 } from '../lib/state.ts';
 import { AgentIcon } from './agent-icons.tsx';
-import { CameraIcon, ChevronIcon, CloseIcon, CodeIcon, LayersIcon, MachineIcon } from './icons.tsx';
+import {
+    CameraIcon,
+    ChevronIcon,
+    CloseIcon,
+    CloudIcon,
+    CodeIcon,
+    LayersIcon,
+    MachineIcon,
+} from './icons.tsx';
 import { timeAgo } from './inbox.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { PromptInput } from './prompt-input.tsx';
@@ -244,29 +253,11 @@ export function Composer() {
                     </button>
                 )}
             </div>
-            {side && (
-                <RunOnSwitch
-                    on={cloud ? 'cloud' : 'local'}
-                    onPick={next => {
-                        setMenu(null);
-                        setRunOn(next);
-                    }}
-                />
-            )}
             {pending.measuredTo && rulerOn.value && <MeasuredTo pending={pending} />}
             {menu === 'target' && !cloud && !batching && (
                 <TargetMenu
                     onPick={summary => {
                         composerTarget.value = summary;
-                        setMenu(null);
-                    }}
-                />
-            )}
-            {menu === 'machine' && machines && (
-                <MachineMenu
-                    choices={machines}
-                    onPick={machine => {
-                        send({ type: 'machine.select', machine });
                         setMenu(null);
                     }}
                 />
@@ -303,6 +294,42 @@ export function Composer() {
                     draft.value = null;
                 }}
             >
+                {side && (
+                    <RunOnSwitch
+                        on={cloud ? 'cloud' : 'local'}
+                        onPick={next => {
+                            setMenu(null);
+                            setRunOn(next);
+                        }}
+                    />
+                )}
+                {machines && (
+                    // Its own popover, beside the toggle: the list never pushes the box around.
+                    <span class="menu-anchor">
+                        <button
+                            type="button"
+                            class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
+                            onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
+                            title="Machine the new thread runs on"
+                            aria-expanded={menu === 'machine'}
+                        >
+                            <MachineIcon />
+                            <span class="model-toggle-label">
+                                {machines.current?.label ?? 'This machine'}
+                            </span>
+                            <ChevronIcon />
+                        </button>
+                        {menu === 'machine' && (
+                            <MachineMenu
+                                choices={machines}
+                                onPick={machine => {
+                                    send({ type: 'machine.select', machine });
+                                    setMenu(null);
+                                }}
+                            />
+                        )}
+                    </span>
+                )}
                 <button
                     type="button"
                     class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
@@ -331,20 +358,6 @@ export function Composer() {
                         <LayersIcon />
                     </button>
                 )}
-                {machines && (
-                    <button
-                        type="button"
-                        class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
-                        onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
-                        title="Machine the new thread runs on"
-                    >
-                        <MachineIcon />
-                        <span class="model-toggle-label">
-                            {machines.current?.label ?? 'This machine'}
-                        </span>
-                        <ChevronIcon />
-                    </button>
-                )}
                 {models && (
                     <ModelToggle
                         choices={models}
@@ -370,24 +383,38 @@ export function Composer() {
     );
 }
 
-/** Where this comment runs: on this machine, or on Tencil Cloud as a pull request. */
+/**
+ * Where this comment runs: on this computer, or on Tencil Cloud as a pull request. Two
+ * icons in the toolbar; the title and the label say which is which.
+ */
 function RunOnSwitch({ on, onPick }: { on: RunSide; onPick: (side: RunSide) => void }) {
-    const option = (side: RunSide, label: string, title: string) => (
+    const option = (side: RunSide, label: string, title: string, icon: ComponentChildren) => (
         <button
             type="button"
             class={on === side ? 'active' : ''}
             aria-pressed={on === side}
+            aria-label={label}
             title={title}
             onClick={() => onPick(side)}
         >
-            {label}
+            {icon}
         </button>
     );
     return (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser.
         <div class="segmented run-on" role="group" aria-label="Where this comment runs">
-            {option('local', 'This computer', 'The agent on this computer changes your files')}
-            {option('cloud', 'Tencil Cloud', 'Tencil Cloud opens a pull request on GitHub')}
+            {option(
+                'local',
+                'This computer',
+                'This computer: the agent here changes your files',
+                <MachineIcon />,
+            )}
+            {option(
+                'cloud',
+                'Tencil Cloud',
+                'Tencil Cloud: changes are made using a pull request on GitHub',
+                <CloudIcon />,
+            )}
         </div>
     );
 }
@@ -569,7 +596,7 @@ function MachineMenu({
     onPick: (machine: string | null) => void;
 }) {
     return (
-        <div class="target-menu" role="listbox">
+        <div class="target-menu menu-float" role="listbox">
             {choices.machines.map(machine => {
                 const isDefault = machine.id === choices.fallback?.id;
                 const selected = isDefault

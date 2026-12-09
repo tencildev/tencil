@@ -340,10 +340,16 @@ kbd {
 }
 .model-toggle, .machine-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
 .composer-batch { color: var(--accent-text); }
-/* Where the comment runs: this computer, or Tencil Cloud. Both halves are as wide. */
-.segmented.run-on { margin-right: 0; }
-.run-on button { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Where the comment runs: this computer, or Tencil Cloud. Two icons in the toolbar. */
+.segmented.run-on { flex: none; margin-right: 0; padding: 2px; border-radius: 8px; }
+.run-on button { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 6px; }
 .run-on button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A menu of its own beside its toggle, over the page: the box keeps its size. */
+.menu-anchor { position: relative; display: inline-flex; min-width: 0; }
+.target-menu.menu-float {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 1; width: 240px;
+  box-shadow: var(--shadow), 0 0 0 1px var(--n-200); transform-origin: top left;
+}
 .composer-cloud { color: var(--accent-text); }
 .hint-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint-row .hint-action { flex: none; font-size: 12px; }
