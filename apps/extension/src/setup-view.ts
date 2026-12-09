@@ -35,7 +35,8 @@ button { margin: 0; border: 0; background: none; cursor: pointer; }
 button:disabled { cursor: default; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .head { flex: none; display: grid; gap: 2px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-.brand { font-size: 12px; font-weight: 600; color: var(--muted); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--text); }
+.brand svg { flex: none; }
 .site { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .site strong { color: var(--text); font-weight: 600; }
 .body {
@@ -122,6 +123,26 @@ function el<K extends keyof HTMLElementTagNameMap>(
     return node;
 }
 
+/** Tencil's mark, as the overlay's settings show it next to their title. */
+function logo(): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute(
+        'd',
+        'M80 0C106.51 0 128 21.4903 128 48V80C128 106.51 106.51 128 80 128H4C1.79086 128 0 126.209 0 124V48C0 21.4903 21.4903 0 48 0H80ZM102.06 31.19A4 4 0 0 0 96.81 25.94L17.67 59.86A4 4 0 0 0 17.98 67.33L48.1 77.37A4 4 0 0 1 50.63 79.9L60.67 110.02A4 4 0 0 0 68.14 110.33Z',
+    );
+    path.setAttribute('transform', 'translate(3 3) scale(0.140625)');
+    path.setAttribute('fill', '#3b62ff');
+    path.setAttribute('fill-rule', 'evenodd');
+    svg.append(path);
+    return svg;
+}
+
 function button(className: string, label: Children[number], run: () => void): HTMLButtonElement {
     const node = el('button', className, label);
     node.type = 'button';
@@ -168,7 +189,7 @@ export function createSetup(
             el(
                 'header',
                 'head',
-                el('span', 'brand', 'Tencil Cloud'),
+                el('span', 'brand', logo(), 'Tencil Cloud'),
                 // Always there: the user sees which site every choice in here is about.
                 el('p', 'site', 'This window is for ', el('strong', '', site.origin)),
             ),
