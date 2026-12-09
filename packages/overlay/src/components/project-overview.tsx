@@ -51,8 +51,8 @@ function SiteLink({ repo, branch, beside }: { repo: string; branch: string; besi
             </p>
             <p class="settings-help">
                 {beside
-                    ? 'Comments you send to Tencil Cloud arrive as pull requests.'
-                    : 'Changes arrive as pull requests.'}
+                    ? 'Changes from comments you send to Tencil Cloud are made using pull requests.'
+                    : 'Changes are made using pull requests.'}
             </p>
             {isLoopbackHost(location.hostname) && <p class="settings-help">{LOOPBACK_NOTE}</p>}
             <span class="detection-actions">

@@ -193,13 +193,13 @@ function QueuedComment({ thread }: { thread: Thread }) {
 }
 
 /**
- * Says a pin is Tencil Cloud's, where pins can be the daemon's too: its change arrives as
+ * Says a pin is Tencil Cloud's, where pins can be the daemon's too: its change is made using
  * a pull request, not in the files on this computer.
  */
 export function SideTag({ threadId }: { threadId: string }) {
     if (!cloudSide.value || !isCloudThread(threadId)) return null;
     return (
-        <span class="side-tag" title="Runs on Tencil Cloud: the change arrives as a pull request">
+        <span class="side-tag" title="Runs on Tencil Cloud: changes are made using a pull request">
             Cloud
         </span>
     );

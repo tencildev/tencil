@@ -424,8 +424,8 @@ function CloudHint() {
     if (side.state !== 'open' || cloudBlocked.value || !side.link) return null;
     return (
         <p class="hint hint-plain">
-            Arrives as a pull request into {side.link.branch} of {side.link.repo}. Nothing changes
-            on this computer.
+            Changes are made using a pull request into {side.link.branch} of {side.link.repo}.
+            Nothing changes on this computer.
         </p>
     );
 }

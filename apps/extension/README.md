@@ -7,9 +7,9 @@ again to turn it off.
 With a daemon on this machine (`tencil start`) the overlay talks to it, as it always
 did. Without one, the extension reaches [Tencil Cloud](https://cloud.tencil.dev): you
 sign in, say once which repository and branch the site is built from, and changes
-arrive as pull requests. With a daemon you have both: the comment box has a switch, "This
+are made using pull requests. With a daemon you have both: the comment box has a switch, "This
 computer" or "Tencil Cloud", so one comment changes the files on your machine and the
-next one arrives as a pull request.
+next one is made using a pull request.
 
 ## Try it
 

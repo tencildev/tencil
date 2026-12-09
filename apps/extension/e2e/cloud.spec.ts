@@ -119,7 +119,7 @@ test("signs in and links a site in a window of the extension's, out of the page'
 
     await expect(setup.getByRole('heading')).toHaveText('Which branch is this site built from?');
     await expect(row(setup, 'main')).toHaveText('maindefaultprotected');
-    await expect(setup.getByText('Changes arrive as a pull request.')).toBeVisible();
+    await expect(setup.getByText('Changes are made using pull requests.')).toBeVisible();
     await row(setup, 'preview').click();
 
     // The last word, with the site as the browser knows it. Nothing is linked before it.
@@ -137,7 +137,7 @@ test("signs in and links a site in a window of the extension's, out of the page'
     await row(setup, 'preview').click();
     await setup.getByRole('button', { name: 'Link', exact: true }).click();
     await expect(setup.locator('.text')).toHaveText(
-        `Linked localhost:${new URL(LOCAL_SITE).port} to acme/storefront on preview. Changes arrive as pull requests.`,
+        `Linked localhost:${new URL(LOCAL_SITE).port} to acme/storefront on preview. Changes are made using pull requests.`,
     );
     await expect(linked(page)).toBeVisible();
     expect(cloud.links.get(LOCAL_SITE)).toEqual({ repo: 'acme/storefront', branch: 'preview' });

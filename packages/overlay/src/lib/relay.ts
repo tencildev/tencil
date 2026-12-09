@@ -88,4 +88,4 @@ export function isLoopbackHost(hostname: string): boolean {
 }
 
 export const LOOPBACK_NOTE =
-    'This page runs on your computer. Tencil Cloud changes the code on GitHub, and the change arrives as a pull request, not in this dev server.';
+    'This page runs on your computer. Tencil Cloud changes the code on GitHub using a pull request, not in this dev server.';

@@ -399,7 +399,7 @@ export function createSetup(
                     list,
                     view.truncated &&
                         el('p', 'muted', 'Showing 100 branches. Type the name of another one.'),
-                    el('p', 'muted', 'Changes arrive as a pull request.'),
+                    el('p', 'muted', 'Changes are made using pull requests.'),
                     button('link', 'Pick another repository', () => act({ kind: 'back' })),
                 ];
             }
@@ -412,7 +412,7 @@ export function createSetup(
                 back.disabled = Boolean(view.busy);
                 return [
                     el('h1', 'title', `Link ${site.origin} to ${view.repo} on ${view.branch}?`),
-                    el('p', 'text', 'Changes arrive as a pull request.'),
+                    el('p', 'text', 'Changes are made using pull requests.'),
                     view.note && el('p', 'muted', view.note),
                     el('div', 'actions', link, back),
                 ];
@@ -432,14 +432,14 @@ export function createSetup(
                     el(
                         'p',
                         'text',
-                        `Linked ${site.host} to ${view.repo} on ${view.branch}. Changes arrive as pull requests.`,
+                        `Linked ${site.host} to ${view.repo} on ${view.branch}. Changes are made using pull requests.`,
                     ),
                     view.note && el('p', 'muted', view.note),
                 ];
             case 'account':
                 return [
                     el('h1', 'title', `Linked to ${view.repo} on ${view.branch}.`),
-                    el('p', 'text', 'Changes arrive as pull requests.'),
+                    el('p', 'text', 'Changes are made using pull requests.'),
                     view.login && el('p', 'muted', `Signed in to Tencil Cloud as @${view.login}`),
                     view.note && el('p', 'muted', view.note),
                     el(
