@@ -45,7 +45,11 @@ interface Page {
     label: string;
 }
 
-const CLOUD_URL = 'https://cloud.tencil.dev';
+declare const __TENCIL_CLOUD_URL__: string | undefined;
+
+/** Where "Cloud" goes. Compiled in (`TENCIL_CLOUD_URL`): only developers change it. */
+const CLOUD_URL =
+    typeof __TENCIL_CLOUD_URL__ === 'string' ? __TENCIL_CLOUD_URL__ : 'https://cloud.tencil.dev';
 
 const AGENT_PAGE: Page = { id: 'agent', label: 'Agent' };
 
