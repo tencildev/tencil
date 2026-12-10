@@ -196,6 +196,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
         threadId: z.string(),
         text: z.string().min(1),
         attachments: z.array(ImageAttachment).max(4).default([]),
+        /** With `@tencil`: the sender's own comment this takes the place of. */
+        replaces: z.string().optional(),
     }),
     z.object({ type: z.literal('thread.interrupt'), threadId: z.string() }),
     /** The bytes of an image a message refers to (`MessageImage`). */

@@ -139,7 +139,7 @@ export function handOffSuggestion(
     return message;
 }
 
-/** What "Yes" sends: the comment itself, so the agent and the pull request have its words. */
+/** What "Yes" turns the comment into: its own words, so the agent and the pull request have its words. */
 export function handOffText(comment: string): string {
     return `@${AGENT_HANDLE} ${comment.trim()}`;
 }

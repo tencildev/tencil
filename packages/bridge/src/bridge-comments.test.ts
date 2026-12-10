@@ -100,6 +100,51 @@ describe('comments', () => {
         expect(received.some(m => m.type === 'thread.upsert')).toBe(true);
     });
 
+    it('replaces a comment with its hand-off, so the words are there once', async () => {
+        const { bridge, client, provider, store } = setup();
+        const connection = client(ada);
+        await pin(bridge, connection, 'Make it red');
+        const { id } = store.get('pin1')!.messages[0]!;
+        await bridge.handle(connection, {
+            type: 'thread.reply',
+            threadId: 'pin1',
+            text: '@tencil Make it red',
+            replaces: id,
+        });
+        expect(store.get('pin1')!.messages.map(m => [m.role, m.text])).toEqual([
+            ['user', '@tencil Make it red'],
+        ]);
+        expect(provider.created[0]!.text.match(/Make it red/g)).toHaveLength(1);
+
+        // Also on a pin the agent worked on before.
+        await bridge.handle(connection, { type: 'thread.reply', threadId: 'pin1', text: 'Bigger' });
+        const comment = store.get('pin1')!.messages.find(m => m.role === 'comment')!;
+        await bridge.handle(connection, {
+            type: 'thread.reply',
+            threadId: 'pin1',
+            text: '@tencil Bigger',
+            replaces: comment.id,
+        });
+        expect(store.get('pin1')!.messages.some(m => m.role === 'comment')).toBe(false);
+        expect(provider.sent.at(-1)!.text).toBe('@tencil Bigger');
+    });
+
+    it("never replaces someone else's comment", async () => {
+        const { bridge, client, store } = setup();
+        await pin(bridge, client(ada), 'Make it red');
+        const { id } = store.get('pin1')!.messages[0]!;
+        await bridge.handle(client(bob), {
+            type: 'thread.reply',
+            threadId: 'pin1',
+            text: '@tencil Make it blue',
+            replaces: id,
+        });
+        expect(store.get('pin1')!.messages.map(m => m.text)).toEqual([
+            'Make it red',
+            '@tencil Make it blue',
+        ]);
+    });
+
     it('keeps the discussion going in comments', async () => {
         const { bridge, client, provider, store } = setup();
         await pin(bridge, client(ada), 'Should this be red?');

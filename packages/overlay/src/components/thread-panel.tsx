@@ -195,6 +195,7 @@ function HandOffSuggestion({ thread, scope }: { thread: Thread; scope: CommentSc
                         type: 'thread.reply',
                         threadId: thread.id,
                         text: handOffText(comment.text),
+                        replaces: comment.id,
                     })
                 }
             >

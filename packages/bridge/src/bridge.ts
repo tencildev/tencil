@@ -630,17 +630,19 @@ export class Bridge {
         client: BridgeClient,
         message: Extract<ClientMessage, { type: 'thread.reply' }>,
     ): Promise<void> {
-        const thread = this.#require(message.threadId);
+        const pin = this.#require(message.threadId);
         const { comments } = this.#options;
         if (comments && !mentionsAgent(message.text)) {
-            this.#comment(client, thread, message);
+            this.#comment(client, pin, message);
             return;
         }
         if (comments) this.#mayHandOff(client, message.text);
+        const replaced = comments ? ownComment(client, pin, message.replaces) : undefined;
+        const thread = withoutMessage(pin, replaced);
         if (comments && !thread.provider.threadId) {
             if (thread.status === 'starting')
                 throw new Error('The agent is already starting on this pin');
-            await this.#handOff(client, thread, message);
+            await this.#handOff(client, thread, message, replaced);
             return;
         }
         if (!thread.provider.threadId) throw new Error('This pin has no agent thread yet');
@@ -658,7 +660,7 @@ export class Bridge {
             // Steps are per turn; the provider reports this one's afresh.
             steps: undefined,
             messages: [
-                ...current.messages,
+                ...withoutMessage(current, replaced).messages,
                 localMessage(message.text, new Date().toISOString(), authorOf(client)),
             ],
         }));
@@ -693,6 +695,7 @@ export class Bridge {
         client: BridgeClient,
         thread: Thread,
         message: Extract<ClientMessage, { type: 'thread.reply' }>,
+        replaced: string | undefined,
     ): Promise<void> {
         const { context, pageUrl } = thread;
         if (!context || !pageUrl) throw new Error('This pin has no element to work on');
@@ -711,7 +714,7 @@ export class Bridge {
             statusDetail: undefined,
             steps: undefined,
             messages: [
-                ...current.messages,
+                ...withoutMessage(current, replaced).messages,
                 localMessage(message.text, new Date().toISOString(), authorOf(client)),
             ],
             provider: { id: provider.id },
@@ -1110,6 +1113,27 @@ function authorOf(client: BridgeClient): MessageAuthor | undefined {
         ...(viewer.login && { login: viewer.login }),
         ...(viewer.avatarUrl && { avatarUrl: viewer.avatarUrl }),
     };
+}
+
+/** The comment a hand-off replaces: one of the sender's own, so nobody removes another's words. */
+function ownComment(
+    client: BridgeClient,
+    thread: Thread,
+    id: string | undefined,
+): string | undefined {
+    const comment = thread.messages.find(m => m.id === id && m.role === 'comment');
+    const author = authorOf(client);
+    if (!comment?.author || !author) return undefined;
+    const own =
+        comment.author.login && author.login
+            ? comment.author.login === author.login
+            : comment.author.name === author.name;
+    return own ? comment.id : undefined;
+}
+
+function withoutMessage(thread: Thread, id: string | undefined): Thread {
+    if (id === undefined) return thread;
+    return { ...thread, messages: thread.messages.filter(m => m.id !== id) };
 }
 
 /** Comments the agent hasn't heard of: those after its last answer or the last message it got. */
