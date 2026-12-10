@@ -283,7 +283,8 @@ test('keeps the shortcuts on after a click on a button in a thread', async ({ pa
     await reply.fill('');
 
     // The button keeps focus after its click: C starts a comment from there.
-    const copy = thread.getByTitle('Copy link to this pin');
+    const copy = thread.locator('.thread-tools .icon-button').first();
+    await expect(copy).toHaveAttribute('title', 'Copy link to this pin');
     await copy.click();
     await expect(copy).toBeFocused();
     await page.keyboard.press('c');
@@ -296,6 +297,18 @@ test('keeps the shortcuts on after a click on a button in a thread', async ({ pa
     await copy.click();
     await page.keyboard.press('Escape');
     await expect(thread).toHaveCount(0);
+
+    // An open menu keeps its keys: neither one closes the thread around it.
+    await pin.click();
+    const model = thread.locator('.model-toggle');
+    await model.press('Enter');
+    await expect(thread.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('c');
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+    await expect(thread).toBeVisible();
+    await model.press('Enter');
+    await thread.getByTitle('Close (Esc)').click();
 
     // A row of the pins list keeps focus the same way once it opened its thread.
     await overlay(page).locator('.tool[title="Pins"]').click();

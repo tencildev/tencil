@@ -188,7 +188,7 @@ export function installPicker(host: HTMLElement): () => void {
         }
         // Panels handle their own keys; a focused button (after a click, or closing
         // settings) shouldn't turn the shortcuts off.
-        if ((isOurs(event) && !onButton(event)) || dockHidden.value) return;
+        if ((isOurs(event) && !onButton(event, host)) || dockHidden.value) return;
         if (event.key === 'Escape') {
             if (mode.value === 'picking') stopPicking();
             else if (draft.value) draft.value = null;
@@ -293,18 +293,19 @@ function onDisabled(event: Event): boolean {
 
 /**
  * Whether the key was pressed on something that only keeps focus after a click: a
- * button of the toolbar, or a button, link or pin of the inbox or a thread. Not a field,
- * which is typed into, and not a menu or the button of an open one: Escape there must
- * not close the thread around it.
+ * button of the toolbar, or a button, link or pin of the inbox, a thread or a peek card.
+ * Not a field, which is typed into. Not while one of our menus is open, whose keys are
+ * its own, or while a comment is being written, which a stray key would drop.
  */
-function onButton(event: KeyboardEvent): boolean {
+function onButton(event: KeyboardEvent, host: HTMLElement): boolean {
     const target = event.composedPath()[0];
     if (!(target instanceof Element)) return false;
     if (target.closest('.toolbar')) return true;
     return (
         !isTyping(event) &&
-        target.closest('.inbox, .thread, .pin') !== null &&
-        target.closest('[role="listbox"], [role="menu"], [aria-expanded="true"]') === null
+        draft.value === null &&
+        target.closest('.inbox, .thread, .peek, .pin') !== null &&
+        !host.shadowRoot?.querySelector('[role="listbox"], [role="menu"]')
     );
 }
 
