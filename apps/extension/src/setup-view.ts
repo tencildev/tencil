@@ -1,10 +1,10 @@
 import type { SetupAction, SetupView } from './relay.ts';
 
 /**
- * What the setup window draws: signing in to Tencil Cloud, saying which repository and
- * branch a site is built from, confirming the link, and signing out. It is a page of the
- * extension's own, in its own window, so no web page can read it, cover it, restyle it or
- * click in it. The user's repositories and branches are in here.
+ * What the popup under the toolbar button draws: signing in to Tencil Cloud, saying which
+ * repository and branch a site is built from, confirming the link, and signing out. It is
+ * a page of the extension's own, outside the tab, so no web page can read it, cover it,
+ * restyle it or click in it. The user's repositories and branches are in here.
  */
 
 const styles = /* css */ `
@@ -23,13 +23,15 @@ const styles = /* css */ `
   }
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+/* Chrome sizes a popup to what is in it, up to 800 by 600. */
+html { width: 400px; }
 body {
+  margin: 0;
   background: var(--surface); color: var(--text);
   font: 13px/1.5 system-ui, sans-serif; -webkit-font-smoothing: antialiased;
 }
-/* The window can be any size: the head and foot stay, the body scrolls inside itself. */
-.panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+/* As tall as what it shows, and no taller than a popup gets: the head and foot stay, the body scrolls inside itself. */
+.panel { display: flex; flex-direction: column; max-height: 600px; min-width: 0; }
 button, input { font: inherit; color: inherit; }
 button { margin: 0; border: 0; background: none; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -47,6 +49,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .foot { flex: none; padding: 10px 16px; border-top: 1px solid var(--line); }
 .title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .text { margin: 0; overflow-wrap: anywhere; }
+.waiting { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .muted { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .notice {
   margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft);
@@ -74,7 +77,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .search::placeholder { color: var(--muted); }
 .search:focus { box-shadow: 0 0 0 1.5px var(--accent); }
-/* Takes the room that is left and scrolls. In a window too small for that, the body does. */
+/* Takes the room that is left and scrolls. Where there is too little for that, the body does. */
 .body > .list {
   flex: 0 1 auto; display: grid; align-content: start; gap: 2px; min-height: 76px; padding: 4px;
   overflow-y: auto; border-radius: 10px; box-shadow: 0 0 0 1px var(--line);
@@ -151,17 +154,17 @@ function button(className: string, label: Children[number], run: () => void): HT
 }
 
 /**
- * What the user can do in the window. The service worker signs in and out and turns
+ * What the user can do in the popup. The service worker signs in and out and turns
  * Tencil off itself, on these clicks and on nothing a page says; the rest goes to the relay.
  */
-export type WindowAction =
-    | Exclude<SetupAction, { kind: 'signed-in' | 'signed-out' | 'close' }>
+export type PopupAction =
+    | Exclude<SetupAction, { kind: 'signed-in' | 'signed-out' | 'open' | 'close' }>
     | { kind: 'sign-out' }
-    /** The sign-in this window asked for never got an answer: the service worker was stopped. */
+    /** The sign-in this popup asked for never got an answer: the service worker was stopped. */
     | { kind: 'sign-in-lost' }
     | { kind: 'off' };
 
-/** The tab this window belongs to, as the service worker knows it: never as a page says. */
+/** The tab this popup belongs to, as the service worker knows it: never as a page says. */
 export interface Site {
     /** `https://shop.example` */
     origin: string;
@@ -169,38 +172,52 @@ export interface Site {
     host: string;
 }
 
+/** `connecting`: the popup's own, while the tab's relay has nothing to show yet. */
+export type PopupView = SetupView | { step: 'connecting' };
+
 export interface Setup {
-    show(view: SetupView): void;
+    show(view: PopupView): void;
 }
 
 export function createSetup(
     parent: HTMLElement,
     site: Site,
-    act: (action: WindowAction) => void,
+    act: (action: PopupAction) => void,
 ): Setup {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(styles);
     document.adoptedStyleSheets = [sheet];
     const body = el('main', 'body');
-    parent.replaceChildren(
+    const panel = el(
+        'div',
+        'panel',
         el(
-            'div',
-            'panel',
-            el(
-                'header',
-                'head',
-                el('span', 'brand', logo(), 'Tencil Cloud'),
-                // Always there: the user sees which site every choice in here is about.
-                el('p', 'site', 'This window is for ', el('strong', '', site.origin)),
-            ),
-            body,
-            el(
-                'footer',
-                'foot',
-                button('link', 'Turn off Tencil for this site', () => act({ kind: 'off' })),
-            ),
+            'header',
+            'head',
+            el('span', 'brand', logo(), 'Tencil Cloud'),
+            // Always there: the user sees which site every choice in here is about.
+            el('p', 'site', 'This site: ', el('strong', '', site.origin)),
+        ),
+        body,
+        el(
+            'footer',
+            'foot',
+            button('link', 'Turn off Tencil for this site', () => act({ kind: 'off' })),
         ),
     );
+    parent.replaceChildren(panel);
+
+    /**
+     * Chrome makes a popup no taller than the browser window has room for, which can be
+     * less than the styles count on. What is in it then keeps to that: the page never
+     * scrolls, the body does, and the head and foot stay in view. Only once Chrome has
+     * sized the popup: before that, a popup that is still to grow looks too small as well.
+     */
+    window.addEventListener('resize', () => {
+        if (document.documentElement.scrollHeight > window.innerHeight + 1) {
+            panel.style.maxHeight = `${window.innerHeight}px`;
+        }
+    });
 
     /** What's typed in the search box, kept while the same list is drawn again. */
     let typed = '';
@@ -256,8 +273,12 @@ export function createSetup(
         return node;
     }
 
-    function content(view: SetupView): Children {
+    function content(view: PopupView): Children {
         switch (view.step) {
+            case 'connecting':
+                return [
+                    el('p', 'text waiting', el('span', 'spinner'), 'Connecting to Tencil Cloud…'),
+                ];
             case 'sign-in': {
                 const signIn = button('primary', 'Sign in with GitHub', () =>
                     act({ kind: 'sign-in' }),
@@ -452,7 +473,7 @@ export function createSetup(
         }
     }
 
-    let step: SetupView['step'] | undefined;
+    let step: PopupView['step'] | undefined;
 
     return {
         show(view) {
@@ -461,7 +482,7 @@ export function createSetup(
                 ...content(view).filter(child => child !== false && child !== undefined),
             );
             if (searching) body.querySelector('input')?.focus();
-            // A new step starts at its top, in a window too small to show all of it too.
+            // A new step starts at its top, also where not all of it fits.
             if (view.step !== step) body.scrollTop = 0;
             step = view.step;
         },

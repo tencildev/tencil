@@ -7,7 +7,8 @@ again to turn it off.
 With a daemon on this machine (`tencil start`) the overlay talks to it, as it always
 did. Without one, the extension reaches [Tencil Cloud](https://cloud.tencil.dev): you
 sign in, say once which repository and branch the site is built from, and changes
-are made using pull requests. With a daemon you have both: the comment box has a switch, "This
+are made using pull requests. There the click on the toolbar button opens a popup under
+it: signing in, the link, your account, and "Turn off Tencil for this site". With a daemon you have both: the comment box has a switch, "This
 computer" or "Tencil Cloud", so one comment changes the files on your machine and the
 next one is made using a pull request.
 
@@ -53,8 +54,9 @@ With a daemon, Tencil Cloud is a switch away:
   the page's address once you are signed in. Nothing is linked by it, and nothing runs.
 - The badge stays the daemon's `ON`, and a click on it turns Tencil off, also while
   Tencil Cloud waits for you: the overlay says what is waiting, and its "Open" brings up
-  the window (once in 5 seconds at most, as below). Signing in, linking and signing out
-  are that window's, as without a daemon.
+  the popup (once in 5 seconds at most, as below). Signing in, linking and signing out
+  are that popup's, as without a daemon. Once it is open, nothing waits under the
+  toolbar button anymore: the next click there is the daemon's again.
 - A linked site that isn't on this computer is remembered as Tencil Cloud's, as without a
   daemon. Its page loads get both while a daemon runs, and Tencil Cloud alone while none
   does. It is never the daemon's site too: those wait for the daemon on every load. A
@@ -94,15 +96,29 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 - The relay holds the socket to Tencil Cloud, so the page's `connect-src` doesn't apply to
   it. It says `hello` itself, with the token, and before you signed in only with the site,
   not the page's full address. It draws nothing in the page.
-- Signing in, picking the repository and the branch, and signing out happen in a window
-  of the extension's own (`setup.html`), which a page can neither read, cover nor click.
-  The window names the site it is for, as the browser gave it, and asks once more before
-  it links: "Link {site} to {repository} on {branch}?". It closes when setup is done, with
-  its tab, and when the tab goes to another page (a single-page app that only changes its
-  address stays the same page). It opens after your click on the toolbar button. A site that needs setup
-  after a reload shows `...` on the badge and waits for a click. The overlay's own buttons
-  ("Open", "Change", "Sign out…") live in the page, so the page could press them: they
-  open or bring forward that one window, once in 5 seconds at most.
+- Signing in, picking the repository and the branch, and signing out happen in the popup
+  under the toolbar button (`setup.html`): a page of the extension's own, outside the tab,
+  which a page can neither read, cover nor click. It names the site it is for, as the
+  browser gave it, and asks once more before it links: "Link {site} to {repository} on
+  {branch}?". It closes when setup is done, with its tab, when the tab goes to another
+  page (a single-page app that only changes its address stays the same page), and, as
+  every popup does, when you click anywhere else.
+- While Tencil Cloud is on without a daemon, the popup waits under the toolbar button
+  (`chrome.action.setPopup`, per tab), so a click opens it and never turns Tencil off by
+  itself. On a linked site it shows what the site is linked to and who is signed in, with
+  "Change", "Sign out" and "Turn off Tencil for this site". Everywhere else (Tencil off,
+  a daemon's page, a badge with `!`) the button has no popup and the click does what it
+  always did.
+- The popup opens by itself after the click that turned Tencil Cloud on, and again after
+  a sign-in, whose window took the focus and closed it (`chrome.action.openPopup`, in
+  Chrome 127 and later, and only in the tab in front of the window that has the focus;
+  anywhere else it waits for your click). A site that needs setup after a reload shows
+  `...` on the badge and waits for a click. The overlay's own buttons ("Open", "Change",
+  "Sign out…") live in the page, so the page could press them: they open that one popup,
+  once in 5 seconds at most.
+- The popup tells the service worker that it is open over a port, which is how the
+  service worker hears that you closed it. A service worker Chrome stopped meanwhile is
+  woken by the popup, which connects again and asks what it missed.
 - What the page hears until the site is linked: that setup is going on. Not which step, not
   your repositories or branches, not what Tencil Cloud refused.
 - What a page may send is a short list. It can't pick a repository or a branch, sign you
@@ -131,8 +147,8 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   answer only when it is a picture (PNG, JPEG, WebP or GIF, as a data URL). Anything else
   shows as "Image not available". A Tencil Cloud from before images names none, so it is
   never asked.
-- Turning Tencil off is the extension's: the toolbar button, or "Turn off Tencil for this
-  site" in the window. The service worker keeps what is on per tab
+- Turning Tencil off is the extension's: the toolbar button on a daemon's page, and
+  "Turn off Tencil for this site" in the popup. The service worker keeps what is on per tab
   (`chrome.storage.session`) and tells the relay itself, so a page can't keep it on. It
   takes the overlay off first and hands the access to a remembered site back last. An
   overlay it can't take off anymore hears from the relay that its connection closed.
@@ -142,7 +158,7 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   Tencil Cloud refuses it. Tokens are thrown away only when Tencil Cloud says the refresh
   token is spent (`invalid_grant`, `invalid_client`); a rate limit or an outage keeps you
   signed in.
-- Signing out in the window forgets the tokens in this browser, and every tab Tencil Cloud
+- Signing out in the popup forgets the tokens in this browser, and every tab Tencil Cloud
   is on in drops its connection and asks to sign in again. It does not end the tokens at
   Tencil Cloud: "Sign out of the extension" in Tencil Cloud's settings does that.
 - A linked site that isn't on this computer is remembered once Chrome lets the extension
@@ -152,8 +168,7 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
 - The badge is a blue `ON` in cloud mode, a blue `...` while Tencil Cloud waits for you,
   and `!` when Tencil Cloud can't be reached or needs a newer extension (on a deployed
   site: on this computer `!` always says to start the daemon). A click on `!` asks again.
-- The setup window needs no permission: it is opened with `chrome.windows.create`. Tencil
-  Cloud as a whole does. Against the published extension (`activeTab`, `scripting`,
+- The popup needs no permission. Tencil Cloud as a whole does. Against the published extension (`activeTab`, `scripting`,
   `storage`, and the sites on this computer) the manifest adds:
   - `identity`, for the sign-in window (`chrome.identity.launchWebAuthFlow`). Chrome shows
     no warning for it.
@@ -200,8 +215,11 @@ out.
 `pnpm test` covers the relay, the sign-in and the service worker with a fake `chrome`.
 `pnpm --filter @tencildev/extension test:e2e` (after `pnpm build`) loads the built
 extension into a real Chromium, against a fake Tencil Cloud (`e2e/fake-cloud.ts`), on a
-page with `connect-src 'none'`. It also plays a hostile page: one that asks for windows in
-a stream, tries to sign you out, and listens for your repositories. It builds its own copy
+page with `connect-src 'none'`. It also plays a hostile page: one that asks for the popup in
+a stream, tries to sign you out, and listens for your repositories. Playwright has no page
+for Chrome's own popup, so most tests wait until Chrome has opened it and then drive the
+same page in a window of its own (`popup` in `e2e/browser.ts`); a few drive Chrome's own
+over the debugging protocol (`RealPopup`), and save pictures of it in `test-results`. It builds its own copy
 for that, in `node_modules/.cache`, with a certificate of its own for an `https` test site
 (it needs `openssl`), and hides a daemon that runs on this machine from that browser only.
 

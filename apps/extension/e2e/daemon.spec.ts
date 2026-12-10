@@ -6,8 +6,8 @@ import {
     DEV_SITE,
     expect,
     OPEN_SITE,
-    setupWindow,
-    setupWindows,
+    popup,
+    popups,
     test,
     untouched,
 } from './browser.ts';
@@ -43,14 +43,14 @@ async function comment(page: Page, text: string): Promise<void> {
     await box.press('Enter');
 }
 
-/** The window that came up by itself: sign in, pick the repository and the branch, confirm. */
+/** The popup that came up by itself: sign in, pick the repository and the branch, confirm. */
 async function link(context: BrowserContext, repo: string, branch: string): Promise<void> {
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await row(setup, repo).click();
     await row(setup, branch).click();
     await setup.getByRole('button', { name: 'Link', exact: true }).click();
-    await expect.poll(() => setupWindows(context).length, { timeout: 8000 }).toBe(0);
+    await expect.poll(() => popups(context), { timeout: 8000 }).toBe(0);
 }
 
 const created = (cloud: { received: Array<{ type: string }> }) =>
@@ -85,14 +85,21 @@ test('sends one comment to this computer and the next to Tencil Cloud', async ({
     expect(cloud.hellos).toHaveLength(0);
     await page.keyboard.press('Escape');
 
-    // The pick is a press on the page: the relay opens its socket, and the window of the
+    // The pick is a press on the page: the relay opens its socket, and the popup of the
     // extension comes up for the setup that follows.
     await pick(page, 'Storefront');
     await runOn(page, 'Tencil Cloud').click();
     await link(context, 'acme/storefront', 'preview');
     await expect(composer(page)).toContainText('PR into preview');
-    // The badge stayed the daemon's all along.
+    // The badge stayed the daemon's all along, and so did the click: no popup waits under
+    // the toolbar button, so it still turns Tencil off.
     expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
+    expect(
+        await worker.evaluate(async url => {
+            const tabId = (await chrome.tabs.query({})).find(tab => tab.url === url)?.id;
+            return chrome.action.getPopup({ tabId });
+        }, page.url()),
+    ).toBe('');
 
     await comment(page, 'Make this button red');
     await expect.poll(() => created(cloud)).toHaveLength(1);
