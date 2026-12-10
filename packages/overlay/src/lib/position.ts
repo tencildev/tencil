@@ -12,7 +12,15 @@ const cache = new Map<string, WeakRef<Element>>();
  * the selector finds. A page that builds its nodes again leaves a new one in its place.
  */
 export function anchorElement(anchor: Anchor, element?: Element): Element | null {
-    return element?.isConnected ? element : findElement(anchor.selector);
+    if (element?.isConnected) return element;
+    const found = findElement(anchor.selector);
+    // In the old node's place, but another one: a neighbour that moved up when it left.
+    if (found && element && !resembles(found, element)) return null;
+    return found;
+}
+
+function resembles(found: Element, element: Element): boolean {
+    return found.tagName === element.tagName && found.textContent === element.textContent;
 }
 
 /** Viewport position of an anchor, or null when its element is gone/hidden. */

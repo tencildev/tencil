@@ -161,8 +161,10 @@ export function Composer() {
         try {
             const context = withSpacing(await pending.context, pending);
             const attachments: ImageAttachment[] = [];
-            // The element as it is now; one that left the page has nothing to show.
-            const element = anchorElement(pending.anchor, pending.element);
+            // The element as it is now; one that left the page, or is hidden, has nothing to show.
+            const element = resolveAnchor(pending.anchor, pending.element)
+                ? anchorElement(pending.anchor, pending.element)
+                : null;
             // Turned off in Settings meanwhile: nothing is attached.
             if (withScreenshot && screenshotAvailable.value && element) {
                 const shot = await captureElement(element, getHost());
