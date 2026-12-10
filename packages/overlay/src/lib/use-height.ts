@@ -10,9 +10,18 @@ export function useHeight(ref: RefObject<HTMLElement | null>, initial: number): 
         if (!element) return;
         const measure = () => setHeight(element.offsetHeight);
         measure();
-        const observer = new ResizeObserver(measure);
+        // Next frame: rendering in the observer's own turn resizes what it's watching, which
+        // the browser reports to the page as a "ResizeObserver loop" error.
+        let frame = 0;
+        const observer = new ResizeObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(measure);
+        });
         observer.observe(element);
-        return () => observer.disconnect();
+        return () => {
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+        };
     });
     return height;
 }

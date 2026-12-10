@@ -90,6 +90,12 @@ test('shows the screenshot the agent takes and opens it full size', async ({ pag
 });
 
 test('sends pasted images along with a comment and a reply', async ({ page }) => {
+    // Playwright's `pageerror` leaves out ResizeObserver loops, which pages do see.
+    await page.addInitScript(() => {
+        const seen: string[] = [];
+        Object.assign(window, { seenErrors: seen });
+        window.addEventListener('error', event => seen.push(event.message));
+    });
     const sent: Array<{ type: string; attachments?: unknown[] }> = [];
     page.on('websocket', ws =>
         ws.on('framesent', ({ payload }) => {
@@ -146,6 +152,8 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
     await thread.locator('textarea').press('Enter');
     await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
     await expect(thread.locator('.prompt-image')).toHaveCount(0);
+    // The popover growing gives the page no errors.
+    expect(await page.evaluate(() => Reflect.get(window, 'seenErrors'))).toEqual([]);
     expect(sent.find(message => message.type === 'thread.reply')?.attachments).toEqual([
         expect.objectContaining(image),
     ]);
