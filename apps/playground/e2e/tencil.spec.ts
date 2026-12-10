@@ -318,6 +318,7 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
     await page.addInitScript(shortcut, 'window' as const);
     await openPlayground(page);
     await typeReply();
+    expect(await taken()).toEqual({ count: 2 });
 });
 
 test('comments on a disabled button, which gets no click', async ({ page }) => {

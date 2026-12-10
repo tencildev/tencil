@@ -14,13 +14,15 @@
  * overlay gets its own copy of `pointerdown` (drags start on it), dispatched inside the
  * shadow root so it never reaches the page.
  *
- * Keys go the same way. A page's own shortcuts (a review toolbar's C to comment) skip
- * the page's fields, but a field of the overlay is in a shadow root: the page sees the
- * overlay as the target, takes the letter, and it is never typed.
+ * Keys typed in a field of the overlay go the same way. A page's own shortcuts (a review
+ * toolbar's C to comment) skip the page's fields, but a field of the overlay is in a
+ * shadow root: the page sees the overlay as the target, takes the letter, and it is
+ * never typed.
  */
 const STOPPED_AT_HOST = ['touchend', 'click', 'focusin', 'wheel', 'touchmove'] as const;
 const STOPPED_ON_WINDOW = ['pointerdown', 'mousedown', 'touchstart'] as const;
 const KEYS = ['keydown', 'keypress', 'keyup'] as const;
+const FIELDS = 'input, textarea, select, [contenteditable]';
 
 export function isolateEvents(host: HTMLElement): () => void {
     const stop = (event: Event) => event.stopPropagation();
@@ -51,12 +53,15 @@ export function isolateEvents(host: HTMLElement): () => void {
     const claimEscape = (event: KeyboardEvent) => {
         if (event.key === 'Escape' && event.composedPath().includes(host)) event.preventDefault();
     };
-    // A key pressed in the overlay stops here, and the overlay gets its own copy. Not
-    // Escape: the overlay's popups listen for it on `window`, after this, and the page
-    // leaves a claimed Escape alone.
+    // A key typed in a field of the overlay stops here, and the field gets its own copy.
+    // Not Escape: the overlay's popups listen for it on `window`, after this, and the
+    // page leaves a claimed Escape alone. On a button of the overlay the page's
+    // shortcuts work as before.
     const keepKey = (event: KeyboardEvent) => {
         if (!event.isTrusted || event.key === 'Escape') return;
-        if (!event.composedPath().includes(host)) return;
+        const path = event.composedPath();
+        const target = path[0];
+        if (!path.includes(host) || !(target instanceof Element && target.matches(FIELDS))) return;
         // A listener of the page's that was on `window` before the overlay loaded, as when
         // the extension adds it, has heard the key already and may have cancelled it.
         const taken = event.defaultPrevented;
@@ -140,12 +145,19 @@ function rekey(event: KeyboardEvent): boolean {
 function typeKey(event: KeyboardEvent) {
     const field = event.composedPath()[0];
     if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) return;
-    if (event.key.length !== 1 || event.metaKey || event.isComposing) return;
-    // AltGr, which types a letter of its own, counts as Ctrl and Alt on Windows.
-    if (event.ctrlKey && !event.getModifierState('AltGraph')) return;
+    // 229 is a key an input method is composing with: it types the letter itself.
+    if (event.key.length !== 1 || event.metaKey || event.isComposing || event.keyCode === 229)
+        return;
+    // With Ctrl or Alt a key is a shortcut, not a letter. AltGr, which types a letter of
+    // its own, counts as both on Windows.
+    if ((event.ctrlKey || event.altKey) && !event.getModifierState('AltGraph')) return;
+    // The page's shortcut may have moved the focus away.
+    if (field.readOnly || !field.matches(':focus')) return;
     // Only a field that holds text has a caret: a checkbox has none.
-    if (field.readOnly || field.selectionStart === null || field.selectionEnd === null) return;
-    field.setRangeText(event.key, field.selectionStart, field.selectionEnd, 'end');
+    const { selectionStart: start, selectionEnd: end } = field;
+    if (start === null || end === null) return;
+    if (field.maxLength >= 0 && field.value.length - (end - start) >= field.maxLength) return;
+    field.setRangeText(event.key, start, end, 'end');
     field.dispatchEvent(
         new InputEvent('input', { bubbles: true, data: event.key, inputType: 'insertText' }),
     );
