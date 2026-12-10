@@ -517,6 +517,7 @@ kbd {
   display: grid; place-items: center; color: var(--n-600);
   text-decoration: none;
 }
+.icon-button.icon-button-said { width: auto; padding: 0 6px; font-size: 12px; white-space: nowrap; }
 
 .messages { overflow-y: auto; padding: 16px 2px; min-height: 40px; }
 .messages-list { display: flex; flex-direction: column; gap: 1.25rem; }
@@ -570,10 +571,11 @@ kbd {
   color: #fff; background: rgba(0, 0, 0, 0.4);
 }
 .image-viewer-close:hover { background: rgba(0, 0, 0, 0.6); }
-/* People on the pin: a name over their messages; comments are neutral bubbles on the left. */
-.message-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.message-group-user { align-items: flex-end; }
-.message-group-comment { align-items: flex-start; }
+/* People on the pin: a name over their messages; the viewer's own on the right, everyone else's on the left. */
+.message-group { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.message-group-own { align-items: flex-end; }
+.message-group .message { align-self: auto; border-top-left-radius: 0.375rem; }
+.message-group-own .message { border-top-left-radius: 1.125rem; border-top-right-radius: 0.375rem; }
 /* The next message by the same person sits under the last one, as close as under the name. */
 .message-group-continued { margin-top: calc(6px - 1.25rem); }
 .message-author {
@@ -585,7 +587,7 @@ kbd {
   align-self: flex-start; max-width: 85%;
   background: var(--surface); color: var(--n-950);
   box-shadow: 0 0 0 1px var(--n-200);
-  padding: 0.625rem 0.875rem; border-radius: 1.125rem; border-top-left-radius: 0.375rem;
+  padding: 0.625rem 0.875rem; border-radius: 1.125rem;
   line-height: 1.5rem; white-space: pre-wrap;
   transition: opacity 350ms var(--ease-text), transform 350ms var(--ease-text), filter 350ms var(--ease-text);
   @starting-style { opacity: 0; transform: translateY(8px); filter: blur(4px); }

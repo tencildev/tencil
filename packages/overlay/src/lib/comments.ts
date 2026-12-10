@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import type { Member, Thread, ThreadMessage, Viewer } from '@tencildev/protocol';
+import type { Member, MessageAuthor, Thread, ThreadMessage, Viewer } from '@tencildev/protocol';
 import { AGENT_HANDLE, mentionsOf } from '@tencildev/protocol/mentions';
 
 /** Pins are conversations among people (Tencil Cloud's `ready.comments`). */
@@ -108,6 +108,18 @@ export function mentionTitle(mention: string, kind: 'agent' | 'member', people: 
     return `${member?.name ?? mention}: gets an email`;
 }
 
+/** Whether the viewer wrote this message: theirs are on the right, everyone else's on the left. */
+export function isOwn(message: ThreadMessage, { viewer }: Pick<CommentScope, 'viewer'>): boolean {
+    return Boolean(viewer && message.author && samePerson(message.author, viewer));
+}
+
+type Person = Pick<MessageAuthor, 'name' | 'login'>;
+
+/** By GitHub login where both have one: names aren't unique. */
+export function samePerson(a: Person, b: Person): boolean {
+    return a.login && b.login ? a.login === b.login : a.name === b.name;
+}
+
 /**
  * The viewer's own comment to offer handing to the agent: the last word on an open pin,
  * from someone who may hand work over. Not while the agent is on it, and not when the
@@ -120,12 +132,10 @@ export function handOffSuggestion(
     const { viewer } = scope;
     const message = thread.messages.at(-1);
     if (!scope.on || viewer?.access !== 'write' || message?.role !== 'comment') return undefined;
-    if (thread.resolved || agentBusy(thread) || !message.author) return undefined;
-    const { author } = message;
-    const own =
-        author.login && viewer.login ? author.login === viewer.login : author.name === viewer.name;
+    if (thread.resolved || agentBusy(thread)) return undefined;
     const handles = new Set(scope.members.map(member => member.handle.toLowerCase()));
-    if (!own || mentionsOf(message.text).some(handle => handles.has(handle))) return undefined;
+    if (!isOwn(message, scope) || mentionsOf(message.text).some(handle => handles.has(handle)))
+        return undefined;
     return message;
 }
 

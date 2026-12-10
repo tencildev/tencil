@@ -10,8 +10,10 @@ import {
     declineHandOff,
     handOffSuggestion,
     handOffText,
+    isOwn,
     mentionParts,
     mentionTitle,
+    samePerson,
 } from '../lib/comments.ts';
 import {
     bridgeState,
@@ -252,15 +254,18 @@ function QueuedComment({ thread }: { thread: Thread }) {
     );
 }
 
-/** Copies the pin's link, which opens this pin on its page. */
+/**
+ * Copies the pin's link, which opens this pin on its page. Says so in a word: a check
+ * would be the Resolve button's, right next to it.
+ */
 function CopyLinkButton({ link }: { link: string }) {
     const [copied, setCopied] = useState(false);
     return (
         <button
             type="button"
-            class="icon-button"
-            title={copied ? 'Copied' : 'Copy link to this pin'}
-            aria-label="Copy link to this pin"
+            class={`icon-button${copied ? ' icon-button-said' : ''}`}
+            title={copied ? undefined : 'Copy link to this pin'}
+            aria-label={copied ? 'Copied' : 'Copy link to this pin'}
             onClick={() => {
                 void navigator.clipboard?.writeText(link).then(() => {
                     setCopied(true);
@@ -268,7 +273,7 @@ function CopyLinkButton({ link }: { link: string }) {
                 });
             }}
         >
-            {copied ? <CheckIcon /> : <LinkIcon />}
+            {copied ? 'Copied' : <LinkIcon />}
         </button>
     );
 }
@@ -426,8 +431,12 @@ function Messages({ thread, scope }: { thread: Thread; scope: CommentScope }) {
                             <PersonMessage
                                 scope={scope}
                                 message={message}
-                                // One name over consecutive messages by the same person.
-                                showAuthor={!sameAuthor(thread.messages[index - 1], message)}
+                                // One name over consecutive messages by the same person, and
+                                // again after the turn's tool calls.
+                                showAuthor={
+                                    index - 1 === lastAsk ||
+                                    !sameAuthor(thread.messages[index - 1], message)
+                                }
                                 // The hand-off glows like a working pin until the agent is done.
                                 working={index === lastAsk && agentBusy(thread)}
                             />
@@ -449,8 +458,8 @@ function Messages({ thread, scope }: { thread: Thread; scope: CommentScope }) {
 }
 
 /**
- * What a person wrote: to the agent (`user`, a bubble on the right) or to the
- * team (`comment`, a neutral bubble on the left), under their name when known.
+ * What a person wrote: to the agent (`user`, a blue bubble) or to the team (`comment`,
+ * a neutral one), under their name when known. The viewer's own are on the right.
  */
 function PersonMessage({
     scope,
@@ -472,7 +481,7 @@ function PersonMessage({
     if (!author) return bubble;
     return (
         <div
-            class={`message-group message-group-${message.role}${showAuthor ? '' : ' message-group-continued'}`}
+            class={`message-group${isOwn(message, scope) ? ' message-group-own' : ''}${showAuthor ? '' : ' message-group-continued'}`}
         >
             {showAuthor && (
                 <div class="message-author">
@@ -509,9 +518,8 @@ function MessageText({ text, scope }: { text: string; scope: CommentScope }) {
 }
 
 function sameAuthor(previous: ThreadMessage | undefined, message: ThreadMessage): boolean {
-    if (!previous?.author || !message.author || previous.role !== message.role) return false;
-    const key = (author: NonNullable<ThreadMessage['author']>) => author.login ?? author.name;
-    return key(previous.author) === key(message.author);
+    if (!previous?.author || !message.author) return false;
+    return samePerson(previous.author, message.author);
 }
 
 /** Only messages that were streaming when they mounted animate; history renders still. */

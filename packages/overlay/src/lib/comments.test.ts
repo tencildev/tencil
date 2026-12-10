@@ -6,6 +6,7 @@ import {
     handOffText,
     initials,
     insertMention,
+    isOwn,
     mentionParts,
     mentionQuery,
     suggestionsFor,
@@ -131,5 +132,32 @@ describe('handOffSuggestion', () => {
 
     it('tags the agent and keeps the words', () => {
         expect(handOffText(' Make it blue\n')).toBe('@tencil Make it blue');
+    });
+});
+
+describe('isOwn', () => {
+    const own = (author?: ThreadMessage['author']) =>
+        isOwn(
+            { id: '1', role: 'user', text: 'Hi', streaming: false, createdAt: '', author },
+            { viewer: { name: 'Ada', login: 'ada', access: 'write' } },
+        );
+
+    it('goes by the login, and by the name for who has none', () => {
+        expect(own({ name: 'Countess', login: 'ada' })).toBe(true);
+        expect(own({ name: 'Ada', login: 'other-ada' })).toBe(false);
+        expect(own({ name: 'Ada' })).toBe(true);
+        expect(own({ name: 'Grace' })).toBe(false);
+    });
+
+    it('is nobody without an author or a viewer', () => {
+        expect(own(undefined)).toBe(false);
+        const message = {
+            id: '1',
+            role: 'user',
+            text: 'Hi',
+            streaming: false,
+            createdAt: '',
+        } as const;
+        expect(isOwn({ ...message, author: { name: 'Ada' } }, { viewer: null })).toBe(false);
     });
 });
