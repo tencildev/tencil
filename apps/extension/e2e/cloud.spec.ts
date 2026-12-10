@@ -128,7 +128,7 @@ test("signs in and links a site in a popup of the extension's, out of the page's
     await expect(row(setup, 'acme/secret-plans')).toHaveCount(0);
     await row(setup, 'acme/storefront').click();
 
-    await expect(setup.getByRole('heading')).toHaveText('Which branch is this site built from?');
+    await expect(setup.getByRole('heading')).toHaveText('Branch');
     await expect(row(setup, 'main')).toHaveText('maindefaultprotected');
     await expect(setup.getByText('Changes are made using pull requests.')).toBeVisible();
     await row(setup, 'preview').click();
@@ -139,7 +139,7 @@ test("signs in and links a site in a popup of the extension's, out of the page's
     );
     expect(cloud.links.size).toBe(0);
     await setup.getByRole('button', { name: 'Back' }).click();
-    await expect(setup.getByRole('heading')).toHaveText('Which branch is this site built from?');
+    await expect(setup.getByRole('heading')).toHaveText('Branch');
     expect(cloud.links.size).toBe(0);
 
     // The page heard that setup is going on, once, and not that there was a sign-in in it.
@@ -879,7 +879,7 @@ test("signs in, links and turns off in Chrome's own popup", async ({
     await real.screenshot(testInfo.outputPath('popup-repository-dark.png'), 'dark');
 
     await real.press('acme/storefront');
-    await expect.poll(() => real.text()).toContain('Which branch is this site built from?');
+    await expect.poll(() => real.text()).toContain('Branch');
     await real.screenshot(testInfo.outputPath('popup-branch-light.png'));
     await real.press('preview');
     await expect

@@ -513,7 +513,7 @@ export function createSetup(
                     },
                 );
                 return [
-                    el('h1', 'title', 'Which branch is this site built from?'),
+                    el('h1', 'title', 'Branch'),
                     el('p', 'muted', view.repo),
                     input,
                     view.error && el('p', 'error', view.error),
