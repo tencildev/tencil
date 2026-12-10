@@ -85,6 +85,9 @@ export const MAX_PICTURE_CHARS = 14_000_000;
 /** Tencil Cloud closes with this when the token ran out or was refused during a session. */
 const TOKEN_REFUSED = 4401;
 const LINKED_MS = 4000;
+/** After the install link: how often the repositories are asked for, and how far apart. */
+const INSTALL_TRIES = 3;
+const INSTALL_GAP_MS = 2500;
 /** A page may ask for a socket this often. Each one is a `hello` with the user's token. */
 const OPEN_GAP_MS = 2000;
 /**
@@ -167,6 +170,8 @@ export type SetupAction =
     | { kind: 'confirm' }
     | { kind: 'install' }
     | { kind: 'refresh' }
+    /** From the service worker: the tab the install link opened is back from GitHub. */
+    | { kind: 'installed' }
     | { kind: 'back' }
     | { kind: 'retry' }
     | { kind: 'change' }
@@ -181,6 +186,8 @@ export type CloudRequest =
     /** `force`: Tencil Cloud refused the token it had, whatever its expiry says. */
     | { type: 'cloud.token'; force?: boolean }
     | { type: 'cloud.open'; url: string }
+    /** The repositories changed after the install link: the user can come back and pick. */
+    | { type: 'cloud.installed' }
     | { type: 'cloud.linked'; origin: string }
     /** The overlay asked for the popup. The service worker decides whether it opens. */
     | { type: 'cloud.window' };
@@ -356,6 +363,11 @@ export function createRelay(host: RelayHost): Relay {
     let branches: Branches | undefined;
     let install: InstallLink | undefined;
     let installOpened = false;
+    /** The repositories as they were when the install link was opened: others are news. */
+    let installFrom: string | undefined;
+    /** How often the list is asked for again when GitHub had nothing new to say yet. */
+    let installTries = 0;
+    let installTimer: ReturnType<typeof setTimeout> | undefined;
     /** The last pick, for "Try again". */
     let lastPick: ClientMessage | undefined;
     /** A pick or a list was asked for: what Tencil Cloud says next is about that. */
@@ -529,6 +541,37 @@ export function createRelay(host: RelayHost): Relay {
         show(repositories);
     }
 
+    const listed = (): string =>
+        (repositories?.choices ?? [])
+            .map(choice => choice.root)
+            .sort()
+            .join('\n');
+
+    function askRepositories(): void {
+        installOpened = false;
+        if (toRunner({ type: 'project.choices' })) awaiting = true;
+    }
+
+    /**
+     * A repository list came. After the install link, one that differs from the list before
+     * it means GitHub is done: the service worker brings the user back to pick. The same
+     * list right after the install is asked for again, a few times: GitHub can take a
+     * moment to say what it was just given.
+     */
+    function afterInstall(): void {
+        clearTimeout(installTimer);
+        if (installFrom === undefined) return;
+        if (listed() !== installFrom) {
+            installFrom = undefined;
+            installTries = 0;
+            void host.ask({ type: 'cloud.installed' }).catch(() => {});
+            return;
+        }
+        if (installTries <= 0) return;
+        installTries--;
+        installTimer = setTimeout(askRepositories, INSTALL_GAP_MS);
+    }
+
     /** Something Tencil Cloud said about linking the site: the popup's, never the page's. */
     function refused(message: Failure): void {
         picked = false;
@@ -566,6 +609,7 @@ export function createRelay(host: RelayHost): Relay {
                 picked = false;
                 awaiting = false;
                 showRepositories(message, notice(message));
+                afterInstall();
                 return true;
             case 'project.choices':
                 // On a linked site the picker is a change the user asked for. Not asked
@@ -573,6 +617,7 @@ export function createRelay(host: RelayHost): Relay {
                 if (link && !awaiting) return true;
                 awaiting = false;
                 showRepositories(message);
+                afterInstall();
                 return true;
             case 'branch.choices':
                 if (link && !awaiting) return true;
@@ -633,6 +678,7 @@ export function createRelay(host: RelayHost): Relay {
         }
         if (message.type === 'site.linked') {
             link = { repo: message.repo, branch: message.branch };
+            installFrom = undefined;
             // Beside a daemon a site on this computer is said too: not to load Tencil Cloud
             // into it again, but so the next page there has its pins without a press.
             if (!host.page.loopback || beside) {
@@ -738,6 +784,9 @@ export function createRelay(host: RelayHost): Relay {
         login = undefined;
         picked = false;
         installOpened = false;
+        installFrom = undefined;
+        installTries = 0;
+        clearTimeout(installTimer);
         install = undefined;
         repositories = undefined;
         branches = undefined;
@@ -814,6 +863,11 @@ export function createRelay(host: RelayHost): Relay {
         act(action) {
             // Nothing was opened here yet: signing out elsewhere is no news for this page.
             if (off || dormant) return;
+            // Whatever the user does in the popup: nothing is asked again behind it.
+            if (action?.kind !== 'installed') {
+                installTries = 0;
+                clearTimeout(installTimer);
+            }
             switch (action?.kind) {
                 case 'sign-in':
                     if (view?.step !== 'sign-in' || view.state === 'waiting') return;
@@ -857,11 +911,16 @@ export function createRelay(host: RelayHost): Relay {
                     if (!install?.url) return;
                     void host.ask({ type: 'cloud.open', url: install.url }).catch(() => {});
                     installOpened = true;
+                    installFrom = listed();
                     show({ step: 'install' });
                     return;
                 case 'refresh':
-                    installOpened = false;
-                    if (toRunner({ type: 'project.choices' })) awaiting = true;
+                    askRepositories();
+                    return;
+                case 'installed':
+                    if (installFrom === undefined) return;
+                    installTries = INSTALL_TRIES - 1;
+                    askRepositories();
                     return;
                 case 'change':
                     if (view?.step !== 'account') return;
@@ -910,9 +969,7 @@ export function createRelay(host: RelayHost): Relay {
             // while it waited for a sign-in is asked for again, and has a token to say then.
             if (view?.step === 'sign-in' && view.state !== 'waiting' && !wire) return void open();
             // Back from GitHub: the repository may be there now. Once, not on every return.
-            if (!installOpened) return;
-            installOpened = false;
-            if (toRunner({ type: 'project.choices' })) awaiting = true;
+            if (installOpened) askRepositories();
         },
 
         close() {

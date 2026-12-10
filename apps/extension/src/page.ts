@@ -46,14 +46,26 @@ export function markRelay(): void {
 }
 
 /**
- * Tells the overlay, which loads right after from the daemon, that the relay is on the
- * page too: a comment can go to Tencil Cloud instead of this computer. `known`: this site
+ * Tells the overlay, which loads right after from the daemon or was there already, that
+ * the relay is on the page too: a comment can go to Tencil Cloud instead of this computer. `known`: this site
  * used Tencil Cloud from this browser before, so the overlay may ask for its socket at
  * once. Not `__TENCIL_RELAY__`: that one says there is no daemon, and an overlay from
  * before this would leave its daemon for it.
  */
 export function markCloud(known: boolean): void {
     (window as PageWindow).__TENCIL_CLOUD__ = { version: 1, known };
+    // An overlay that was on the page first (a site with Tencil built in) looked for the
+    // mark when it started, and looks again when it hears this.
+    window.dispatchEvent(new Event('tencil:cloud'));
+}
+
+/**
+ * Takes the mark back from a page whose overlay is its own: that overlay stays, and hears
+ * that Tencil Cloud is gone from its switch.
+ */
+export function unmarkCloud(): void {
+    delete (window as PageWindow).__TENCIL_CLOUD__;
+    window.dispatchEvent(new Event('tencil:cloud'));
 }
 
 /**

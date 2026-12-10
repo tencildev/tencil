@@ -736,6 +736,57 @@ test('loads a linked deployed site again on its own, until it is turned off', as
     await expect(overlay(page)).toHaveCount(0);
 });
 
+test('comes back from GitHub by itself once the repositories changed', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    test.setTimeout(60_000);
+    const asked = () => cloud.received.filter(message => message.type === 'project.choices');
+    const inFront = () =>
+        worker.evaluate(
+            async url => (await chrome.tabs.query({})).find(tab => tab.url === url)?.active,
+            page.url(),
+        );
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    const setup = await popup(context);
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await expect(row(setup, 'acme/storefront')).toBeVisible();
+
+    // The install link opens GitHub in a tab of its own, in front of the site.
+    const [github] = await Promise.all([
+        context.waitForEvent('page'),
+        setup.getByRole('button', { name: 'Missing a repository? Add it on GitHub' }).click(),
+    ]);
+    await expect(setup.locator('.text')).toHaveText(
+        'Finish on GitHub. Your repositories show up here when that is done.',
+    );
+    // Chrome closes its popup when the user goes to another tab.
+    await setup.close();
+    await expect.poll(() => popups(context)).toBe(0);
+    expect(await inFront()).toBe(false);
+
+    // Back on Tencil Cloud with nothing new: the list is asked for a few times, and the
+    // user stays where they are.
+    const callback = `${cloud.url}/github/callback?code=abc&installation_id=1&state=def`;
+    await github.goto(callback);
+    await expect.poll(asked, { timeout: 10_000 }).toHaveLength(3);
+    expect(github.isClosed()).toBe(false);
+    expect(await inFront()).toBe(false);
+    expect(await popups(context)).toBe(0);
+
+    // With a repository more: back to the site, the popup open on the new list, and the
+    // tab GitHub was in closed.
+    cloud.repositories.push('acme/handbook');
+    await github.goto(callback);
+    await expect.poll(() => github.isClosed()).toBe(true);
+    const again = await popup(context);
+    await expect(row(again, 'acme/handbook')).toBeVisible();
+    expect(await inFront()).toBe(true);
+});
+
 test('leaves a page that has Tencil already alone, and never takes its overlay away', async ({
     page,
     worker,

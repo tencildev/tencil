@@ -188,6 +188,8 @@ let cloudPickedAt = Number.NEGATIVE_INFINITY;
 const imageSides = new Map<string, RunSide>();
 
 const RUN_ON_KEY = 'tencil:run-on';
+/** The extension set or took away `window.__TENCIL_CLOUD__` on a page the overlay is on. */
+const CLOUD_MARK_EVENT = 'tencil:cloud';
 /** The relay asks Tencil Cloud where to connect, which takes 5 seconds at most. */
 const CLOUD_WAIT_MS = 12_000;
 /** A setup that shows up this soon after the pick opens the extension's window by itself. */
@@ -211,9 +213,13 @@ export function connect(url: string, build?: BuildInfo, root?: string): void {
     };
     window.addEventListener('focus', comeBack);
     document.addEventListener('visibilitychange', comeBack);
+    // The extension can put its relay on a page whose overlay was there first (a site with
+    // Tencil built in), and take it away again: it says so each time it changes its mark.
+    window.addEventListener(CLOUD_MARK_EVENT, offerCloud);
     stopComingBack = () => {
         window.removeEventListener('focus', comeBack);
         document.removeEventListener('visibilitychange', comeBack);
+        window.removeEventListener(CLOUD_MARK_EVENT, offerCloud);
     };
     open();
 }
@@ -580,6 +586,9 @@ function offerCloud(): void {
     }
     // The extension reads this back: an overlay from before the switch never sets it.
     marker.taken = true;
+    // Marked once more, as after the extension's worker started again: the switch is there
+    // already, and where it stands is the user's.
+    if (cloudSide.value) return;
     // A site that used Tencil Cloud before: its pins are part of this page from the start.
     // The switch is where it was left. Never touched, it starts on Tencil Cloud there: the
     // site was linked while no daemon ran, and is one the daemon may not even know.

@@ -630,7 +630,7 @@ describe('connection through the extension relay', () => {
  * place to run a comment. The relay's side is played by the test, the daemon's by `DaemonSocket`.
  */
 class BothPage extends RelayPage {
-    __TENCIL_CLOUD__: { version: number; known?: boolean };
+    __TENCIL_CLOUD__: { version: number; known?: boolean; taken?: boolean };
 
     constructor(known = false) {
         super();
@@ -804,6 +804,71 @@ describe('Tencil Cloud next to the daemon', () => {
             sha: 'abc',
         });
         expect(preview.__TENCIL_CLOUD__).not.toHaveProperty('taken');
+    });
+
+    it('offers the switch when the mark comes after the overlay, on a site with Tencil built in', () => {
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('http://localhost:4747');
+        expect(cloudSide.value).toBeNull();
+
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(site.__TENCIL_CLOUD__).toMatchObject({ taken: true });
+        expect(cloudSide.value?.state).toBe('connecting');
+        expect(site.kinds()).toEqual(['open']);
+    });
+
+    it('takes the switch away, with the pins of Tencil Cloud, when the mark goes', () => {
+        both();
+        setRunOn('cloud');
+
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(cloudSide.value).toBeNull();
+        expect(runOn.value).toBe('local');
+        expect([...threads.value.keys()]).toEqual(['local-1']);
+    });
+
+    it('takes a mark that is set once more, and leaves the switch as it stands', () => {
+        both();
+        setRunOn('local');
+        const asked = site.kinds();
+
+        // As after the extension's worker started again: a new mark, the same page.
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(site.__TENCIL_CLOUD__).toMatchObject({ taken: true });
+        expect(cloudSide.value?.state).toBe('open');
+        expect(runOn.value).toBe('local');
+        expect(site.kinds()).toEqual(asked);
+        expect([...threads.value.keys()].sort()).toEqual(['cloud-1', 'local-1']);
+    });
+
+    it('never takes a late mark on a page with a build, or once the overlay left', () => {
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('https://cloud.test', {
+            projectKey: 'key',
+            repo: 'acme/storefront',
+            branch: 'main',
+            sha: 'abc',
+        });
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+        expect(cloudSide.value).toBeNull();
+        expect(site.__TENCIL_CLOUD__).not.toHaveProperty('taken');
+        disconnect();
+
+        visit(new BothPage());
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('http://localhost:4747');
+        disconnect();
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+        expect(cloudSide.value).toBeNull();
+        expect(site.__TENCIL_CLOUD__).not.toHaveProperty('taken');
     });
 
     it('remembers where the switch was left, per site', () => {

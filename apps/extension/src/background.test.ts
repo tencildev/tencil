@@ -65,6 +65,10 @@ function fakeChrome() {
         injected: [] as string[],
         badge: {} as { text?: string; color?: string; title?: string },
         opened: [] as string[],
+        /** The address of a tab, where Chrome tells it: on a host the extension has access to. */
+        pages: {} as Record<number, string>,
+        /** The tabs the service worker closed. */
+        closed: [] as number[],
         removed: [] as string[],
         requested: [] as Array<{ tabId: number; pattern: string }>,
         /** Who may read `storage.local`, as the service worker set it. */
@@ -160,15 +164,30 @@ function fakeChrome() {
         tabs: {
             onUpdated: world.updated,
             onRemoved: world.tabRemoved,
-            create: async ({ url }: { url: string }) => void world.opened.push(url),
-            get: async (tabId: number) => ({
-                id: tabId,
-                windowId: 1,
-                active: world.front === tabId,
-            }),
+            // The first new tab is 41, the next 42.
+            create: async ({ url }: { url: string }) => ({ id: 40 + world.opened.push(url) }),
+            get: async (tabId: number) => {
+                if (world.closed.includes(tabId)) throw new Error(`No tab with id: ${tabId}.`);
+                return {
+                    id: tabId,
+                    windowId: 1,
+                    active: world.front === tabId,
+                    url: world.pages[tabId],
+                };
+            },
+            update: async (tabId: number, { active }: { active?: boolean }) => {
+                if (active) world.front = tabId;
+                return { id: tabId, windowId: 1, active: world.front === tabId };
+            },
+            remove: async (tabId: number) => void world.closed.push(tabId),
             sendMessage: async (tabId: number, request: { type: string }) => {
                 world.toRelay.push({ tabId, request });
                 return world.relay(request);
+            },
+        },
+        windows: {
+            update: async (_windowId: number, { focused }: { focused?: boolean }) => {
+                if (focused) world.focused = true;
             },
         },
         storage: {
@@ -270,7 +289,11 @@ async function click(url: string, tabId = 7): Promise<void> {
     await (chromeWorld.clicked.listeners[0] as (tab: unknown) => Promise<void>)({ id: tabId, url });
 }
 
-async function tabChanged(status: 'loading' | 'complete', url: string, tabId = 7): Promise<void> {
+async function tabChanged(
+    status: 'loading' | 'complete',
+    url: string | undefined,
+    tabId = 7,
+): Promise<void> {
     await (
         chromeWorld.updated.listeners[0] as (
             tabId: number,
@@ -280,7 +303,7 @@ async function tabChanged(status: 'loading' | 'complete', url: string, tabId = 7
     )(tabId, { status }, { id: tabId, url });
 }
 
-function pageLoaded(url: string, tabId = 7): Promise<void> {
+function pageLoaded(url: string | undefined, tabId = 7): Promise<void> {
     return tabChanged('complete', url, tabId);
 }
 
@@ -327,7 +350,15 @@ function closedByUser(): void {
 
 function tabs(): Record<
     string,
-    { mode: string; origin: string; setup?: boolean; documentId?: string; side?: boolean }
+    {
+        mode: string;
+        origin: string;
+        setup?: boolean;
+        documentId?: string;
+        side?: boolean;
+        own?: boolean;
+        installTab?: number;
+    }
 > {
     return (chromeWorld.session.stored.tencilTabs ?? {}) as never;
 }
@@ -393,40 +424,120 @@ describe('a click with a daemon running', () => {
         expect(fetched).not.toHaveBeenCalledWith(`${CLOUD}/api/extension`, expect.anything());
     });
 
-    it("never takes an overlay of the page's own off: that one was there before the click", async () => {
+    it("puts Tencil Cloud in the switch of an overlay of the page's own, and never takes that overlay off", async () => {
         network(true);
         chromeWorld.own = true;
         await boot();
         await click(`${DEPLOYED}/`);
 
-        // As before: the badge says Tencil is on, which it is. Nothing goes in, the relay
-        // included: that overlay is not ours to put Tencil Cloud beside.
-        expect(chromeWorld.injected).toEqual([]);
-        expect(chromeWorld.toRelay).toEqual([]);
+        // The relay and its mark, which the overlay that is there hears of. No overlay.
+        expect(chromeWorld.injected).toEqual(['ISOLATED relay.js', 'MAIN markCloud']);
+        expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual(['relay.side']);
         expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
-        expect(tabs()).toEqual({});
+        expect(tabs()).toEqual({
+            7: { mode: 'local', origin: DEPLOYED, documentId: DOCUMENT, side: true, own: true },
+        });
 
+        // The next click takes Tencil Cloud away again: the mark and the relay, nothing else.
         await click(`${DEPLOYED}/`);
-        expect(chromeWorld.injected).toEqual([]);
-    });
-
-    it('takes the relay back when an overlay of the page comes up while it loads', async () => {
-        network(true);
-        await boot();
-        // Not there when asked, there when the tag would be added.
-        const execute = chrome.scripting.executeScript;
-        chrome.scripting.executeScript = (async (details: { func?: { name: string } }) => {
-            if (details.func?.name === 'loadScript') chromeWorld.own = true;
-            return execute(details as never);
-        }) as never;
-        await click(`${DEPLOYED}/`);
-
+        expect(chromeWorld.injected.slice(2)).toEqual(['MAIN unmarkCloud']);
         expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual([
             'relay.side',
             'relay.close',
         ]);
+        expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
         expect(tabs()).toEqual({});
+    });
+
+    it("leaves an overlay of the page's own alone when it does not know the switch", async () => {
+        network(true);
+        chromeWorld.own = true;
+        // An overlay from before the switch, or a preview built for Tencil Cloud.
+        chromeWorld.took = false;
+        await boot();
+        await click(`${DEPLOYED}/`);
+
+        // As before: the badge says Tencil is on, which it is, and the tab is not kept.
+        // The relay and its mark are gone again.
+        const tried = ['ISOLATED relay.js', 'MAIN markCloud', 'MAIN unmarkCloud'];
+        expect(chromeWorld.injected).toEqual(tried);
+        expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual([
+            'relay.side',
+            'relay.close',
+        ]);
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
+        expect(tabs()).toEqual({});
+
+        // Nothing is ever taken off that page: a second click tries the same again.
+        await click(`${DEPLOYED}/`);
+        expect(chromeWorld.injected).toEqual([...tried, ...tried]);
+    });
+
+    it("puts nothing beside an overlay of the page's own on plain http", async () => {
+        network(true);
+        chromeWorld.own = true;
+        await boot();
+        await click('http://shop.example/');
+
+        expect(chromeWorld.injected).toEqual([]);
+        expect(chromeWorld.toRelay).toEqual([]);
         expect(chromeWorld.badge.text).toBe('ON');
+        expect(tabs()).toEqual({});
+    });
+
+    it("finds an overlay of the page's own again after a page load", async () => {
+        network(true);
+        chromeWorld.own = true;
+        await boot();
+        await click(`${LOCAL}/`);
+        expect(tabs()[7]).toMatchObject({ own: true, documentId: DOCUMENT });
+
+        chromeWorld.document = 'document-2';
+        await tabChanged('loading', `${LOCAL}/`);
+        expect(tabs()).toEqual({});
+        await pageLoaded(`${LOCAL}/`);
+
+        expect(tabs()).toEqual({
+            7: { mode: 'local', origin: LOCAL, documentId: 'document-2', side: true, own: true },
+        });
+        expect(chromeWorld.injected).not.toContain('MAIN unload');
+    });
+
+    describe('when an overlay of the page comes up while it loads', () => {
+        // Not there when asked, there when the tag would be added.
+        async function lateOverlay(): Promise<void> {
+            network(true);
+            await boot();
+            const execute = chrome.scripting.executeScript;
+            chrome.scripting.executeScript = (async (details: { func?: { name: string } }) => {
+                if (details.func?.name === 'loadScript') chromeWorld.own = true;
+                return execute(details as never);
+            }) as never;
+            await click(`${DEPLOYED}/`);
+        }
+
+        it('keeps the relay beside it when it took the mark', async () => {
+            await lateOverlay();
+
+            expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual(['relay.side']);
+            expect(tabs()).toEqual({
+                7: { mode: 'local', origin: DEPLOYED, documentId: DOCUMENT, side: true, own: true },
+            });
+            expect(chromeWorld.badge.text).toBe('ON');
+        });
+
+        it('takes the relay back when it did not', async () => {
+            chromeWorld.took = false;
+            await lateOverlay();
+
+            expect(chromeWorld.toRelay.map(({ request }) => request.type)).toEqual([
+                'relay.side',
+                'relay.close',
+            ]);
+            expect(chromeWorld.injected.at(-1)).toBe('MAIN unmarkCloud');
+            expect(tabs()).toEqual({});
+            expect(chromeWorld.badge.text).toBe('ON');
+        });
     });
 
     it('loads into a deployed site for this page only', async () => {
@@ -2104,5 +2215,141 @@ describe('what the popup asks', () => {
         expect(chromeWorld.open).toEqual([]);
         expect(chromeWorld.badge.title).toBe('Turn on Tencil for this site');
         expect(tabs()).toEqual({});
+    });
+});
+
+describe('the install link', () => {
+    const INSTALL = 'https://github.com/apps/tencil-cloud/installations/new';
+    const told = () => chromeWorld.toRelay.map(({ tabId, request }) => ({ tabId, ...request }));
+
+    /** Tencil Cloud is on in tab 7, and its popup sent the user to GitHub, in tab 41. */
+    async function toGitHub(): Promise<void> {
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        expect(await ask({ type: 'cloud.open', url: INSTALL })).toEqual({ ok: true });
+        chromeWorld.front = 41;
+        chromeWorld.toRelay.length = 0;
+    }
+
+    it('keeps the tab that went to GitHub, and no other', async () => {
+        await toGitHub();
+        expect(tabs()[7]?.installTab).toBe(41);
+
+        await ask({ type: 'cloud.open', url: `${CLOUD}/settings/billing` });
+        expect(tabs()[7]?.installTab).toBe(41);
+    });
+
+    it('keeps no tab for a page Tencil is not on', async () => {
+        network(false);
+        await boot();
+
+        expect(await ask({ type: 'cloud.open', url: INSTALL })).toEqual({ ok: true });
+        expect(tabs()).toEqual({});
+    });
+
+    it('asks for the repositories again once that tab is back on Tencil Cloud', async () => {
+        await toGitHub();
+        // On GitHub Chrome tells no address, and a page of Tencil Cloud's that is not
+        // where GitHub sends the user back to says nothing either.
+        await pageLoaded(undefined, 41);
+        await pageLoaded(`${CLOUD}/github/connection`, 41);
+        await pageLoaded(`${CLOUD}.evil.example/github/callback`, 41);
+        expect(told()).toEqual([]);
+
+        await pageLoaded(`${CLOUD}/github/callback?code=abc&installation_id=1&state=def`, 41);
+        await pageLoaded(`${CLOUD}/github/installed`, 41);
+        const installed = { tabId: 7, type: 'relay.act', action: { kind: 'installed' } };
+        expect(told()).toEqual([installed, installed]);
+    });
+
+    it('hears nothing from a tab that only happens to be on that page', async () => {
+        await toGitHub();
+        await pageLoaded(`${CLOUD}/github/callback?code=abc&state=def`, 42);
+
+        expect(told()).toEqual([]);
+    });
+
+    it('comes back to the site with the popup open, and closes the tab GitHub was in', async () => {
+        await toGitHub();
+        chromeWorld.pages[41] = `${CLOUD}/github/callback?code=abc&state=def`;
+        // The other tab, in a window that lost the focus to GitHub's.
+        chromeWorld.focused = false;
+
+        expect(await ask({ type: 'cloud.installed' })).toEqual({ ok: true });
+
+        expect(chromeWorld.front).toBe(7);
+        expect(chromeWorld.focused).toBe(true);
+        expect(chromeWorld.closed).toEqual([41]);
+        expect(chromeWorld.open).toHaveLength(1);
+        expect(tabs()[7]?.installTab).toBeUndefined();
+
+        // Once per install link: said again, it moves nothing.
+        chromeWorld.front = 9;
+        await ask({ type: 'cloud.installed' });
+        expect(chromeWorld.front).toBe(9);
+        expect(chromeWorld.closed).toEqual([41]);
+    });
+
+    it('leaves the tab open when it went somewhere else, or is gone', async () => {
+        await toGitHub();
+        // Still on GitHub, as far as Chrome tells: the user came back by themselves.
+        chromeWorld.front = 7;
+        await ask({ type: 'cloud.installed' });
+
+        expect(chromeWorld.closed).toEqual([]);
+        expect(chromeWorld.open).toHaveLength(1);
+    });
+
+    it('pulls nothing to the front once the user is in another tab', async () => {
+        await toGitHub();
+        chromeWorld.pages[41] = `${CLOUD}/github/callback?code=abc&state=def`;
+        chromeWorld.front = 9;
+
+        await ask({ type: 'cloud.installed' });
+
+        expect(chromeWorld.front).toBe(9);
+        expect(chromeWorld.closed).toEqual([]);
+        expect(chromeWorld.open).toEqual([]);
+        // That was the news of this install link: it is not said again later.
+        expect(tabs()[7]?.installTab).toBeUndefined();
+    });
+
+    it("comes back to a site with Tencil built in, beside the daemon's overlay", async () => {
+        network(true);
+        chromeWorld.own = true;
+        await boot();
+        await click(`${DEPLOYED}/`);
+        // The overlay's switch asked for the popup, where the install link was pressed.
+        await ask({ type: 'cloud.open', url: INSTALL });
+        chromeWorld.pages[41] = `${CLOUD}/github/installed`;
+        chromeWorld.front = 41;
+
+        await ask({ type: 'cloud.installed' });
+
+        expect(chromeWorld.front).toBe(7);
+        expect(chromeWorld.closed).toEqual([41]);
+        expect(chromeWorld.open).toHaveLength(1);
+        expect(tabs()[7]).toMatchObject({ mode: 'local', side: true, own: true });
+        // The popup is open, and the button is the daemon's again: the next click turns
+        // Tencil Cloud off there, as it always did.
+        await vi.waitFor(() => expect(chromeWorld.under[7]).toBe(''));
+        expect(chromeWorld.badge.title).toBe('Tencil is on for this site. Click to turn it off.');
+        expect(chromeWorld.injected).not.toContain('MAIN unload');
+    });
+
+    it("moves no tab on a relay's word alone", async () => {
+        network(false);
+        await boot();
+        await click(`${DEPLOYED}/`);
+        chromeWorld.front = 9;
+
+        expect(await ask({ type: 'cloud.installed' })).toEqual({ ok: true });
+        // Nor for a page this tab has left.
+        await ask({ type: 'cloud.installed' }, 'https://other.example/');
+
+        expect(chromeWorld.front).toBe(9);
+        expect(chromeWorld.open).toEqual([]);
+        expect(chromeWorld.closed).toEqual([]);
     });
 });
