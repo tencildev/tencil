@@ -9,11 +9,25 @@ import { Anchor, ElementContext } from './context.ts';
  * - `waiting`: the agent needs approval/input inside the provider UI
  * - `idle`: last turn finished, ready for a follow-up
  * - `error`: last turn or the thread itself failed
+ * - `discussion`: people commented, nobody handed it to the agent yet (no `provider.threadId`)
  */
-export const ThreadStatus = z.enum(['draft', 'starting', 'working', 'waiting', 'idle', 'error']);
+export const ThreadStatus = z.enum([
+    'draft',
+    'starting',
+    'working',
+    'waiting',
+    'idle',
+    'error',
+    'discussion',
+]);
 export type ThreadStatus = z.infer<typeof ThreadStatus>;
 
-export const MessageRole = z.enum(['user', 'assistant', 'system']);
+/**
+ * - `user`: sent to the agent
+ * - `assistant` / `system`: from the agent or the provider
+ * - `comment`: among people on the pin (Tencil Cloud), never sent to the agent
+ */
+export const MessageRole = z.enum(['user', 'assistant', 'system', 'comment']);
 export type MessageRole = z.infer<typeof MessageRole>;
 
 /**
@@ -28,6 +42,17 @@ export const MessageImage = z.object({
 });
 export type MessageImage = z.infer<typeof MessageImage>;
 
+/** Who wrote a message, when the host knows (Tencil Cloud's signed-in viewer). */
+export const MessageAuthor = z.object({
+    /** The viewer's id at the host. */
+    id: z.string().optional(),
+    name: z.string(),
+    /** GitHub login. */
+    login: z.string().optional(),
+    avatarUrl: z.string().optional(),
+});
+export type MessageAuthor = z.infer<typeof MessageAuthor>;
+
 export const ThreadMessage = z.object({
     id: z.string(),
     role: MessageRole,
@@ -37,6 +62,9 @@ export const ThreadMessage = z.object({
     images: z.array(MessageImage).optional(),
     streaming: z.boolean().default(false),
     createdAt: z.string(),
+    author: MessageAuthor.optional(),
+    /** Its author changed the text after sending it. */
+    edited: z.boolean().optional(),
 });
 export type ThreadMessage = z.infer<typeof ThreadMessage>;
 

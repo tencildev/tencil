@@ -1,5 +1,12 @@
 # @tencildev/testing
 
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [[`78955cc`](https://github.com/tencildev/tencil/commit/78955cc5436e4f68021804c2c06772fdabcda648)]:
+  - @tencildev/protocol@0.13.0
+
 ## 0.7.1
 
 ### Patch Changes

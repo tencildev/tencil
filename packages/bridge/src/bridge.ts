@@ -3,13 +3,17 @@ import {
     ClientMessage,
     dataUrlType,
     type ImageAttachment,
+    type Member,
+    type MessageAuthor,
     type MessageImage,
+    mentionsAgent,
     PROTOCOL_VERSION,
     type ProjectSettings,
     type Provider,
     type ProviderMachines,
     type ProviderMessage,
     type ServerMessage,
+    samePerson,
     type Thread,
     type ThreadMessage,
     type ThreadStep,
@@ -23,6 +27,7 @@ import {
     batchTitle,
     type PinInstructions,
     renderBatchPrompt,
+    renderFollowUp,
     renderPrompt,
     stripContext,
     titleFor,
@@ -33,6 +38,8 @@ export interface BridgeClient {
     send(message: ServerMessage): void;
     /** Tencil Cloud: who this connection signed in as, echoed in `ready`. */
     viewer?: Viewer;
+    /** Who this connection can mention, sent in `ready` (with `comments`). */
+    members?: Member[];
 }
 
 export interface BridgeOptions {
@@ -52,11 +59,23 @@ export interface BridgeOptions {
      * Without it the overlay doesn't offer them.
      */
     globalContext?: GlobalContextStore;
+    /**
+     * Pins are conversations among people (Tencil Cloud): a message is a comment
+     * unless it mentions `@tencil`, which hands the pin to the agent. Off by default.
+     */
+    comments?: boolean;
     log?: (message: string) => void;
 }
 
 /** Local echo ids, replaced once the provider reports the real user message. */
 const LOCAL_PREFIX = 'local:';
+/** Comments are the bridge's own: no provider copy ever replaces them. */
+const COMMENT_PREFIX = 'comment:';
+/** Most screenshots a pin holds for its handoff to the agent. */
+const MAX_HELD_ATTACHMENTS = 4;
+const NOT_YOUR_COMMENT = 'You can only change your own comments';
+const READ_ONLY_HANDOFF =
+    'Only people with write access to the repository can hand work to the agent';
 /** Tencil's own note that the thread moved to another model; no provider sends these. */
 const MODEL_PREFIX = 'model:';
 const BROADCAST_THROTTLE_MS = 80;
@@ -71,7 +90,10 @@ export class Bridge {
     /** One provider subscription per provider thread, shared by every pin bound to it. */
     readonly #watches = new Map<string, () => void>();
     readonly #pendingBroadcast = new Map<string, ReturnType<typeof setTimeout>>();
-    /** Screenshots of queued comments, kept in memory until the batch is sent. */
+    /**
+     * Screenshots of queued comments and of discussions, kept in memory until
+     * the batch is sent or the discussion is handed to the agent.
+     */
     readonly #draftAttachments = new Map<string, ImageAttachment[]>();
     readonly #images: ImageStore;
     #offInfo: () => void = () => {};
@@ -133,13 +155,20 @@ export class Bridge {
                         settings: this.#settings(),
                         threads: this.#options.store.list(),
                         ...(client.viewer && { viewer: client.viewer }),
+                        ...(this.#options.comments && { comments: true }),
+                        ...(client.members && { members: client.members }),
                         ...(this.#options.update && { update: this.#options.update() }),
                     });
                     return;
                 case 'thread.create':
-                    if (message.draft) this.#queue(message);
-                    else if (message.providerThreadId) await this.#continue(message);
-                    else await this.#create(message);
+                    if (message.draft) this.#queue(client, message);
+                    else if (message.providerThreadId) await this.#continue(client, message);
+                    else if (this.#options.comments && !mentionsAgent(message.prompt)) {
+                        this.#discuss(client, message);
+                    } else {
+                        this.#mayHandOff(client, message.prompt);
+                        await this.#create(client, message);
+                    }
                     return;
                 case 'thread.edit': {
                     const draft = this.#require(message.threadId);
@@ -232,7 +261,13 @@ export class Bridge {
                     return;
                 }
                 case 'thread.reply':
-                    await this.#reply(message);
+                    await this.#reply(client, message);
+                    return;
+                case 'comment.edit':
+                    this.#editComment(client, message);
+                    return;
+                case 'comment.delete':
+                    await this.#deleteComment(client, message);
                     return;
                 case 'thread.interrupt': {
                     const thread = this.#require(message.threadId);
@@ -255,25 +290,9 @@ export class Bridge {
                     client.send({ type: 'image', id: message.id, ...(dataUrl && { dataUrl }) });
                     return;
                 }
-                case 'thread.delete': {
-                    const thread = this.#options.store.get(message.threadId);
-                    this.#draftAttachments.delete(message.threadId);
-                    if (this.#options.store.delete(message.threadId)) {
-                        this.#broadcast({ type: 'thread.removed', threadId: message.threadId });
-                        if (thread) this.#dropImages(thread);
-                    }
-                    if (!thread?.provider.threadId) return;
-                    // Deleting the last open pin is done with the thread, as resolving it is.
-                    if (
-                        !thread.resolved &&
-                        this.#options.providers.has(thread.provider.id) &&
-                        this.#archived(thread.provider)
-                    ) {
-                        await this.#archive(thread);
-                    }
-                    this.#release(thread.provider.id, thread.provider.threadId);
+                case 'thread.delete':
+                    await this.#delete(message.threadId);
                     return;
-                }
                 case 'update.start':
                     throw new Error("Tencil can't update itself here");
                 case 'preferences.update':
@@ -305,7 +324,10 @@ export class Bridge {
 
     /* --------------------------------- actions --------------------------------- */
 
-    async #create(message: Extract<ClientMessage, { type: 'thread.create' }>): Promise<void> {
+    async #create(
+        client: BridgeClient,
+        message: Extract<ClientMessage, { type: 'thread.create' }>,
+    ): Promise<void> {
         const { store } = this.#options;
         const provider = this.#provider();
         if (store.get(message.id)) throw new Error(`Thread ${message.id} already exists`);
@@ -318,7 +340,7 @@ export class Bridge {
             context: message.context,
             status: 'starting',
             resolved: false,
-            messages: [localMessage(message.prompt, now)],
+            messages: [localMessage(message.prompt, now, authorOf(client))],
             provider: { id: provider.id },
             createdAt: now,
             updatedAt: now,
@@ -361,8 +383,33 @@ export class Bridge {
         }
     }
 
+    /** Comments on: a pin nobody handed to the agent yet, with its first comment. */
+    #discuss(
+        client: BridgeClient,
+        message: Extract<ClientMessage, { type: 'thread.create' }>,
+    ): void {
+        const { store } = this.#options;
+        if (store.get(message.id)) throw new Error(`Thread ${message.id} already exists`);
+        const now = new Date().toISOString();
+        store.upsert({
+            id: message.id,
+            title: titleFor(message.prompt, message.context),
+            pageUrl: message.pageUrl,
+            anchor: message.anchor,
+            context: message.context,
+            status: 'discussion',
+            resolved: false,
+            messages: [commentMessage(message.prompt, now, authorOf(client))],
+            provider: { id: this.#provider().id },
+            createdAt: now,
+            updatedAt: now,
+        });
+        this.#hold(message.id, message.attachments);
+        this.#broadcastThread(store.get(message.id)!, true);
+    }
+
     /** Pin a comment without sending it: it waits for `drafts.send`. */
-    #queue(message: Extract<ClientMessage, { type: 'thread.create' }>): void {
+    #queue(client: BridgeClient, message: Extract<ClientMessage, { type: 'thread.create' }>): void {
         const { store } = this.#options;
         if (store.get(message.id)) throw new Error(`Thread ${message.id} already exists`);
         const now = new Date().toISOString();
@@ -374,7 +421,7 @@ export class Bridge {
             context: message.context,
             status: 'draft',
             resolved: false,
-            messages: [localMessage(message.prompt, now)],
+            messages: [localMessage(message.prompt, now, authorOf(client))],
             provider: { id: this.#provider().id },
             createdAt: now,
             updatedAt: now,
@@ -471,7 +518,10 @@ export class Bridge {
     }
 
     /** Pin an element onto an existing provider thread: the prompt becomes its next message. */
-    async #continue(message: Extract<ClientMessage, { type: 'thread.create' }>): Promise<void> {
+    async #continue(
+        client: BridgeClient,
+        message: Extract<ClientMessage, { type: 'thread.create' }>,
+    ): Promise<void> {
         const { store } = this.#options;
         // The thread comes from the default provider's list.
         const provider = this.#provider();
@@ -497,7 +547,7 @@ export class Bridge {
             messages: [
                 ...(sibling?.messages ?? []),
                 ...(switched ? [switched] : []),
-                localMessage(message.prompt, now),
+                localMessage(message.prompt, now, authorOf(client)),
             ],
             ...(model ? { model } : {}),
             provider: {
@@ -568,9 +618,32 @@ export class Bridge {
         this.#watch(provider.id, message.providerThreadId, true);
     }
 
-    async #reply(message: Extract<ClientMessage, { type: 'thread.reply' }>): Promise<void> {
-        const thread = this.#require(message.threadId);
+    async #reply(
+        client: BridgeClient,
+        message: Extract<ClientMessage, { type: 'thread.reply' }>,
+    ): Promise<void> {
+        const pin = this.#require(message.threadId);
+        const { comments } = this.#options;
+        if (comments && !mentionsAgent(message.text)) {
+            this.#comment(client, pin, message);
+            return;
+        }
+        if (comments) this.#mayHandOff(client, message.text);
+        const replaced = comments ? ownComment(client, pin, message.replaces) : undefined;
+        const thread = withoutMessage(pin, replaced);
+        if (comments && !thread.provider.threadId) {
+            if (thread.status === 'starting')
+                throw new Error('The agent is already starting on this pin');
+            await this.#handOff(client, thread, message, replaced);
+            return;
+        }
         if (!thread.provider.threadId) throw new Error('This pin has no agent thread yet');
+        const text = comments
+            ? renderFollowUp(message.text, commentsSinceAgent(thread))
+            : message.text;
+        const attachments = comments
+            ? [...(this.#draftAttachments.get(thread.id) ?? []), ...message.attachments]
+            : message.attachments;
         await this.#resolve(thread.id, false);
         this.#update(thread.id, current => ({
             ...current,
@@ -578,15 +651,153 @@ export class Bridge {
             statusDetail: undefined,
             // Steps are per turn; the provider reports this one's afresh.
             steps: undefined,
-            messages: [...current.messages, localMessage(message.text, new Date().toISOString())],
+            messages: [
+                ...withoutMessage(current, replaced).messages,
+                localMessage(message.text, new Date().toISOString(), authorOf(client)),
+            ],
         }));
+        this.#draftAttachments.delete(thread.id);
         await this.#providerOf(thread).sendMessage({
             providerThreadId: thread.provider.threadId,
-            text: message.text,
-            attachments: message.attachments,
+            text,
+            attachments,
             // Every follow-up, so the thread stays on it even if the provider forgot.
             ...(thread.model ? { model: thread.model } : {}),
         });
+    }
+
+    /** A message among people on the pin; the agent hears of it once someone mentions it. */
+    #comment(
+        client: BridgeClient,
+        thread: Thread,
+        message: Extract<ClientMessage, { type: 'thread.reply' }>,
+    ): void {
+        this.#hold(thread.id, message.attachments);
+        this.#update(thread.id, current => ({
+            ...current,
+            messages: [
+                ...current.messages,
+                commentMessage(message.text, new Date().toISOString(), authorOf(client)),
+            ],
+        }));
+    }
+
+    #editComment(
+        client: BridgeClient,
+        { threadId, commentId, text }: Extract<ClientMessage, { type: 'comment.edit' }>,
+    ): void {
+        const thread = this.#require(threadId);
+        if (ownComment(client, thread, commentId) === undefined) throw new Error(NOT_YOUR_COMMENT);
+        // Handing over starts the agent: a reply that replaces the comment does that.
+        if (mentionsAgent(text)) throw new Error('Reply with @tencil to hand this to the agent');
+        this.#update(threadId, current =>
+            retitled(current, {
+                ...current,
+                messages: current.messages.map(message =>
+                    message.id === commentId && message.text !== text
+                        ? { ...message, text, edited: true }
+                        : message,
+                ),
+            }),
+        );
+    }
+
+    async #deleteComment(
+        client: BridgeClient,
+        { threadId, commentId }: Extract<ClientMessage, { type: 'comment.delete' }>,
+    ): Promise<void> {
+        const thread = this.#require(threadId);
+        if (ownComment(client, thread, commentId) === undefined) throw new Error(NOT_YOUR_COMMENT);
+        // A pin without a word on it says nothing to anyone.
+        if (thread.messages.length === 1) return this.#delete(threadId);
+        this.#update(threadId, current => retitled(current, withoutMessage(current, commentId)));
+    }
+
+    /** Remove a pin; its agent thread is put away once no pin needs it. */
+    async #delete(threadId: string): Promise<void> {
+        const thread = this.#options.store.get(threadId);
+        this.#draftAttachments.delete(threadId);
+        if (this.#options.store.delete(threadId)) {
+            this.#broadcast({ type: 'thread.removed', threadId });
+            if (thread) this.#dropImages(thread);
+        }
+        if (!thread?.provider.threadId) return;
+        // Deleting the last open pin is done with the thread, as resolving it is.
+        if (
+            !thread.resolved &&
+            this.#options.providers.has(thread.provider.id) &&
+            this.#archived(thread.provider)
+        ) {
+            await this.#archive(thread);
+        }
+        this.#release(thread.provider.id, thread.provider.threadId);
+    }
+
+    /** Hand a discussion to the agent: a new provider thread with what the team said. */
+    async #handOff(
+        client: BridgeClient,
+        thread: Thread,
+        message: Extract<ClientMessage, { type: 'thread.reply' }>,
+        replaced: string | undefined,
+    ): Promise<void> {
+        const { context, pageUrl } = thread;
+        if (!context || !pageUrl) throw new Error('This pin has no element to work on');
+        const provider = this.#provider();
+        const attachments = [
+            ...(this.#draftAttachments.get(thread.id) ?? []),
+            ...message.attachments,
+        ];
+        const discussion = thread.messages
+            .filter(m => m.role === 'comment' || m.role === 'user')
+            .map(m => ({ name: m.author?.name ?? 'Someone', text: m.text }));
+        await this.#resolve(thread.id, false);
+        this.#update(thread.id, current => ({
+            ...current,
+            status: 'starting',
+            statusDetail: undefined,
+            steps: undefined,
+            messages: [
+                ...withoutMessage(current, replaced).messages,
+                localMessage(message.text, new Date().toISOString(), authorOf(client)),
+            ],
+            provider: { id: provider.id },
+        }));
+
+        try {
+            const created = await provider.createThread({
+                title: thread.title,
+                text: renderPrompt({
+                    prompt: message.text,
+                    pageUrl,
+                    context,
+                    hasScreenshot: attachments.length > 0,
+                    discussion,
+                    instructions: this.#instructions(),
+                }),
+                attachments,
+                model: this.#options.providers.modelFor(provider.id),
+                machine: this.#options.providers.machineFor(provider.id),
+            });
+            this.#draftAttachments.delete(thread.id);
+            this.#update(thread.id, current => ({
+                ...current,
+                status: 'working',
+                provider: {
+                    id: provider.id,
+                    threadId: created.providerThreadId,
+                    url: created.url,
+                    archivable: created.archivable,
+                },
+            }));
+            this.#watch(provider.id, created.providerThreadId);
+            this.#options.log?.(`Discussion "${thread.title}" → ${provider.label}`);
+        } catch (error) {
+            this.#update(thread.id, current => ({
+                ...current,
+                status: 'error',
+                statusDetail: error instanceof Error ? error.message : String(error),
+            }));
+        }
     }
 
     /** The models new threads can run on, or the ones a thread can switch to. */
@@ -670,6 +881,20 @@ export class Bridge {
                 messages: [...current.messages, notice],
             }));
         }
+    }
+
+    /** Comments on: a read-only viewer may talk, not put the agent to work. */
+    #mayHandOff(client: BridgeClient, text: string): void {
+        if (this.#options.comments && client.viewer?.access === 'read' && mentionsAgent(text)) {
+            throw new Error(READ_ONLY_HANDOFF);
+        }
+    }
+
+    /** Keep screenshots for the agent until the pin is handed to it (the latest few). */
+    #hold(threadId: string, attachments: ImageAttachment[]): void {
+        if (attachments.length === 0) return;
+        const held = [...(this.#draftAttachments.get(threadId) ?? []), ...attachments];
+        this.#draftAttachments.set(threadId, held.slice(-MAX_HELD_ATTACHMENTS));
     }
 
     /**
@@ -900,14 +1125,75 @@ function imageIds(thread: Thread): Set<string> {
     );
 }
 
-function localMessage(text: string, createdAt: string): ThreadMessage {
+function localMessage(text: string, createdAt: string, author?: MessageAuthor): ThreadMessage {
     return {
         id: `${LOCAL_PREFIX}${crypto.randomUUID()}`,
         role: 'user',
         text,
         streaming: false,
         createdAt,
+        ...(author && { author }),
     };
+}
+
+function commentMessage(text: string, createdAt: string, author?: MessageAuthor): ThreadMessage {
+    return {
+        id: `${COMMENT_PREFIX}${crypto.randomUUID()}`,
+        role: 'comment',
+        text,
+        streaming: false,
+        createdAt,
+        ...(author && { author }),
+    };
+}
+
+/** The viewer as a message's author: who they are, not what they may do. */
+function authorOf(client: BridgeClient): MessageAuthor | undefined {
+    const { viewer } = client;
+    if (!viewer) return undefined;
+    return {
+        ...(viewer.id && { id: viewer.id }),
+        name: viewer.name,
+        ...(viewer.login && { login: viewer.login }),
+        ...(viewer.avatarUrl && { avatarUrl: viewer.avatarUrl }),
+    };
+}
+
+/** A comment by its id, if it's the sender's own: nobody changes or removes another's words. */
+function ownComment(
+    client: BridgeClient,
+    thread: Thread,
+    id: string | undefined,
+): string | undefined {
+    const comment = thread.messages.find(m => m.id === id && m.role === 'comment');
+    const author = authorOf(client);
+    if (!comment?.author || !author) return undefined;
+    return samePerson(comment.author, author) ? comment.id : undefined;
+}
+
+/** With the title of its first message, where a comment that gave it one changed or went. */
+function retitled(before: Thread, after: Thread): Thread {
+    const [was] = before.messages;
+    const [first] = after.messages;
+    if (!after.context || was?.role !== 'comment' || !first) return after;
+    if (first.id === was.id && first.text === was.text) return after;
+    // The answer to a comment that is gone is no title; the next thing a person said is.
+    const said = after.messages.find(m => m.role === 'comment' || m.role === 'user');
+    return said ? { ...after, title: titleFor(said.text, after.context) } : after;
+}
+
+function withoutMessage(thread: Thread, id: string | undefined): Thread {
+    if (id === undefined) return thread;
+    return { ...thread, messages: thread.messages.filter(m => m.id !== id) };
+}
+
+/** Comments the agent hasn't heard of: those after its last answer or the last message it got. */
+function commentsSinceAgent(thread: Thread): Array<{ name: string; text: string }> {
+    const last = thread.messages.findLastIndex(m => m.role === 'assistant' || m.role === 'user');
+    return thread.messages
+        .slice(last + 1)
+        .filter(m => m.role === 'comment')
+        .map(m => ({ name: m.author?.name ?? 'Someone', text: m.text }));
 }
 
 export function mergeMessage(thread: Thread, incoming: ThreadMessage): Thread {
@@ -916,14 +1202,21 @@ export function mergeMessage(thread: Thread, incoming: ThreadMessage): Thread {
         text: incoming.role === 'user' ? stripContext(incoming.text) : incoming.text,
     };
     let messages = thread.messages;
+    // Providers don't know who wrote a message; the bridge's copy does.
+    let author: MessageAuthor | undefined;
     if (message.role === 'user') {
         // Swap the optimistic echo for the provider's copy.
         const echo = messages.findIndex(
             m => m.id.startsWith(LOCAL_PREFIX) && m.text.trim() === message.text.trim(),
         );
-        if (echo !== -1) messages = messages.filter((_, index) => index !== echo);
+        if (echo !== -1) {
+            author = messages[echo]!.author;
+            messages = messages.filter((_, index) => index !== echo);
+        }
     }
     const index = messages.findIndex(m => m.id === message.id);
+    author ??= messages[index]?.author;
+    if (author && !message.author) message.author = author;
     if (index === -1) {
         messages = [...messages, message].sort(
             (a, b) =>

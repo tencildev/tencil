@@ -1,0 +1,96 @@
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { keepOnScreen } from '../lib/position.ts';
+import { PencilIcon, TrashIcon } from './icons.tsx';
+
+/** A comment that was right-clicked, and where. */
+export interface CommentMenuAt {
+    id: string;
+    x: number;
+    y: number;
+}
+
+/** What a right click on your own comment offers. Any press elsewhere, or Escape, closes it. */
+export function CommentMenu({
+    at,
+    onEdit,
+    onDelete,
+    onClose,
+}: {
+    at: CommentMenuAt;
+    onEdit: () => void;
+    onDelete: () => void;
+    onClose: () => void;
+}) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [place, setPlace] = useState({ left: at.x, top: at.y });
+
+    useLayoutEffect(() => {
+        const menu = ref.current;
+        if (!menu) return;
+        const size = { width: menu.offsetWidth, height: menu.offsetHeight };
+        setPlace(keepOnScreen({ left: at.x, top: at.y }, size));
+        menu.querySelector('button')?.focus({ preventScroll: true });
+    }, [at]);
+
+    const close = useRef(onClose);
+    close.current = onClose;
+    useLayoutEffect(() => {
+        const outside = (event: Event) => {
+            if (!ref.current || !event.composedPath().includes(ref.current)) close.current();
+        };
+        // Wherever focus is, and before the page or the thread closes on it.
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            close.current();
+        };
+        window.addEventListener('pointerdown', outside, true);
+        window.addEventListener('wheel', outside, true);
+        window.addEventListener('keydown', onKey, true);
+        return () => {
+            window.removeEventListener('pointerdown', outside, true);
+            window.removeEventListener('wheel', outside, true);
+            window.removeEventListener('keydown', onKey, true);
+        };
+    }, []);
+
+    const pick = (action: () => void) => () => {
+        onClose();
+        action();
+    };
+    return (
+        <div
+            ref={ref}
+            class="target-menu comment-menu"
+            role="menu"
+            aria-label="Comment"
+            style={{ left: `${place.left}px`, top: `${place.top}px` }}
+            onContextMenu={event => event.preventDefault()}
+            onKeyDown={event => {
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                event.preventDefault();
+                const items = [...(ref.current?.querySelectorAll('button') ?? [])];
+                items.find(item => !item.matches(':focus'))?.focus();
+            }}
+        >
+            <button type="button" role="menuitem" class="target-option" onClick={pick(onEdit)}>
+                <span class="target-option-icon">
+                    <PencilIcon />
+                </span>
+                Edit
+            </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="target-option comment-menu-delete"
+                onClick={pick(onDelete)}
+            >
+                <span class="target-option-icon">
+                    <TrashIcon />
+                </span>
+                Delete
+            </button>
+        </div>
+    );
+}

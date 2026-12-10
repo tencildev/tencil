@@ -11,8 +11,10 @@ export {
     batchTitle,
     type PinInstructions,
     renderBatchPrompt,
+    renderFollowUp,
     renderPrompt,
     stripContext,
+    type TeamComment,
     titleFor,
 } from './prompt.ts';
 export { MemoryThreadStore, settleInterrupted, type ThreadStore } from './thread-store.ts';

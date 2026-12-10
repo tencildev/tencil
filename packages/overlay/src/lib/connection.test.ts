@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pinBlocked, relaySetup, viewer } from './cloud-auth.ts';
+import { handOffBlocked, pinBlocked, relaySetup, viewer } from './cloud-auth.ts';
 import {
     bridgeState,
     cloudBlocked,
     cloudSide,
+    commentScope,
     connect,
     disconnect,
     images,
@@ -1022,6 +1023,8 @@ describe('Tencil Cloud next to the daemon', () => {
             link: null,
             provider: ready.provider,
             viewer: ready.viewer,
+            comments: false,
+            members: [],
         });
 
         site.server({
@@ -1036,6 +1039,27 @@ describe('Tencil Cloud next to the daemon', () => {
         // A socket that came back: the link stays up until its own word follows.
         site.server({ ...ready, threads: [] });
         expect(cloudSide.value?.link).toEqual({ repo: 'acme/site', branch: 'main' });
+    });
+
+    it('asks for a refresh, and nothing else, once the extension was updated', () => {
+        vi.useFakeTimers();
+        connect('http://localhost:4747');
+        setRunOn('cloud');
+        site.down({ kind: 'open' });
+        site.server({ ...ready, threads: [] });
+        site.down({ kind: 'close', code: 1000 });
+        site.down({ kind: 'gone' });
+        expect(cloudSide.value?.state).toBe('gone');
+        expect(cloudBlocked.value).toContain('Refresh this page');
+
+        const asked = site.kinds().length;
+        vi.advanceTimersByTime(60_000);
+        expect(site.kinds()).toHaveLength(asked);
+
+        // The toolbar button brought the new relay.
+        site.down({ kind: 'open' });
+        site.server({ ...ready, threads: [] });
+        expect(cloudSide.value?.state).toBe('open');
     });
 
     it('says why a comment can not go to Tencil Cloud', () => {
@@ -1054,6 +1078,20 @@ describe('Tencil Cloud next to the daemon', () => {
 
         site.down({ kind: 'close', code: 1006 });
         expect(cloudBlocked.value).toBe("Can't reach Tencil Cloud");
+    });
+
+    it("takes Tencil Cloud's pins for conversations, and the daemon's not", () => {
+        both();
+        const members = [{ handle: 'bob', name: 'Bob' }];
+        const reader = { ...ready.viewer, access: 'read' };
+        site.server({ ...ready, viewer: reader, comments: true, members });
+
+        expect(commentScope('cloud')).toEqual({ on: true, members, viewer: reader });
+        expect(commentScope('local')).toEqual({ on: false, members: [], viewer: null });
+        // Read access is enough to talk; handing the pin to the agent isn't.
+        expect(cloudBlocked.value).toBeNull();
+        expect(handOffBlocked('@tencil fix it', commentScope('cloud'))).toMatch(/write access/);
+        expect(handOffBlocked('@tencil fix it', commentScope('local'))).toBeNull();
     });
 
     it("opens the extension's window when setup follows the pick, once", () => {

@@ -750,6 +750,9 @@ async function answerPopup(
         case 'local':
             // The service worker's own, like turning off: the relay is not asked.
             return { local: await toDaemon(tabId, record) };
+        case 'cloud':
+            await openTab(CLOUD_URL);
+            break;
         case 'sign-out': {
             await signOut();
             // Every tab Tencil Cloud is on in, not this popup's alone, and those it is on

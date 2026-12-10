@@ -12,7 +12,9 @@ import {
     project,
     projectChoices,
     provider,
+    REFRESH,
     reconnect,
+    relayGone,
     retryNow,
     runOn,
     send,
@@ -209,6 +211,14 @@ const switchAgent = {
     },
 };
 
+/** The extension was updated under this page. */
+const refresh: ConnectionStatus = {
+    tone: 'warn',
+    title: 'Refresh this page',
+    hint: REFRESH,
+    action: { label: 'Refresh', run: () => location.reload() },
+};
+
 /**
  * Tencil Cloud next to the daemon, while the comment box's switch is on it. A deployed
  * site the daemon doesn't know then says how Tencil Cloud is doing, not "Site not allowed yet".
@@ -232,6 +242,8 @@ function cloudStatus(side: CloudSide): ConnectionStatus {
                 hint: "Can't reach Tencil Cloud. Retrying…",
                 action: { label: 'Retry', run: openCloudSide },
             };
+        case 'gone':
+            return refresh;
     }
     const info = side.provider;
     if (info?.state === 'ready') {
@@ -254,6 +266,7 @@ function onCloud(): boolean {
 function connectionStatus(): ConnectionStatus {
     const side = cloudSide.value;
     if (side && onCloud()) return cloudStatus(side);
+    if (relayGone.value) return refresh;
     if (bridgeState.value !== 'open') {
         if (isCloud()) {
             return {

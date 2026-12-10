@@ -7,7 +7,10 @@ import {
 } from '@tencildev/protocol';
 import { ToolSteps } from './tool-steps.ts';
 
-export type RunStatus = { status: Exclude<ThreadStatus, 'starting' | 'draft'>; detail?: string };
+export type RunStatus = {
+    status: Exclude<ThreadStatus, 'starting' | 'draft' | 'discussion'>;
+    detail?: string;
+};
 
 export interface TrackerUpdate {
     messages: ProviderMessage[];

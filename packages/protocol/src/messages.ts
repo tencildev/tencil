@@ -37,12 +37,24 @@ export interface CloudSignIn {
 
 /** Who is signed in to Tencil Cloud, and what they may do on this project. */
 export interface Viewer {
+    /** Their id at the host: what tells people apart, where it gives one. */
+    id?: string;
     name: string;
     /** GitHub login. */
     login?: string;
     avatarUrl?: string;
     /** `read`: can see pins, not make or answer them (no write access to the repository). */
     access: 'write' | 'read';
+}
+
+/** Someone who can be mentioned in a pin's comments (`@handle`). */
+export interface Member {
+    /** What follows the `@`, e.g. the GitHub login. */
+    handle: string;
+    name: string;
+    /** GitHub login. */
+    login?: string;
+    avatarUrl?: string;
 }
 
 /**
@@ -186,6 +198,21 @@ export const ClientMessage = z.discriminatedUnion('type', [
         threadId: z.string(),
         text: z.string().min(1),
         attachments: z.array(ImageAttachment).max(4).default([]),
+        /** With `@tencil`: the sender's own comment this takes the place of. */
+        replaces: z.string().optional(),
+    }),
+    /** Rewrite a comment of the sender's own. A hand-off to the agent can't be: it has read it. */
+    z.object({
+        type: z.literal('comment.edit'),
+        threadId: z.string(),
+        commentId: z.string(),
+        text: z.string().min(1),
+    }),
+    /** Delete a comment of the sender's own; a pin's only message takes the pin along. */
+    z.object({
+        type: z.literal('comment.delete'),
+        threadId: z.string(),
+        commentId: z.string(),
     }),
     z.object({ type: z.literal('thread.interrupt'), threadId: z.string() }),
     /** The bytes of an image a message refers to (`MessageImage`). */
@@ -319,6 +346,13 @@ export type ServerMessage =
           threads: Thread[];
           /** Tencil Cloud only: who is signed in. */
           viewer?: Viewer;
+          /**
+           * Pins are conversations among people: messages are comments until one
+           * mentions `@tencil`, which hands the pin to the agent. Off (absent) locally.
+           */
+          comments?: boolean;
+          /** Who can be mentioned, when `comments` is on. */
+          members?: Member[];
           /** Local daemon only: the latest version and any update in progress. */
           update?: UpdateStatus;
       }
