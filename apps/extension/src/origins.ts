@@ -19,7 +19,7 @@ export function takesCloud(origin: string): boolean {
     return origin.startsWith('https://') || isLoopback(origin);
 }
 
-/** A site on this computer: the daemon's ground, never remembered for Tencil Cloud. */
+/** A site on this computer: the daemon's ground, Tencil Cloud's only while no daemon runs. */
 export function isLoopback(origin: string): boolean {
     try {
         return isLoopbackHost(new URL(origin).hostname);

@@ -4,12 +4,25 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pinBlocked } from '../lib/cloud-auth.ts';
 import {
     COMMENT_PLACEHOLDER,
-    commentsOn,
-    members,
+    type CommentScope,
     mentionParts,
     mentionTitle,
 } from '../lib/comments.ts';
-import { images, providerLabel, requestImage, send, threads } from '../lib/connection.ts';
+import {
+    bridgeState,
+    cloudBlocked,
+    cloudSide,
+    commentScope,
+    images,
+    isCloudThread,
+    providerLabel,
+    refreshThreadModels,
+    requestImage,
+    send,
+    threadModels,
+    threadModelsKey,
+    threads,
+} from '../lib/connection.ts';
 import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
@@ -26,6 +39,7 @@ import { Avatar } from './avatar.tsx';
 import {
     CheckIcon,
     CloseIcon,
+    CloudIcon,
     CodeIcon,
     ExternalIcon,
     LinkIcon,
@@ -33,6 +47,7 @@ import {
     UndoIcon,
 } from './icons.tsx';
 import { Markdown } from './markdown.tsx';
+import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { pinNumbers, sendQueued } from './pins.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
@@ -53,8 +68,6 @@ export function ThreadPanel() {
     });
 
     if (!thread) return null;
-    // With comments, people can always talk on a pin; `@tencil` brings the agent in.
-    const canReply = commentsOn.value || thread.provider.threadId !== undefined;
     // Pinned threads float beside their pin (also mid-drag); unpinned ones dock to the right edge.
     const drag = pinDrag.value;
     const point =
@@ -88,30 +101,89 @@ export function ThreadPanel() {
             {thread.status === 'draft' ? (
                 <QueuedComment thread={thread} />
             ) : (
-                <>
-                    <Messages key={thread.id} thread={thread} />
-                    <RunStatus key={thread.id} thread={thread} />
-                    <PromptInput
-                        placeholder={
-                            pinBlocked.value ??
-                            (commentsOn.value
-                                ? COMMENT_PLACEHOLDER
-                                : canReply
-                                  ? 'Reply…'
-                                  : 'Waiting for the agent…')
-                        }
-                        disabled={!canReply || pinBlocked.value !== null}
-                        onSubmit={text => {
-                            send({ type: 'thread.reply', threadId: thread.id, text });
-                        }}
-                        onCancel={() => {
-                            openThreadId.value = null;
-                        }}
-                    />
-                </>
+                <Conversation key={thread.id} thread={thread} />
             )}
         </div>
     );
+}
+
+/** The messages, what the agent is doing, and the reply box with its model. */
+function Conversation({ thread }: { thread: Thread }) {
+    const [menu, setMenu] = useState(false);
+    const providerThreadId = thread.provider.threadId;
+    const connected = bridgeState.value === 'open';
+    // Tencil Cloud's pin on a page with a daemon: it runs on a model of Tencil Cloud's own.
+    const cloud = isCloudThread(thread.id);
+    useEffect(() => {
+        if (providerThreadId && connected && !cloud) refreshThreadModels({ threadId: thread.id });
+    }, [providerThreadId, connected, cloud]);
+    const models =
+        providerThreadId && !cloud
+            ? modelChoices(thread, thread.provider.id, providerThreadId)
+            : undefined;
+    // Whether a reply can go out is its own side's to say: the daemon's, or Tencil Cloud's.
+    const blocked = cloud ? cloudBlocked.value : pinBlocked.value;
+    const scope = commentScope(cloud ? 'cloud' : 'local');
+    // With comments, people can always talk on a pin; `@tencil` brings the agent in.
+    const canReply = scope.on || providerThreadId !== undefined;
+    return (
+        <>
+            <Messages thread={thread} scope={scope} />
+            <RunStatus thread={thread} />
+            {menu && models && (
+                <ModelMenu
+                    choices={models}
+                    onPick={model => {
+                        if (model && model !== models.current?.id) {
+                            send({ type: 'thread.model', threadId: thread.id, model });
+                        }
+                        setMenu(false);
+                    }}
+                />
+            )}
+            <PromptInput
+                placeholder={
+                    blocked ??
+                    (scope.on
+                        ? COMMENT_PLACEHOLDER
+                        : canReply
+                          ? 'Reply…'
+                          : 'Waiting for the agent…')
+                }
+                scope={scope}
+                disabled={!canReply || blocked !== null}
+                onSubmit={text => {
+                    send({ type: 'thread.reply', threadId: thread.id, text });
+                }}
+                onCancel={() => {
+                    openThreadId.value = null;
+                }}
+            >
+                {models && (
+                    <ModelToggle
+                        choices={models}
+                        open={menu}
+                        onToggle={() => setMenu(!menu)}
+                        title="Model for the rest of this thread"
+                    />
+                )}
+            </PromptInput>
+        </>
+    );
+}
+
+/** What the thread can switch to; it runs on what was picked here, else what the agent says. */
+function modelChoices(
+    thread: Thread,
+    providerId: string,
+    providerThreadId: string,
+): ModelChoices | undefined {
+    const list = threadModels.value.get(threadModelsKey(providerId, providerThreadId));
+    // One model is nothing to switch to.
+    if (!list || list.models.length < 2) return undefined;
+    const find = (id: string | undefined) => list.models.find(model => model.id === id);
+    const current = find(thread.model) ?? find(list.current);
+    return { models: list.models, current, picked: current?.id ?? null };
 }
 
 /** A comment waiting for its batch: rewrite it here, or send the batch. */
@@ -168,6 +240,24 @@ function CopyLinkButton({ link }: { link: string }) {
     );
 }
 
+/**
+ * Says a pin is Tencil Cloud's, where pins can be the daemon's too: its change is made using
+ * a pull request, not in the files on this computer.
+ */
+export function SideTag({ threadId }: { threadId: string }) {
+    if (!cloudSide.value || !isCloudThread(threadId)) return null;
+    return (
+        <span
+            class="side-tag"
+            role="img"
+            aria-label="Tencil Cloud"
+            title="Runs on Tencil Cloud: changes are made using a pull request"
+        >
+            <CloudIcon />
+        </span>
+    );
+}
+
 function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     const context = thread.context;
     const component = context?.components[0];
@@ -194,6 +284,7 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                         {thread.title}
                     </span>
                 )}
+                <SideTag threadId={thread.id} />
             </div>
             <div class="thread-tools">
                 {thread.pageUrl && thread.status !== 'draft' && (
@@ -254,7 +345,7 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     );
 }
 
-function Messages({ thread }: { thread: Thread }) {
+function Messages({ thread, scope }: { thread: Thread; scope: CommentScope }) {
     const ref = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     /** Follow new output until the user scrolls up to read. */
@@ -300,6 +391,7 @@ function Messages({ thread }: { thread: Thread }) {
                     message.role === 'user' || message.role === 'comment' ? (
                         <Fragment key={message.id}>
                             <PersonMessage
+                                scope={scope}
                                 message={message}
                                 // One name over consecutive messages by the same person.
                                 showAuthor={!sameAuthor(thread.messages[index - 1], message)}
@@ -309,8 +401,12 @@ function Messages({ thread }: { thread: Thread }) {
                             {/* The turn's tool calls sit between the ask and the answer. */}
                             {index === lastAsk && <Activity thread={thread} rows={4} />}
                         </Fragment>
+                    ) : message.role === 'system' ? (
+                        <div key={message.id} class="message message-system">
+                            {message.text}
+                        </div>
                     ) : (
-                        <AssistantMessage key={message.id} message={message} />
+                        <AssistantMessage key={message.id} message={message} threadId={thread.id} />
                     ),
                 )}
                 {lastAsk === -1 && <Activity thread={thread} rows={4} />}
@@ -324,10 +420,12 @@ function Messages({ thread }: { thread: Thread }) {
  * team (`comment`, a neutral bubble on the left), under their name when known.
  */
 function PersonMessage({
+    scope,
     message,
     showAuthor,
     working = false,
 }: {
+    scope: CommentScope;
     message: ThreadMessage;
     showAuthor: boolean;
     working?: boolean;
@@ -335,7 +433,7 @@ function PersonMessage({
     const { author } = message;
     const bubble = (
         <div class={`message message-${message.role}${working ? ' message-working' : ''}`}>
-            <MessageText text={message.text} />
+            <MessageText text={message.text} scope={scope} />
         </div>
     );
     if (!author) return bubble;
@@ -355,9 +453,9 @@ function PersonMessage({
 }
 
 /** Plain text, with `@tencil` and members' handles marked when comments are on. */
-function MessageText({ text }: { text: string }) {
-    if (!commentsOn.value) return <>{text}</>;
-    const handles = new Set(members.value.map(member => member.handle.toLowerCase()));
+function MessageText({ text, scope }: { text: string; scope: CommentScope }) {
+    if (!scope.on) return <>{text}</>;
+    const handles = new Set(scope.members.map(member => member.handle.toLowerCase()));
     return (
         <>
             {mentionParts(text, handles).map((part, index) =>
@@ -365,7 +463,7 @@ function MessageText({ text }: { text: string }) {
                     <span
                         key={index}
                         class={`mention mention-${part.mention}`}
-                        title={mentionTitle(part.text, part.mention, members.value)}
+                        title={mentionTitle(part.text, part.mention, scope.members)}
                     >
                         {part.text}
                     </span>
@@ -390,7 +488,7 @@ function sameAuthor(previous: ThreadMessage | undefined, message: ThreadMessage)
 }
 
 /** Only messages that were streaming when they mounted animate; history renders still. */
-function AssistantMessage({ message }: { message: ThreadMessage }) {
+function AssistantMessage({ message, threadId }: { message: ThreadMessage; threadId: string }) {
     const [animate] = useState(message.streaming);
     return (
         <div class="message message-assistant">
@@ -398,7 +496,7 @@ function AssistantMessage({ message }: { message: ThreadMessage }) {
             {message.images?.length ? (
                 <div class="message-images">
                     {message.images.map(image => (
-                        <AgentImage key={image.id} image={image} />
+                        <AgentImage key={image.id} image={image} threadId={threadId} />
                     ))}
                 </div>
             ) : null}
@@ -406,9 +504,9 @@ function AssistantMessage({ message }: { message: ThreadMessage }) {
     );
 }
 
-/** A screenshot the agent took, loaded from the bridge; opens full size. */
-function AgentImage({ image }: { image: MessageImage }) {
-    useEffect(() => requestImage(image.id), [image.id]);
+/** A screenshot the agent took, loaded from the bridge its pin is on; opens full size. */
+function AgentImage({ image, threadId }: { image: MessageImage; threadId: string }) {
+    useEffect(() => requestImage(image.id, threadId), [image.id, threadId]);
     const src = images.value.get(image.id);
     const alt = image.name ?? 'Screenshot from the agent';
     if (src === false)

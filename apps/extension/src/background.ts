@@ -2,7 +2,16 @@ import { accessToken, signIn, signOut } from './auth.ts';
 import { CLOUD_URL, type Discovery, discover } from './cloud.ts';
 import type { RelayRequest, Shown } from './content.ts';
 import { isLoopback, originOf, takesCloud } from './origins.ts';
-import { hasOverlay, isLoaded, isThere, loadScript, markRelay, unload } from './page.ts';
+import {
+    hasOverlay,
+    isLoaded,
+    isThere,
+    loadScript,
+    markCloud,
+    markRelay,
+    tookCloud,
+    unload,
+} from './page.ts';
 import type { SetupAction } from './relay.ts';
 import type { WindowHello, WindowRequest, WindowUpdate } from './setup.ts';
 
@@ -10,6 +19,12 @@ const DAEMON_URL = 'http://localhost:4747';
 const ENABLED_KEY = 'enabledOrigins';
 /** Deployed sites linked on Tencil Cloud that we may load into again on our own. */
 const CLOUD_KEY = 'cloudOrigins';
+/**
+ * Sites linked on Tencil Cloud while the daemon's overlay was on them, and sites on this
+ * computer linked from here at all: the overlay there asks for Tencil Cloud's socket by
+ * itself, and without a daemon a page load there gets Tencil Cloud.
+ */
+const KNOWN_KEY = 'cloudSideOrigins';
 /** Linked sites Chrome was asked access to, until the user allows it (`storage.session`). */
 const PENDING_KEY = 'cloudPendingOrigins';
 /** The tabs Tencil is on in (`storage.session`): ours to know, never the page's to say. */
@@ -70,6 +85,11 @@ interface TabRecord {
     origin: string;
     /** The document the relay went into. One the tab left behind is not heard anymore. */
     documentId?: string;
+    /**
+     * A local tab that has the relay too: the daemon's overlay can send a comment to
+     * Tencil Cloud. The badge, the click and the page loads stay the daemon's.
+     */
+    side?: true;
     /** Tencil Cloud waits for the user: the click opens the setup window. */
     setup?: boolean;
     /** The setup window of this tab, while there is one. */
@@ -95,6 +115,11 @@ async function setOrigin(
     await area.set({ [key]: listed ? [...others, origin] : others });
 }
 
+/** Takes `origin` off a list it is on. A list it is not on is left as it is. */
+async function dropOrigin(key: string, origin: string): Promise<void> {
+    if ((await origins(key)).includes(origin)) await setOrigin(key, origin, false);
+}
+
 let turn: Promise<unknown> = Promise.resolve();
 
 /**
@@ -110,6 +135,11 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
 async function tabs(): Promise<Record<string, TabRecord>> {
     const stored = await chrome.storage.session.get(TABS_KEY);
     return (stored[TABS_KEY] as Record<string, TabRecord> | undefined) ?? {};
+}
+
+/** The relay is in this tab's page: Tencil Cloud alone, or beside the daemon's overlay. */
+function hasRelay(record: TabRecord | undefined): record is TabRecord {
+    return record?.mode === 'cloud' || record?.side === true;
 }
 
 async function tabOf(tabId: number): Promise<TabRecord | undefined> {
@@ -147,9 +177,73 @@ async function rememberLocal(origin: string): Promise<void> {
     }
 }
 
-async function loadLocal(tabId: number, origin: string): Promise<void> {
+/**
+ * Whether this site used Tencil Cloud from this browser before. Read from what is kept
+ * here: nothing is asked of Tencil Cloud.
+ */
+async function knownToCloud(origin: string): Promise<boolean> {
+    return (
+        (await origins(CLOUD_KEY)).includes(origin) || (await origins(KNOWN_KEY)).includes(origin)
+    );
+}
+
+/**
+ * Puts the relay next to the daemon's overlay, which loads right after, so a comment can
+ * go to Tencil Cloud too. Nothing is asked of Tencil Cloud here: the relay opens no socket
+ * until the overlay asks for one. The answer is the document it went into, or nothing when
+ * it could not go in: the page then gets the daemon alone, as before.
+ */
+async function loadSide(tabId: number, origin: string): Promise<{ documentId?: string } | null> {
     const target = { tabId };
-    await inTurn(() => setTab(tabId, { mode: 'local', origin }));
+    try {
+        const [relay] = await chrome.scripting.executeScript({
+            target,
+            world: 'ISOLATED',
+            files: ['relay.js'],
+        });
+        const known = await knownToCloud(origin);
+        // The relay has to hear which mode this is before the page is told it is there:
+        // unmarked, the overlay never asks it for a socket.
+        if ((await toRelay(tabId, { type: 'relay.side', known })) !== true) {
+            await toRelay(tabId, { type: 'relay.close' });
+            return null;
+        }
+        await chrome.scripting.executeScript({
+            target,
+            world: 'MAIN',
+            func: markCloud,
+            args: [known],
+        });
+        return { documentId: relay?.documentId };
+    } catch {
+        // Whatever went in of it is turned off again: an unmarked page has no use for it.
+        await toRelay(tabId, { type: 'relay.close' });
+        return null;
+    }
+}
+
+/**
+ * The daemon's overlay, with the relay beside it where Tencil Cloud can work (`beside`).
+ * `clicked`: the user asked for it just now, which a Tencil Cloud that takes over hears.
+ */
+async function loadLocal(
+    tabId: number,
+    origin: string,
+    clicked = false,
+    beside = true,
+): Promise<void> {
+    const target = { tabId };
+    // The page had Tencil already, its own. On it is, and the badge says so, but the tab is
+    // not kept: as ours, the next click would take the page's own overlay away. Nothing
+    // goes in either, the relay included.
+    const [own] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: hasOverlay });
+    if (own?.result) {
+        await leaveTab(tabId);
+        return show(tabId, 'on');
+    }
+    const side = beside && takesCloud(origin) ? await loadSide(tabId, origin) : null;
+    const record: TabRecord = { mode: 'local', origin, ...(side && { ...side, side: true }) };
+    await inTurn(() => setTab(tabId, record));
     const [loaded] = await chrome.scripting.executeScript({
         target,
         world: 'MAIN',
@@ -161,15 +255,51 @@ async function loadLocal(tabId: number, origin: string): Promise<void> {
     if (loaded?.result === 'blocked') {
         await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['overlay.js'] });
     }
-    // The page had Tencil already, its own. On it is, and the badge says so, but the tab is
-    // not kept: as ours, the next click would take the page's own overlay away.
-    if (loaded?.result === 'present') await leaveTab(tabId);
+    // An overlay of the page's own that came up meanwhile: as above, and the relay goes.
+    if (loaded?.result === 'present') {
+        if (side) await toRelay(tabId, { type: 'relay.close' });
+        await leaveTab(tabId);
+        return show(tabId, 'on');
+    }
+    if (side && (await withoutSwitch(tabId, origin, clicked))) return;
     await show(tabId, 'on');
 }
 
+/**
+ * The overlay that loaded is from before the switch, as an older daemon serves it: the
+ * relay beside it would never be asked. It goes, and the tab is the daemon's alone. A
+ * site remembered for Tencil Cloud would lose Tencil Cloud that way, so it gets Tencil
+ * Cloud alone, as before there was a switch, and the daemon only where that fails. True
+ * when the page was loaded again from here, badge included.
+ */
+async function withoutSwitch(tabId: number, origin: string, clicked: boolean): Promise<boolean> {
+    const target = { tabId };
+    const [took] = await chrome.scripting
+        .executeScript({ target, world: 'MAIN', func: tookCloud })
+        .catch(() => []);
+    if (took?.result === true) return false;
+    await toRelay(tabId, { type: 'relay.close' });
+    await inTurn(() => setTab(tabId, { mode: 'local', origin }));
+    if (!(await origins(CLOUD_KEY)).includes(origin)) return false;
+    await chrome.scripting.executeScript({ target, world: 'MAIN', func: unload });
+    await leaveTab(tabId);
+    if ((await loadCloud(tabId, origin, clicked)) === 'ok') return true;
+    await loadLocal(tabId, origin, clicked, false);
+    return true;
+}
+
+/**
+ * A page load on a site the daemon takes. Without a daemon, a site on this computer that
+ * was linked on Tencil Cloud from here gets Tencil Cloud: the badge would otherwise say
+ * to start a daemon nobody needs there. Any other site waits for its daemon.
+ */
 async function inject(tabId: number, origin: string): Promise<void> {
-    if (!(await daemonRunning())) return show(tabId, 'no-daemon');
-    await loadLocal(tabId, origin);
+    if (await daemonRunning()) return loadLocal(tabId, origin);
+    if (isLoopback(origin) && (await origins(KNOWN_KEY)).includes(origin)) {
+        const state = await loadCloud(tabId, origin, false);
+        if (state === 'ok' || state === 'present') return;
+    }
+    await show(tabId, 'no-daemon');
 }
 
 /**
@@ -224,15 +354,23 @@ async function forgetCloud(origin: string): Promise<void> {
 }
 
 /**
+ * A linked site is kept as Tencil Cloud's, and not as the daemon's too: a page load there
+ * would wait for the daemon and never reach the cloud. With a daemon it gets both anyway.
+ */
+async function rememberLinked(origin: string): Promise<void> {
+    await setOrigin(CLOUD_KEY, origin, true);
+    await dropOrigin(ENABLED_KEY, origin);
+}
+
+/**
  * A site was linked on Tencil Cloud: load into it again on our own from now on, once
- * Chrome lets us. Sites on this computer are the daemon's, so they load on a click only.
+ * Chrome lets us. Sites on this computer stay the daemon's: they are known instead
+ * (`KNOWN_KEY`), and get Tencil Cloud only while no daemon runs.
  */
 async function rememberCloud(tabId: number | undefined, origin: string): Promise<void> {
     if (isLoopback(origin) || !takesCloud(origin)) return;
     const pattern = `${origin}/*`;
-    if (await chrome.permissions.contains({ origins: [pattern] })) {
-        return setOrigin(CLOUD_KEY, origin, true);
-    }
+    if (await chrome.permissions.contains({ origins: [pattern] })) return rememberLinked(origin);
     // Chrome then offers "Allow" in its extensions menu. Without it: on a click only.
     if (tabId === undefined || !chrome.permissions.addHostAccessRequest) return;
     await setOrigin(PENDING_KEY, origin, true, chrome.storage.session);
@@ -264,7 +402,7 @@ async function toRelay(tabId: number, request: RelayRequest): Promise<unknown> {
 function openWindow(tabId: number, user: boolean): Promise<void> {
     return inTurn(async () => {
         const record = await tabOf(tabId);
-        if (record?.mode !== 'cloud') return;
+        if (!hasRelay(record)) return;
         const now = Date.now();
         if (!user && now - (record.askedAt ?? Number.NEGATIVE_INFINITY) < WINDOW_GAP_MS) return;
         const next: TabRecord = { ...record, clickedAt: undefined, ...(!user && { askedAt: now }) };
@@ -353,7 +491,7 @@ function loadBegan(tabId: number, found: TabRecord | undefined): Promise<void> {
  * is there, and into no other.
  */
 async function stillThere(tabId: number, record: TabRecord): Promise<boolean> {
-    if (record.mode !== 'cloud' || record.documentId === undefined) return false;
+    if (!hasRelay(record) || record.documentId === undefined) return false;
     try {
         const [found] = await chrome.scripting.executeScript({
             target: { tabId, documentIds: [record.documentId] },
@@ -372,7 +510,7 @@ async function stillThere(tabId: number, record: TabRecord): Promise<boolean> {
  */
 async function isCurrent(tabId: number, sender: chrome.runtime.MessageSender): Promise<boolean> {
     const record = await tabOf(tabId);
-    if (record?.mode !== 'cloud' || record.origin !== originOf(sender.url ?? '')) return false;
+    if (!hasRelay(record) || record.origin !== originOf(sender.url ?? '')) return false;
     return record.documentId === undefined || record.documentId === sender.documentId;
 }
 
@@ -388,8 +526,9 @@ async function turnOff(tabId: number, origin: string): Promise<void> {
     await chrome.scripting
         .executeScript({ target: { tabId }, world: 'MAIN', func: unload })
         .catch(() => undefined);
-    if (record?.mode !== 'local') await toRelay(tabId, { type: 'relay.close' });
+    if (record?.mode !== 'local' || record.side) await toRelay(tabId, { type: 'relay.close' });
     await setOrigin(ENABLED_KEY, origin, false);
+    await dropOrigin(KNOWN_KEY, origin);
     await forgetCloud(origin);
     await leaveTab(tabId);
     await show(tabId, 'off');
@@ -409,13 +548,16 @@ async function showView(tabId: number, message: Partial<Shown>): Promise<void> {
     const setup = message.setup === true;
     const record = await inTurn(async () => {
         const current = await tabOf(tabId);
-        if (current?.mode !== 'cloud') return undefined;
+        if (!hasRelay(current)) return undefined;
+        // Beside a daemon nothing is kept: a click there turns Tencil off, as it always did.
+        if (current.side) return current;
         // The click's own setup, if this is it. Whatever comes later is never the click's.
         await setTab(tabId, { ...current, setup, clickedAt: undefined });
         return current;
     });
     if (!record) return;
-    await show(tabId, setup ? 'cloud-setup' : 'cloud');
+    // Beside a daemon the badge stays the daemon's `ON`: the overlay says what waits.
+    if (!record.side) await show(tabId, setup ? 'cloud-setup' : 'cloud');
     if (!view) return closeWindow(tabId);
     if (record.windowId !== undefined) {
         const update: WindowUpdate = {
@@ -430,6 +572,7 @@ async function showView(tabId: number, message: Partial<Shown>): Promise<void> {
     }
     // A site that needs setup after a page load never opens a window by itself: the
     // badge says so and waits for a click. Only the click that turned Tencil on does.
+    // Beside a daemon that click was for the daemon: the window opens when the overlay asks.
     const clicked = record.clickedAt !== undefined && Date.now() - record.clickedAt < CLICK_MS;
     if (setup && clicked) await openWindow(tabId, true);
 }
@@ -454,7 +597,16 @@ async function answerRelay(
         case 'cloud.linked':
             // The page the relay runs in, not whatever origin it names.
             if (message.origin === originOf(sender.url ?? '')) {
-                await rememberCloud(tabId, message.origin as string);
+                const origin = message.origin as string;
+                // Linked from beside a daemon, or on this computer at all: the next page of
+                // this site asks for Tencil Cloud's socket by itself, and a site on this
+                // computer, otherwise never remembered for Tencil Cloud, gets it on a page
+                // load without a daemon.
+                const side = (await tabOf(tabId))?.side === true;
+                if ((side || isLoopback(origin)) && (await isCurrent(tabId, sender))) {
+                    await setOrigin(KNOWN_KEY, origin, true);
+                }
+                await rememberCloud(tabId, origin);
             }
             return { ok: true };
         case 'cloud.view':
@@ -479,7 +631,7 @@ async function answerWindow(
     if (typeof tabId !== 'number') return undefined;
     // In turn: the window can ask before the one that opened it has written its id down.
     const record = await inTurn(() => tabOf(tabId));
-    if (record?.mode !== 'cloud' || record.windowId !== sender.tab?.windowId) {
+    if (!hasRelay(record) || record.windowId !== sender.tab?.windowId) {
         const closed: WindowHello = { closed: true };
         return closed;
     }
@@ -499,7 +651,7 @@ async function answerWindow(
         case 'sign-in': {
             await tell({ kind: 'sign-in' });
             const answer = await signIn();
-            await tell({ kind: 'signed-in', ok: answer.ok });
+            await tell({ kind: 'signed-in', ...answer });
             break;
         }
         case 'sign-in-lost':
@@ -508,9 +660,10 @@ async function answerWindow(
             break;
         case 'sign-out': {
             await signOut();
-            // Every tab Tencil Cloud is on in, not this window's alone: their relays hold
-            // sockets that were opened with the token that is gone now.
-            const others = Object.entries(await tabs()).filter(([, tab]) => tab.mode === 'cloud');
+            // Every tab Tencil Cloud is on in, not this window's alone, and those it is on
+            // in beside a daemon: their relays hold sockets that were opened with the
+            // token that is gone now.
+            const others = Object.entries(await tabs()).filter(([, tab]) => hasRelay(tab));
             await Promise.all(
                 others.map(([id]) =>
                     toRelay(Number(id), { type: 'relay.act', action: { kind: 'signed-out' } }),
@@ -553,20 +706,19 @@ chrome.action.onClicked.addListener(async tab => {
         // Off only where Tencil is on. A remembered site whose daemon or Tencil Cloud did not
         // answer when the page loaded has a badge that says "click again": the click tries.
         if (record || loaded?.result) return await turnOff(tabId, origin);
-        // A site remembered for Tencil Cloud is Tencil Cloud's, daemon or not, as on a page
-        // load. Remembered for the daemon too, its page loads would never reach the cloud.
         const cloud = (await origins(CLOUD_KEY)).includes(origin);
-        if (!cloud && (await daemonRunning())) {
-            await rememberLocal(origin);
-            return await loadLocal(tabId, origin);
+        // A daemon that runs takes the page, and the relay goes in beside its overlay: a
+        // site remembered for Tencil Cloud gets both, as on a page load. It stays Tencil
+        // Cloud's: remembered for the daemon too, its page loads would wait for the
+        // daemon and never reach the cloud.
+        if (await daemonRunning()) {
+            if (!cloud) await rememberLocal(origin);
+            return await loadLocal(tabId, origin, true);
         }
         // Tencil Cloud switched off is today's "no daemon", the remembered site included.
         // So is a page on plain `http` that isn't on this computer.
         const state = takesCloud(origin) ? await loadCloud(tabId, origin, true) : 'off';
         if (state === 'ok') return;
-        // Tencil Cloud does not serve its site right now: a daemon that runs takes this
-        // page, so the click is never a dead end. The site stays Tencil Cloud's.
-        if (cloud && (await daemonRunning())) return await loadLocal(tabId, origin);
         // A site on this computer is the daemon's first. Whatever keeps Tencil Cloud away
         // (switched off, out of reach, a newer protocol), it is as it was before there was
         // a cloud: start the daemon, and the site is remembered for when it runs.
@@ -589,7 +741,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     // A new page starts without the overlay; the badge has to say so too.
     if (change.status === 'loading') return loadBegan(tabId, record).catch(() => undefined);
     // A load that began in the old page ends in the new one: only now is the old one gone.
-    if (record?.mode === 'cloud') {
+    if (hasRelay(record)) {
         await leaveTab(tabId, record).catch(() => undefined);
         await show(tabId, 'off');
     }
@@ -597,13 +749,21 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     const origin = originOf(tab.url);
     if (!origin) return;
     try {
-        // A remembered local site waits for its daemon: it never falls back to the cloud.
-        if ((await origins(ENABLED_KEY)).includes(origin)) return await inject(tabId, origin);
+        // A remembered local site waits for its daemon, unless it is on this computer and
+        // was linked on Tencil Cloud from here: then Tencil Cloud takes it without one.
+        if (
+            (await origins(ENABLED_KEY)).includes(origin) ||
+            (isLoopback(origin) && (await origins(KNOWN_KEY)).includes(origin))
+        ) {
+            return await inject(tabId, origin);
+        }
         if (
             takesCloud(origin) &&
             (await origins(CLOUD_KEY)).includes(origin) &&
             (await chrome.permissions.contains({ origins: [`${origin}/*`] }))
         ) {
+            // With a daemon it gets both: the daemon's overlay, and the relay beside it.
+            if (await daemonRunning()) return await loadLocal(tabId, origin);
             const state = await loadCloud(tabId, origin, false);
             if (state !== 'ok' && state !== 'present') await show(tabId, refusals[state]);
         }
@@ -644,7 +804,7 @@ chrome.permissions.onAdded.addListener(async added => {
     const pending = await origins(PENDING_KEY, chrome.storage.session);
     for (const origin of pending) {
         if (!added.origins?.includes(`${origin}/*`)) continue;
-        await setOrigin(CLOUD_KEY, origin, true);
+        await rememberLinked(origin);
         await setOrigin(PENDING_KEY, origin, false, chrome.storage.session);
     }
 });

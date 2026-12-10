@@ -44,6 +44,9 @@ importers:
       '@tencildev/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@tencildev/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
       '@tencildev/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig

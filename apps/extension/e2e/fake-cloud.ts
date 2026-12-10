@@ -23,6 +23,8 @@ export interface FakeCloud {
     refreshStatus: number | undefined;
     /** Milliseconds a refresh takes to answer. */
     refreshDelay: number;
+    /** Milliseconds linking a site takes to answer. */
+    linkDelay: number;
     repositories: string[];
     /** Where the GitHub App is installed from. */
     install: string | undefined;
@@ -220,7 +222,8 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
                     if (refused()) return;
                     const link = { repo: message.repo, branch: message.branch };
                     cloud.links.set(origin ?? '', link);
-                    return serve(link);
+                    setTimeout(() => serve(link), cloud.linkDelay);
+                    return;
                 }
             }
         });
@@ -234,6 +237,7 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
         expiresIn: 7200,
         refreshStatus: undefined,
         refreshDelay: 0,
+        linkDelay: 0,
         repositories: ['acme/storefront', 'acme/secret-plans'],
         install: 'https://github.com/apps/tencil-cloud/installations/new',
         branches: [
@@ -268,15 +272,17 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
 /**
  * A site that was never built for Tencil, behind a policy that lets it connect nowhere
  * and takes no inline styles. With `tls` it is served over `https`, as a deployed site is.
+ * `open`: without that policy, as a dev server is, so the daemon's overlay can connect.
  */
 export async function startSite(
     port: number,
     tls?: { key: Buffer; cert: Buffer },
+    open = false,
 ): Promise<{ close(): Promise<void> }> {
     const serve = (_request: IncomingMessage, response: ServerResponse) => {
         response.writeHead(200, {
             'content-type': 'text/html',
-            'content-security-policy': "connect-src 'none'; style-src 'self'",
+            ...(!open && { 'content-security-policy': "connect-src 'none'; style-src 'self'" }),
         });
         response.end(`<!doctype html>
 <title>A deployed site</title>

@@ -119,7 +119,7 @@ test("signs in and links a site in a window of the extension's, out of the page'
 
     await expect(setup.getByRole('heading')).toHaveText('Which branch is this site built from?');
     await expect(row(setup, 'main')).toHaveText('maindefaultprotected');
-    await expect(setup.getByText('Changes arrive as a pull request.')).toBeVisible();
+    await expect(setup.getByText('Changes are made using pull requests.')).toBeVisible();
     await row(setup, 'preview').click();
 
     // The last word, with the site as the browser knows it. Nothing is linked before it.
@@ -137,7 +137,7 @@ test("signs in and links a site in a window of the extension's, out of the page'
     await row(setup, 'preview').click();
     await setup.getByRole('button', { name: 'Link', exact: true }).click();
     await expect(setup.locator('.text')).toHaveText(
-        `Linked localhost:${new URL(LOCAL_SITE).port} to acme/storefront on preview. Changes arrive as pull requests.`,
+        `Linked localhost:${new URL(LOCAL_SITE).port} to acme/storefront on preview. Changes are made using pull requests.`,
     );
     await expect(linked(page)).toBeVisible();
     expect(cloud.links.get(LOCAL_SITE)).toEqual({ repo: 'acme/storefront', branch: 'preview' });
@@ -344,6 +344,53 @@ test('says so when a comment comes while it gets a new token, and sends nothing'
     await page.getByRole('heading', { name: 'Storefront' }).click();
     await send();
     await expect.poll(() => cloud.received).toEqual([reply]);
+});
+
+test('says so when the repository has no branches, and offers another one', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    cloud.branches = [];
+    await page.goto(`${LOCAL_SITE}/cart`);
+    await clickTencil(worker, page);
+    const setup = await setupWindow(context);
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await row(setup, 'acme/storefront').click();
+
+    await expect(setup.getByRole('heading', { name: 'This repository is empty' })).toBeVisible();
+    await expect(setup.locator('body')).toContainText('It has no branches yet.');
+    // Nothing to search or type: no name would be a branch.
+    await expect(setup.locator('.search')).toHaveCount(0);
+
+    await setup.getByRole('button', { name: 'Pick another repository' }).click();
+    await expect(row(setup, 'acme/secret-plans')).toBeVisible();
+});
+
+test('keeps the label on the Link button while Tencil Cloud links the site', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    cloud.linkDelay = 1500;
+    await page.goto(`${LOCAL_SITE}/cart`);
+    await clickTencil(worker, page);
+    const setup = await setupWindow(context);
+    await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
+    await row(setup, 'acme/storefront').click();
+    await row(setup, 'preview').click();
+    await setup.getByRole('button', { name: 'Link', exact: true }).click();
+
+    // Busy: it can't be clicked twice, it turns, and it still says what it does.
+    const link = setup.locator('button.primary');
+    await expect(link).toBeDisabled();
+    await expect(link).toHaveText('Link');
+    await expect(link.locator('.spinner')).toBeVisible();
+    await expect(setup.getByRole('button', { name: 'Back' })).toBeDisabled();
+
+    await expect(linked(page)).toBeVisible();
 });
 
 test('signs out in the window only, and asks to sign in again', async ({

@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import type { CloudSignIn, Viewer } from '@tencildev/protocol';
 import { mentionsAgent } from '@tencildev/protocol/mentions';
-import { commentsOn } from './comments.ts';
+import { type CommentScope, commentsOn } from './comments.ts';
 
 /** Set while Tencil Cloud wants a sign-in before it serves this page. */
 export const signInRequired = signal<{ signIn: CloudSignIn; reason?: string } | null>(null);
@@ -27,8 +27,11 @@ export const pinBlocked = computed(() => {
 });
 
 /** Why this message can't be sent, if it hands work to the agent and the viewer may not. */
-export function handOffBlocked(text: string): string | null {
-    if (commentsOn.value && viewer.value?.access === 'read' && mentionsAgent(text)) {
+export function handOffBlocked(
+    text: string,
+    scope: Pick<CommentScope, 'on' | 'viewer'> = { on: commentsOn.value, viewer: viewer.value },
+): string | null {
+    if (scope.on && scope.viewer?.access === 'read' && mentionsAgent(text)) {
         return 'Only people with write access to the repository can hand work to the agent';
     }
     return null;

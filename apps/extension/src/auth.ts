@@ -15,6 +15,21 @@ const FRESH_MS = 10_000;
 
 export const SIGN_IN_FAILED = 'Sign-in did not finish. Try again.';
 
+/** A longer reason than this is cut: it has to fit the window. */
+const REASON_MAX = 300;
+
+/** Tencil Cloud refused the sign-in and said why, in words for the user. */
+class Refused extends Error {}
+
+/**
+ * Why Tencil Cloud refused, when it says so to the user. Its other errors, such as the user
+ * pressing Cancel, carry a `hint`: those words are for developers.
+ */
+function reasonOf(answer: URLSearchParams): string | undefined {
+    if (answer.get('error') !== 'access_denied' || answer.has('hint')) return undefined;
+    return answer.get('error_description')?.trim().slice(0, REASON_MAX) || undefined;
+}
+
 export type SignInAnswer = { ok: true } | { ok: false; error: string };
 
 /**
@@ -135,6 +150,8 @@ async function authorize(): Promise<void> {
     const answer = new URL(result ?? '').searchParams;
     const code = answer.get('code');
     if (answer.get('state') !== state) throw new Error('The answer is not for this sign-in');
+    const reason = reasonOf(answer);
+    if (reason) throw new Refused(reason);
     if (answer.get('error') || !code) throw new Error(answer.get('error') ?? 'No code came back');
     const tokens = await exchange(found.config, {
         grant_type: 'authorization_code',
@@ -154,7 +171,10 @@ export function signIn(): Promise<SignInAnswer> {
             (): SignInAnswer => ({ ok: true }),
             (error: unknown): SignInAnswer => {
                 console.warn('Tencil Cloud sign-in did not finish', error);
-                return { ok: false, error: SIGN_IN_FAILED };
+                return {
+                    ok: false,
+                    error: error instanceof Refused ? error.message : SIGN_IN_FAILED,
+                };
             },
         )
         .finally(() => {

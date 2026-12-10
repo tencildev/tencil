@@ -1,7 +1,7 @@
 import { computed } from '@preact/signals';
 import type { Thread } from '@tencildev/protocol';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { send, threads, upsertLocal } from '../lib/connection.ts';
+import { isCloudThread, send, threads, upsertLocal } from '../lib/connection.ts';
 import { buildSelector } from '../lib/element-context.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { offsetsIn, type Point, resolveAnchor } from '../lib/position.ts';
@@ -31,7 +31,8 @@ export const pinNumbers = computed(() => {
 export function sendQueued(): void {
     const drafts = queuedThreads.value.flatMap(thread => {
         const number = pinNumbers.value.get(thread.id);
-        return number ? [{ threadId: thread.id, number }] : [];
+        // The batch is the daemon's: it knows no pin of Tencil Cloud's.
+        return number && !isCloudThread(thread.id) ? [{ threadId: thread.id, number }] : [];
     });
     if (drafts.length === 0) return;
     if (!send({ type: 'drafts.send', drafts })) return;

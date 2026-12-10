@@ -22,13 +22,14 @@ import {
     setDockHidden,
     setOtherMachinesAvailable,
     setRulerAvailable,
+    setScreenshotAvailable,
     settingsOpen,
     settingsSection,
 } from '../lib/state.ts';
 import { setTheme, type Theme, theme } from '../lib/theme.ts';
 import { AboutSection, updateAvailable } from './about-section.tsx';
 import { AgentIcon } from './agent-icons.tsx';
-import { CloseIcon, LayersIcon, RulerIcon, TencilLogo } from './icons.tsx';
+import { CameraIcon, CloseIcon, LayersIcon, RulerIcon, TencilLogo } from './icons.tsx';
 import { ProjectOverview } from './project-overview.tsx';
 import { ShortcutsPage } from './shortcuts-page.tsx';
 
@@ -310,6 +311,17 @@ function ToolsPage() {
                     <>
                         Adds <LayersIcon /> to the comment box to queue comments and send them
                         together.
+                    </>
+                }
+            />
+            <SwitchRow
+                label="Screenshot"
+                checked={current.screenshot === true}
+                onChange={setScreenshotAvailable}
+                help={
+                    <>
+                        Adds <CameraIcon /> to the comment box to attach a screenshot of the
+                        element.
                     </>
                 }
             />

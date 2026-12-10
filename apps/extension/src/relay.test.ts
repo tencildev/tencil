@@ -293,6 +293,149 @@ describe('turning Tencil off', () => {
     });
 });
 
+describe('beside a daemon, as the second place a comment can go', () => {
+    /** The daemon's overlay is on the page, and nobody pressed anything there yet. */
+    const beside = (known: boolean, options: { loopback?: boolean } = {}) => {
+        const site = start(options);
+        site.page.active = false;
+        site.relay.side(known);
+        return site;
+    };
+    const create = { type: 'thread.create', id: 'pin-1', prompt: 'Make it blue' };
+
+    it('opens no socket by itself, nor for a page that asks without a press', async () => {
+        const site = beside(false);
+        await vi.advanceTimersByTimeAsync(60_000);
+        site.relay.up({ kind: 'open' });
+        site.relay.up({ kind: 'open' });
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        // Tencil Cloud has not heard of this site, and nobody was asked for a token.
+        expect(site.wires).toEqual([]);
+        expect(site.asked).toEqual([]);
+        expect(site.down).toEqual([]);
+    });
+
+    it('opens one right after a press on the page, as the click on the switch is', async () => {
+        const site = beside(false);
+        site.relay.input();
+        await vi.advanceTimersByTimeAsync(4000);
+        await site.open();
+
+        expect(site.wires).toHaveLength(1);
+        expect(site.types()).toEqual(['hello']);
+        expect(site.down).toEqual([{ kind: 'open' }]);
+    });
+
+    it('takes what Chrome itself keeps of a click for that press too', async () => {
+        const site = beside(false);
+        site.page.active = true;
+        await site.open();
+
+        expect(site.wires).toHaveLength(1);
+    });
+
+    it('opens none for a press that is long over', async () => {
+        const site = beside(false);
+        site.relay.input();
+        await vi.advanceTimersByTimeAsync(5000);
+        site.relay.up({ kind: 'open' });
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(site.wires).toEqual([]);
+    });
+
+    it('leaves that press for the comment: opening uses nothing up', async () => {
+        const site = beside(false);
+        site.relay.input();
+        await site.open();
+        site.receive(ready);
+        site.send(create);
+
+        expect(site.sent()).toEqual([create]);
+    });
+
+    it('asks for a press once: the socket that follows a lost one needs none', async () => {
+        const site = beside(false);
+        site.relay.input();
+        await site.open();
+        site.receive(ready);
+        await vi.advanceTimersByTimeAsync(60_000);
+        site.wire().events.close(1006);
+        await site.open();
+
+        expect(site.wires).toHaveLength(2);
+    });
+
+    it('needs no press on a site that used Tencil Cloud before: its pins are there at once', async () => {
+        const site = beside(true);
+        await site.open();
+
+        expect(site.wires).toHaveLength(1);
+        expect(site.types()).toEqual(['hello']);
+    });
+
+    it('hears of a sign-out elsewhere only once it has opened: before that it stays silent', async () => {
+        const site = beside(false);
+        site.relay.act({ kind: 'signed-out' });
+        site.relay.act({ kind: 'signed-in', ok: true });
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(site.view()).toBeNull();
+        expect(site.down).toEqual([]);
+        expect(site.wires).toEqual([]);
+
+        site.relay.input();
+        await site.open();
+        site.receive(ready);
+        site.relay.act({ kind: 'signed-out' });
+        expect(site.view()).toEqual({ step: 'sign-in', text: SIGNED_OUT });
+    });
+
+    it('says a site on this computer was linked, so the next page there needs no press', async () => {
+        const site = beside(true, { loopback: true });
+        await site.open();
+        site.receive(ready);
+        site.receive({ ...linked, origin: 'http://localhost:3000' });
+        await site.settle();
+
+        expect(site.asks('cloud.linked')).toEqual([
+            { type: 'cloud.linked', origin: 'http://localhost:3000' },
+        ]);
+
+        // Without a daemon such a site is for the current page only: nothing is said.
+        const alone = start({ loopback: true });
+        await alone.open();
+        alone.receive(ready);
+        alone.receive({ ...linked, origin: 'http://localhost:3000' });
+        await alone.settle();
+        expect(alone.asks('cloud.linked')).toEqual([]);
+    });
+
+    it('is as without a daemon again once the extension loads Tencil Cloud alone', async () => {
+        const site = beside(false);
+        site.relay.close();
+        // A new injection: `on`, and no word of a daemon after it.
+        site.relay.on();
+        await site.open();
+
+        expect(site.wires).toHaveLength(1);
+    });
+
+    it('takes its place from the extension only: a page has no message for it', async () => {
+        const site = start();
+        site.page.active = false;
+        site.relay.close();
+        // Turned off, it hears nothing, that included.
+        site.relay.side(false);
+        site.relay.on();
+        site.relay.up({ kind: 'side', known: true } as never);
+        await site.open();
+
+        expect(site.wires).toHaveLength(1);
+    });
+});
+
 describe('what a page may send', () => {
     const passed = [
         'thread.create',
@@ -1063,6 +1206,12 @@ describe('signing in and out', () => {
         expect(site.wires).toHaveLength(1);
         site.relay.act({ kind: 'sign-in' });
         expect(site.view()).toMatchObject({ state: 'waiting' });
+
+        // Where Tencil Cloud said why, so does the window, until the next try.
+        site.relay.act({ kind: 'signed-in', ok: false, error: 'Taken already.' });
+        expect(site.view()).toMatchObject({ state: 'failed', error: 'Taken already.' });
+        site.relay.act({ kind: 'sign-in' });
+        expect(site.view()).toEqual({ step: 'sign-in', text: 'Sign in again', state: 'waiting' });
     });
 
     it('offers the sign-in again when the window was closed while it waited', async () => {

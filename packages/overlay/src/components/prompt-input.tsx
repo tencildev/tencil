@@ -2,20 +2,22 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { handOffBlocked } from '../lib/cloud-auth.ts';
 import {
-    commentsOn,
+    type CommentScope,
     insertMention,
-    members,
     mentionParts,
     mentionQuery,
     mentionTitle,
     type Suggestion,
     suggestionsFor,
 } from '../lib/comments.ts';
+import { commentScope } from '../lib/connection.ts';
 import { Avatar } from './avatar.tsx';
 import { ArrowUpIcon, TencilLogo } from './icons.tsx';
 
 interface Props {
     placeholder: string;
+    /** Who can be mentioned, and whether at all; the page's own connection's unless given. */
+    scope?: CommentScope;
     /** Text to start from, e.g. a queued comment being rewritten. */
     initialText?: string;
     autoFocus?: boolean;
@@ -33,6 +35,7 @@ interface Props {
  */
 export function PromptInput({
     placeholder,
+    scope = commentScope('local'),
     initialText = '',
     autoFocus,
     disabled,
@@ -71,13 +74,13 @@ export function PromptInput({
         nextCaret.current = null;
     }, [text]);
 
-    const query = commentsOn.value && !disabled ? mentionQuery(text, caret) : null;
+    const query = scope.on && !disabled ? mentionQuery(text, caret) : null;
     const suggestions =
-        query && query.start !== dismissed ? suggestionsFor(query.query, members.value) : [];
+        query && query.start !== dismissed ? suggestionsFor(query.query, scope.members) : [];
     const open = suggestions.length > 0;
     const highlighted = Math.min(active, suggestions.length - 1);
 
-    const blocked = handOffBlocked(text);
+    const blocked = handOffBlocked(text, scope);
     const canSend = text.trim().length > 0 && !disabled && !busy && !blocked;
     const submit = async () => {
         if (!canSend) return;
@@ -97,8 +100,8 @@ export function PromptInput({
     };
 
     // Mentions are colored in a copy of the text behind the (transparent) textarea.
-    const marked = commentsOn.value
-        ? mentionParts(text, new Set(members.value.map(member => member.handle.toLowerCase())))
+    const marked = scope.on
+        ? mentionParts(text, new Set(scope.members.map(member => member.handle.toLowerCase())))
         : null;
     const hasMentions = marked?.some(part => part.mention) ?? false;
 
@@ -177,7 +180,7 @@ export function PromptInput({
                                     data-title={mentionTitle(
                                         part.text,
                                         part.mention,
-                                        members.value,
+                                        scope.members,
                                     )}
                                 >
                                     {part.text}
@@ -204,7 +207,7 @@ export function PromptInput({
                     value={text}
                     placeholder={placeholder}
                     disabled={disabled}
-                    aria-autocomplete={commentsOn.value ? 'list' : undefined}
+                    aria-autocomplete={scope.on ? 'list' : undefined}
                     aria-controls={open ? 'tencil-mentions' : undefined}
                     aria-activedescendant={open ? `tencil-mention-${highlighted}` : undefined}
                     onInput={event => {

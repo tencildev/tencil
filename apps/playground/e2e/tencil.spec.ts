@@ -183,7 +183,7 @@ test('drags the composer out of the way until it closes', async ({ page }) => {
     const composer = overlay(page).locator('.composer');
     const handle = composer.locator('.composer-target');
     await expect(composer.locator('textarea')).toBeFocused();
-    const from = await settledBox(composer, 340);
+    const from = await settledBox(composer, 380);
 
     // The chip is no button, so grabbing it moves the composer.
     const chip = (await handle.locator('.chip').boundingBox())!;
@@ -202,7 +202,7 @@ test('drags the composer out of the way until it closes', async ({ page }) => {
     await expect(composer).toHaveCount(0);
     await page.keyboard.press('c');
     await page.getByRole('button', { name: 'Choose Pro' }).click();
-    expect(Math.abs((await settledBox(composer, 340)).y - from.y)).toBeLessThan(2);
+    expect(Math.abs((await settledBox(composer, 380)).y - from.y)).toBeLessThan(2);
     await composer.locator('textarea').press('Escape');
 });
 
@@ -355,6 +355,49 @@ test('picks the agent and model new threads run on', async ({ page }) => {
     await toggle.click();
     await composer.getByRole('option', { name: /^Default/ }).click();
     await expect(toggle).toHaveText('GPT Test');
+});
+
+test("changes a thread's model from its popover, for the rest of the thread", async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: 'Claude Test', exact: true }).click();
+    await composer.locator('textarea').fill('Tighten the heading');
+    await composer.locator('textarea').press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 10_000,
+    });
+
+    // The thread runs on Claude; this T3 Code can switch it to any agent's model.
+    const toggle = thread.locator('.model-toggle');
+    await expect(toggle).toHaveText('Claude Test');
+    await toggle.click();
+    await expect(thread.getByRole('option')).toHaveText([
+        'GPT Test',
+        'Claude Test',
+        'Claude Test Mini',
+    ]);
+    await thread.getByRole('option', { name: 'Claude Test Mini' }).click();
+    await expect(thread.locator('.message-system')).toHaveText('Switched to Claude Test Mini');
+    await expect(toggle).toHaveText('Claude Test Mini');
+
+    const reply = thread.locator('textarea');
+    await reply.fill('And a little bolder');
+    await reply.press('Enter');
+    await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
+    await expect(thread.locator('.message-system')).toHaveCount(1);
+    await expect(toggle).toHaveText('Claude Test Mini');
+    await thread.getByTitle('Close (Esc)').click();
+
+    // Back to T3 Code's default for the tests after this one.
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: /^Default/ }).click();
+    await expect(composer.locator('.model-toggle')).toHaveText('GPT Test');
 });
 
 test('runs a new thread on a machine T3 Code links to', async ({ page }) => {

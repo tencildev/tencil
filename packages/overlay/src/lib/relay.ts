@@ -14,6 +14,15 @@ declare global {
     interface Window {
         /** Set by the extension before it loads the overlay on a page without a daemon. */
         __TENCIL_RELAY__?: { version: 1 };
+        /**
+         * Set by the extension before the overlay loads on a page with a daemon: its relay
+         * is there too, so a comment can run on Tencil Cloud instead of on this machine.
+         * `known`: this site used Tencil Cloud before, so its pins are asked for at once.
+         * Otherwise the relay opens a socket only right after a press on the page.
+         * `taken`: set by the overlay once it offers the switch, so the extension can tell
+         * an overlay from before the switch, which leaves the relay unused.
+         */
+        __TENCIL_CLOUD__?: { version: 1; known?: boolean; taken?: boolean };
     }
 }
 
@@ -79,4 +88,4 @@ export function isLoopbackHost(hostname: string): boolean {
 }
 
 export const LOOPBACK_NOTE =
-    'This page runs on your computer. Tencil Cloud changes the code on GitHub, and the change arrives as a pull request, not in this dev server.';
+    'This page runs on your computer. Tencil Cloud changes the code on GitHub using a pull request, not in this dev server.';

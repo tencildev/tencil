@@ -1,11 +1,21 @@
 import { signal } from '@preact/signals';
-import type { Member } from '@tencildev/protocol';
+import type { Member, Viewer } from '@tencildev/protocol';
 import { AGENT_HANDLE } from '@tencildev/protocol/mentions';
 
 /** Pins are conversations among people (Tencil Cloud's `ready.comments`). */
 export const commentsOn = signal(false);
 /** Who can be mentioned, from `ready`. */
 export const members = signal<Member[]>([]);
+
+/**
+ * The comments of one side of the page: its own connection, or Tencil Cloud next to the
+ * daemon. A page can have both, and only Tencil Cloud's pins are conversations there.
+ */
+export interface CommentScope {
+    on: boolean;
+    members: Member[];
+    viewer: Viewer | null;
+}
 
 export const COMMENT_PLACEHOLDER = 'Comment, or @tencil to hand it to the agent';
 

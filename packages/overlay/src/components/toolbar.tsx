@@ -2,15 +2,19 @@ import { useRef } from 'preact/hooks';
 import { pinBlocked, relaySetup, signIn, signInRequired, signingIn } from '../lib/cloud-auth.ts';
 import {
     bridgeState,
+    type CloudSide,
+    cloudSide,
     cloudUrl,
     isCloud,
     lastError,
+    openCloudSide,
     originBlocked,
     project,
     projectChoices,
     provider,
     reconnect,
     retryNow,
+    runOn,
     send,
 } from '../lib/connection.ts';
 import { dock, moveDockBy, startDrag } from '../lib/dock.ts';
@@ -54,6 +58,8 @@ export function Toolbar() {
     const keys = labels.value;
     const picking = mode.value === 'picking';
     const ref = useRef<HTMLDivElement>(null);
+    // The daemon asks which project this page is, unless comments go to Tencil Cloud here.
+    const choosing = projectChoices.value !== null && !onCloud();
     return (
         <div
             ref={ref}
@@ -68,8 +74,8 @@ export function Toolbar() {
                     cancel
                 </div>
             )}
-            {!picking && projectChoices.value && <ProjectPicker />}
-            {!picking && !projectChoices.value && status.hint && (
+            {!picking && choosing && <ProjectPicker />}
+            {!picking && !choosing && status.hint && (
                 <div class={`toolbar-hint hint-${status.tone}`}>
                     {status.hint}
                     {status.action && (
@@ -203,7 +209,51 @@ const switchAgent = {
     },
 };
 
+/**
+ * Tencil Cloud next to the daemon, while the comment box's switch is on it. A deployed
+ * site the daemon doesn't know then says how Tencil Cloud is doing, not "Site not allowed yet".
+ */
+function cloudStatus(side: CloudSide): ConnectionStatus {
+    switch (side.state) {
+        case 'idle':
+        case 'connecting':
+            return { tone: 'warn', title: 'Connecting to Tencil Cloud…' };
+        case 'setup':
+            return {
+                tone: 'warn',
+                title: 'Set up Tencil Cloud',
+                hint: 'Finish setting up Tencil Cloud in the Tencil window.',
+                action: { label: 'Open', run: () => postRelay('up', { kind: 'window' }) },
+            };
+        case 'closed':
+            return {
+                tone: 'error',
+                title: 'Tencil Cloud unreachable',
+                hint: "Can't reach Tencil Cloud. Retrying…",
+                action: { label: 'Retry', run: openCloudSide },
+            };
+    }
+    const info = side.provider;
+    if (info?.state === 'ready') {
+        // Tencil Cloud names its agent, or just itself.
+        const agent = info.label === 'Tencil Cloud' ? '' : ` · ${info.label}`;
+        return { tone: 'ok', title: `Tencil Cloud${agent}` };
+    }
+    return {
+        tone: 'warn',
+        title: info?.detail ?? 'Waiting for Tencil Cloud…',
+        hint: info?.detail,
+    };
+}
+
+/** The comment box's switch is on Tencil Cloud, on a page that has the daemon too. */
+function onCloud(): boolean {
+    return cloudSide.value !== null && runOn.value === 'cloud';
+}
+
 function connectionStatus(): ConnectionStatus {
+    const side = cloudSide.value;
+    if (side && onCloud()) return cloudStatus(side);
     if (bridgeState.value !== 'open') {
         if (isCloud()) {
             return {

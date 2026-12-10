@@ -14,6 +14,11 @@ import type { ClientMessage, InstallLink, ServerMessage, SiteErrorCode } from '@
  * can see, cover or click: the relay says what that window shows, and hears what the
  * user did there, through the service worker.
  *
+ * With a daemon on this machine the relay is on the page too, beside the daemon's overlay
+ * (`side`): Tencil Cloud is then the second place a comment can go. It opens no socket
+ * until the overlay asks for one, and on a site that never used Tencil Cloud only right
+ * after a press on the page.
+ *
  * Plain logic: the socket, the service worker, the page and the window come in as `host`.
  */
 
@@ -88,6 +93,12 @@ const OPEN_GAP_MS = 2000;
  * the same visit to the page.
  */
 const PRESS_MS = 30_000;
+/**
+ * Beside a daemon, on a site that never used Tencil Cloud: the first socket is opened
+ * only this soon after a press on the page. The overlay asks at once after the click on
+ * its switch, so a few seconds are plenty.
+ */
+const OPEN_PRESS_MS = 5000;
 
 export const UNREACHABLE = "Can't reach Tencil Cloud from this page.";
 export const SIGNED_OUT =
@@ -99,7 +110,8 @@ export const NOT_SENT =
 
 /** What the window shows. Titles and button labels are the window's; the rest is decided here. */
 export type SetupView =
-    | { step: 'sign-in'; text?: string; state?: 'waiting' | 'failed' }
+    /** `error`: why the sign-in failed, where Tencil Cloud said so. */
+    | { step: 'sign-in'; text?: string; state?: 'waiting' | 'failed'; error?: string }
     | {
           step: 'repository';
           choices: Array<{ root: string; title: string }>;
@@ -143,7 +155,7 @@ export type SetupView =
  */
 export type SetupAction =
     | { kind: 'sign-in' }
-    | { kind: 'signed-in'; ok: boolean }
+    | { kind: 'signed-in'; ok: boolean; error?: string }
     | { kind: 'signed-out' }
     | { kind: 'repository'; root: string }
     | { kind: 'branch'; name: string }
@@ -216,8 +228,14 @@ export interface Relay {
     visible(): void;
     /** Tencil was turned off, from the extension's side. Nothing a page posts brings it back. */
     close(): void;
-    /** Tencil was turned on again on this page. */
+    /** Tencil was turned on again on this page. Without a daemon, until `side` says otherwise. */
     on(): void;
+    /**
+     * The daemon's overlay is on this page, and Tencil Cloud is the second place a comment
+     * can go. From the service worker, never from the page. `known`: this site used Tencil
+     * Cloud from this browser before.
+     */
+    side(known: boolean): void;
 }
 
 type Unknown = Extract<ServerMessage, { type: 'project.unknown' }>;
@@ -290,6 +308,15 @@ export function createRelay(host: RelayHost): Relay {
 
     /** The last press on the page that no comment went out on yet (`input`). */
     let pressedAt = Number.NEGATIVE_INFINITY;
+    /** The last press on the page, whatever went out on it since. */
+    let heardAt = Number.NEGATIVE_INFINITY;
+    /** Beside a daemon (`side`): the overlay is the daemon's, and has a socket of its own. */
+    let beside = false;
+    /**
+     * Beside a daemon, on a site that never used Tencil Cloud, and no socket was opened
+     * yet: Tencil Cloud has not heard of this site, and does not until the user picks it.
+     */
+    let dormant = false;
 
     let view: SetupView | null = null;
     /** The overlay was told that setup is going on, since its socket last opened. */
@@ -578,7 +605,9 @@ export function createRelay(host: RelayHost): Relay {
         }
         if (message.type === 'site.linked') {
             link = { repo: message.repo, branch: message.branch };
-            if (!host.page.loopback) {
+            // Beside a daemon a site on this computer is said too: not to load Tencil Cloud
+            // into it again, but so the next page there has its pins without a press.
+            if (!host.page.loopback || beside) {
                 void host.ask({ type: 'cloud.linked', origin: host.page.origin }).catch(() => {});
             }
             if (view?.step === 'account') {
@@ -655,9 +684,20 @@ export function createRelay(host: RelayHost): Relay {
         return true;
     }
 
+    /**
+     * Whether the first socket beside a daemon may open: the user pressed something on
+     * this page just now, as the click on the overlay's switch is. Nothing is used up: the
+     * comment that follows has its own press to spend. A low hurdle, like that one: a
+     * script on the page can't press, but it can wait for a press and ask behind it.
+     */
+    function woken(): boolean {
+        return Date.now() - heardAt < OPEN_PRESS_MS || host.page.active();
+    }
+
     function reset(): void {
         drop();
         pressedAt = Number.NEGATIVE_INFINITY;
+        heardAt = Number.NEGATIVE_INFINITY;
         clearTimeout(linkedTimer);
         clearTimeout(openTimer);
         openTimer = undefined;
@@ -681,6 +721,12 @@ export function createRelay(host: RelayHost): Relay {
             if (off) return;
             switch (message?.kind) {
                 case 'open':
+                    // A page can forge this, so the overlay's word that the user picked
+                    // Tencil Cloud is not enough: the press is heard here.
+                    if (dormant) {
+                        if (!woken()) return;
+                        dormant = false;
+                    }
                     openForPage();
                     return;
                 case 'send': {
@@ -738,15 +784,18 @@ export function createRelay(host: RelayHost): Relay {
         },
 
         act(action) {
-            if (off) return;
+            // Nothing was opened here yet: signing out elsewhere is no news for this page.
+            if (off || dormant) return;
             switch (action?.kind) {
                 case 'sign-in':
                     if (view?.step !== 'sign-in' || view.state === 'waiting') return;
-                    show({ ...view, state: 'waiting' });
+                    show({ ...view, state: 'waiting', error: undefined });
                     return;
                 case 'signed-in':
                     if (action.ok === true) return void open();
-                    if (view?.step === 'sign-in') show({ ...view, state: 'failed' });
+                    if (view?.step === 'sign-in') {
+                        show({ ...view, state: 'failed', error: action.error });
+                    }
                     return;
                 case 'signed-out':
                     // Nothing more goes out with the old token. The next socket, after a
@@ -820,6 +869,7 @@ export function createRelay(host: RelayHost): Relay {
 
         input() {
             pressedAt = Date.now();
+            heardAt = pressedAt;
         },
 
         visible() {
@@ -844,6 +894,14 @@ export function createRelay(host: RelayHost): Relay {
 
         on() {
             off = false;
+            beside = false;
+            dormant = false;
+        },
+
+        side(known) {
+            if (off) return;
+            beside = true;
+            dormant = known !== true;
         },
     };
 }

@@ -134,6 +134,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
         providerThreadId: z.string().optional(),
         /** Queue it for a batch (`drafts.send`) instead of sending it now. */
         draft: z.boolean().optional(),
+        /** With `providerThreadId`: switch that thread to this model from this message on. */
+        model: z.string().min(1).optional(),
     }),
     /** Rewrite a queued comment. */
     z.object({
@@ -157,8 +159,16 @@ export const ClientMessage = z.discriminatedUnion('type', [
         title: z.string().optional(),
     }),
     z.object({ type: z.literal('provider.threads') }),
-    /** The models new threads of the default provider can run on. */
-    z.object({ type: z.literal('provider.models') }),
+    /**
+     * The models new threads of the default provider can run on. With a pin
+     * (`threadId`) or a thread of the default provider (`providerThreadId`):
+     * the models that thread can switch to.
+     */
+    z.object({
+        type: z.literal('provider.models'),
+        threadId: z.string().optional(),
+        providerThreadId: z.string().optional(),
+    }),
     /** The machines new threads of the default provider can run on. */
     z.object({ type: z.literal('provider.machines') }),
     /**
@@ -200,6 +210,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
         provider: z.string().min(1).optional(),
         batch: z.boolean().optional(),
         ruler: z.boolean().optional(),
+        screenshot: z.boolean().optional(),
         otherMachines: z.boolean().optional(),
         /** Instructions for every pin of this project; empty clears them. */
         context: z.string().max(CONTEXT_MAX).optional(),
@@ -208,6 +219,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
     }),
     /** Run new threads of the default provider on this model; null goes back to its default. */
     z.object({ type: z.literal('model.select'), model: z.string().min(1).nullable() }),
+    /** Run the rest of this pin's thread on another model, from its next message on. */
+    z.object({ type: z.literal('thread.model'), threadId: z.string(), model: z.string().min(1) }),
     /** Run new threads of the default provider on this machine; null goes back to its default. */
     z.object({ type: z.literal('machine.select'), machine: z.string().min(1).nullable() }),
     /** Install the latest Tencil and restart the daemon on it (local daemon only). */
@@ -249,6 +262,11 @@ export const ProjectSettings = z.object({
     batch: z.boolean(),
     /** The toolbar offers the ruler: spacing while picking, distances with Alt. */
     ruler: z.boolean(),
+    /**
+     * The comment box offers to attach a screenshot of the element. Off unless the project
+     * turns it on; older bridges leave it out, which is off too.
+     */
+    screenshot: z.boolean().optional(),
     /**
      * New threads can run on other machines the provider links to; off keeps them on this
      * one and leaves the picker out. Older bridges leave it out: treat that as on.
@@ -383,8 +401,10 @@ export type ServerMessage =
     | {
           type: 'provider.models';
           provider: string;
+          /** Set when asked for a thread: the models it can switch to. */
+          providerThreadId?: string;
           models: ProviderModel[];
-          /** What new threads run on when no model is picked. */
+          /** What new threads run on when no model is picked; for a thread, what it runs on. */
           defaultModel?: string;
       }
     | {
