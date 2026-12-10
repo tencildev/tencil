@@ -7,9 +7,17 @@ export interface Point {
 
 const cache = new Map<string, WeakRef<Element>>();
 
+/**
+ * The element an anchor points at now: the one given while it is on the page, else what
+ * the selector finds. A page that builds its nodes again leaves a new one in its place.
+ */
+export function anchorElement(anchor: Anchor, element?: Element): Element | null {
+    return element?.isConnected ? element : findElement(anchor.selector);
+}
+
 /** Viewport position of an anchor, or null when its element is gone/hidden. */
 export function resolveAnchor(anchor: Anchor, element?: Element): Point | null {
-    const target = element ?? findElement(anchor.selector);
+    const target = anchorElement(anchor, element);
     if (!target?.isConnected) return null;
     const rect = target.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return null;

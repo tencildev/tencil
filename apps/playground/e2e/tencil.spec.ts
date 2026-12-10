@@ -258,6 +258,72 @@ test('drags the toolbar to another corner', async ({ page }) => {
     await expect(overlay(page).locator('.toolbar-wrap')).toHaveClass(/dock-bottom-right/);
 });
 
+/** Long enough for the overlay to notice a change on the page and draw again. */
+async function nextFrames(page: Page) {
+    await page.evaluate(
+        () =>
+            new Promise<void>(resolve => {
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            }),
+    );
+}
+
+test('keeps a comment being typed when the page builds its element again', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    const textarea = composer.locator('textarea');
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('Make this ');
+    const from = await settledBox(composer, 380);
+
+    // A list drawn from scratch on every update leaves a new node where the picked one was.
+    await page.getByRole('button', { name: 'Choose Pro' }).evaluate(button => {
+        button.replaceWith(button.cloneNode(true));
+    });
+    await nextFrames(page);
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('button green');
+    await expect(textarea).toHaveValue('Make this button green');
+    // Still beside the element, with its pin on the new node.
+    const after = (await composer.boundingBox())!;
+    expect(Math.abs(after.x - from.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - from.y)).toBeLessThan(2);
+    await expect(overlay(page).locator('.pin-draft .pin-body')).toBeVisible();
+
+    await textarea.press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-user')).toHaveText('Make this button green');
+    await expect(thread.locator('.chip')).toContainText('PricingCard');
+    await expect(overlay(page).locator('.pin.pin-done')).toHaveCount(1, { timeout: 10_000 });
+});
+
+test('keeps a comment being typed when its element leaves the page', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    const textarea = composer.locator('textarea');
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('Make this ');
+    const from = await settledBox(composer, 380);
+
+    await page.getByRole('button', { name: 'Choose Pro' }).evaluate(button => button.remove());
+    await nextFrames(page);
+    // Nothing to point at anymore: the box stays where it was, the pin goes.
+    await expect(overlay(page).locator('.pin-draft')).toHaveCount(0);
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('button green');
+    await expect(textarea).toHaveValue('Make this button green');
+    const after = (await composer.boundingBox())!;
+    expect(Math.abs(after.x - from.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - from.y)).toBeLessThan(2);
+
+    await textarea.press('Enter');
+    await expect(overlay(page).locator('.message-user')).toHaveText('Make this button green');
+});
+
 test('cancels comment mode with Escape without touching the page', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');
