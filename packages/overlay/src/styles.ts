@@ -849,7 +849,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 }
 .settings-panel {
   position: fixed; left: 50%; top: 50%; translate: -50% -50%;
-  width: min(640px, calc(100vw - 32px)); height: min(440px, calc(100vh - 32px));
+  width: min(640px, calc(100vw - 32px)); height: min(480px, calc(100vh - 32px));
   display: grid; grid-template-columns: 176px 1fr; overflow: hidden; pointer-events: auto;
   background: var(--n-50); border-radius: var(--radius); box-shadow: var(--shadow);
   transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
@@ -880,6 +880,10 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .dark .settings-segmented label.active { background: var(--n-200); box-shadow: none; }
 a.settings-nav-item { text-decoration: none; }
 .settings-nav-item svg { flex: none; width: 12px; height: 12px; color: var(--n-500); }
+.settings-nav-item.settings-profile { justify-content: flex-start; margin-top: auto; padding: 6px 8px; }
+.settings-profile .avatar { width: 24px; height: 24px; font-size: 10px; }
+.settings-profile-text { display: grid; min-width: 0; line-height: 1.25; }
+.settings-profile-login { color: var(--n-500); font-size: 11px; }
 .settings-nav-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); }
 .settings-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .settings-body { overflow-y: auto; }
@@ -966,6 +970,8 @@ a.settings-nav-item { text-decoration: none; }
   .settings-nav-project { max-width: 160px; }
   .settings-title, .settings-nav-title { display: none; }
   .settings-nav-group { display: flex; }
+  .settings-nav-item.settings-profile { margin-top: 0; }
+  .settings-profile-login { display: none; }
 }
 .settings-section { display: grid; gap: 6px; padding: 14px 16px 16px; }
 .settings-section + .settings-section { border-top: 1px solid var(--line); }
@@ -981,7 +987,9 @@ a.settings-nav-item { text-decoration: none; }
 .settings-textarea:focus { outline: none; box-shadow: 0 0 0 1px var(--n-400), 0 0 0 4px var(--n-100); }
 .settings-switch-row { grid-template-columns: 1fr auto; align-items: center; gap: 16px; cursor: pointer; }
 .settings-switch-text { display: grid; gap: 2px; }
-.settings-account { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-account { display: flex; align-items: center; gap: 12px; }
+.settings-account .settings-switch-text { flex: 1; min-width: 0; }
+.settings-account .avatar { width: 36px; height: 36px; font-size: 13px; }
 .settings-help svg { display: inline; width: 12px; height: 12px; vertical-align: -2px; }
 .settings-switch {
   appearance: none; position: relative; flex: none; margin: 0;
