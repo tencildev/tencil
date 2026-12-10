@@ -1,7 +1,7 @@
 {
     "extends": "@tencildev/tsconfig/browser.json",
     "compilerOptions": {
-        "types": ["chrome"]
+        "types": ["chrome", "node"]
     },
-    "include": ["src", "tsdown.config.ts"]
+    "include": ["src", "e2e", "tsdown.config.ts", "playwright.config.ts"]
 }

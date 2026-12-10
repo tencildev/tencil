@@ -183,7 +183,7 @@ test('drags the composer out of the way until it closes', async ({ page }) => {
     const composer = overlay(page).locator('.composer');
     const handle = composer.locator('.composer-target');
     await expect(composer.locator('textarea')).toBeFocused();
-    const from = await settledBox(composer, 340);
+    const from = await settledBox(composer, 380);
 
     // The chip is no button, so grabbing it moves the composer.
     const chip = (await handle.locator('.chip').boundingBox())!;
@@ -202,7 +202,7 @@ test('drags the composer out of the way until it closes', async ({ page }) => {
     await expect(composer).toHaveCount(0);
     await page.keyboard.press('c');
     await page.getByRole('button', { name: 'Choose Pro' }).click();
-    expect(Math.abs((await settledBox(composer, 340)).y - from.y)).toBeLessThan(2);
+    expect(Math.abs((await settledBox(composer, 380)).y - from.y)).toBeLessThan(2);
     await composer.locator('textarea').press('Escape');
 });
 

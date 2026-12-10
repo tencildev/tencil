@@ -261,6 +261,14 @@ describe('project settings', () => {
         expect(received.at(-1)).toMatchObject({ settings: { ruler: false, batch: true } });
     });
 
+    it('offers the screenshot only once the project turns it on', async () => {
+        const { bridge, client, received } = setup();
+        await bridge.handle(client, { type: 'hello', protocol: 1, pageUrl: 'http://x/' });
+        expect(received.at(-1)).toMatchObject({ settings: { screenshot: false } });
+        await bridge.handle(client, { type: 'settings.update', screenshot: true });
+        expect(received.at(-1)).toMatchObject({ settings: { screenshot: true, ruler: true } });
+    });
+
     it('refuses an unknown provider', async () => {
         const { bridge, client, received } = setup();
         await bridge.handle(client, { type: 'settings.update', provider: 'nope' });

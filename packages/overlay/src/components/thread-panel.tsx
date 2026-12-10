@@ -4,7 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pinBlocked } from '../lib/cloud-auth.ts';
 import {
     bridgeState,
+    cloudBlocked,
+    cloudSide,
     images,
+    isCloudThread,
     providerLabel,
     refreshThreadModels,
     requestImage,
@@ -24,7 +27,15 @@ import {
     viewedImage,
 } from '../lib/state.ts';
 import { Activity, Shimmer } from './activity.tsx';
-import { CheckIcon, CloseIcon, CodeIcon, ExternalIcon, TrashIcon, UndoIcon } from './icons.tsx';
+import {
+    CheckIcon,
+    CloseIcon,
+    CloudIcon,
+    CodeIcon,
+    ExternalIcon,
+    TrashIcon,
+    UndoIcon,
+} from './icons.tsx';
 import { Markdown } from './markdown.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { pinNumbers, sendQueued } from './pins.tsx';
@@ -91,12 +102,17 @@ function Conversation({ thread }: { thread: Thread }) {
     const [menu, setMenu] = useState(false);
     const providerThreadId = thread.provider.threadId;
     const connected = bridgeState.value === 'open';
+    // Tencil Cloud's pin on a page with a daemon: it runs on a model of Tencil Cloud's own.
+    const cloud = isCloudThread(thread.id);
     useEffect(() => {
-        if (providerThreadId && connected) refreshThreadModels({ threadId: thread.id });
-    }, [providerThreadId, connected]);
-    const models = providerThreadId
-        ? modelChoices(thread, thread.provider.id, providerThreadId)
-        : undefined;
+        if (providerThreadId && connected && !cloud) refreshThreadModels({ threadId: thread.id });
+    }, [providerThreadId, connected, cloud]);
+    const models =
+        providerThreadId && !cloud
+            ? modelChoices(thread, thread.provider.id, providerThreadId)
+            : undefined;
+    // Whether a reply can go out is its own side's to say: the daemon's, or Tencil Cloud's.
+    const blocked = cloud ? cloudBlocked.value : pinBlocked.value;
     return (
         <>
             <Messages thread={thread} />
@@ -114,10 +130,9 @@ function Conversation({ thread }: { thread: Thread }) {
             )}
             <PromptInput
                 placeholder={
-                    pinBlocked.value ??
-                    (thread.provider.threadId ? 'Reply…' : 'Waiting for the agent…')
+                    blocked ?? (thread.provider.threadId ? 'Reply…' : 'Waiting for the agent…')
                 }
-                disabled={!thread.provider.threadId || pinBlocked.value !== null}
+                disabled={!thread.provider.threadId || blocked !== null}
                 onSubmit={text => {
                     send({ type: 'thread.reply', threadId: thread.id, text });
                 }}
@@ -185,6 +200,24 @@ function QueuedComment({ thread }: { thread: Thread }) {
     );
 }
 
+/**
+ * Says a pin is Tencil Cloud's, where pins can be the daemon's too: its change is made using
+ * a pull request, not in the files on this computer.
+ */
+export function SideTag({ threadId }: { threadId: string }) {
+    if (!cloudSide.value || !isCloudThread(threadId)) return null;
+    return (
+        <span
+            class="side-tag"
+            role="img"
+            aria-label="Tencil Cloud"
+            title="Runs on Tencil Cloud: changes are made using a pull request"
+        >
+            <CloudIcon />
+        </span>
+    );
+}
+
 function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     const context = thread.context;
     const component = context?.components[0];
@@ -211,6 +244,7 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                         {thread.title}
                     </span>
                 )}
+                <SideTag threadId={thread.id} />
             </div>
             <div class="thread-tools">
                 {thread.provider.url && (
@@ -322,7 +356,7 @@ function Messages({ thread }: { thread: Thread }) {
                             {message.text}
                         </div>
                     ) : (
-                        <AssistantMessage key={message.id} message={message} />
+                        <AssistantMessage key={message.id} message={message} threadId={thread.id} />
                     ),
                 )}
                 {lastAsk === -1 && <Activity thread={thread} rows={4} />}
@@ -332,7 +366,7 @@ function Messages({ thread }: { thread: Thread }) {
 }
 
 /** Only messages that were streaming when they mounted animate; history renders still. */
-function AssistantMessage({ message }: { message: ThreadMessage }) {
+function AssistantMessage({ message, threadId }: { message: ThreadMessage; threadId: string }) {
     const [animate] = useState(message.streaming);
     return (
         <div class="message message-assistant">
@@ -340,7 +374,7 @@ function AssistantMessage({ message }: { message: ThreadMessage }) {
             {message.images?.length ? (
                 <div class="message-images">
                     {message.images.map(image => (
-                        <AgentImage key={image.id} image={image} />
+                        <AgentImage key={image.id} image={image} threadId={threadId} />
                     ))}
                 </div>
             ) : null}
@@ -348,9 +382,9 @@ function AssistantMessage({ message }: { message: ThreadMessage }) {
     );
 }
 
-/** A screenshot the agent took, loaded from the bridge; opens full size. */
-function AgentImage({ image }: { image: MessageImage }) {
-    useEffect(() => requestImage(image.id), [image.id]);
+/** A screenshot the agent took, loaded from the bridge its pin is on; opens full size. */
+function AgentImage({ image, threadId }: { image: MessageImage; threadId: string }) {
+    useEffect(() => requestImage(image.id, threadId), [image.id, threadId]);
     const src = images.value.get(image.id);
     const alt = image.name ?? 'Screenshot from the agent';
     if (src === false)
@@ -385,7 +419,7 @@ function RunStatus({ thread }: { thread: Thread }) {
 function StatusLine({ thread }: { thread: Thread }) {
     if (thread.status === 'error') {
         return (
-            <div class="status-line status-error">
+            <div class="status-line status-error status-long">
                 {thread.statusDetail ?? 'Something went wrong'}
             </div>
         );

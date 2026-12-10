@@ -22,6 +22,7 @@ import {
 import { AgentIcon } from './agent-icons.tsx';
 import { CheckIcon, CloseIcon } from './icons.tsx';
 import { pinNumbers, pinVariant } from './pins.tsx';
+import { SideTag } from './thread-panel.tsx';
 
 /** Survives the full reload when jumping to a pin on another page. */
 export const PENDING_OPEN_KEY = 'tencil:open';
@@ -242,6 +243,7 @@ function InboxItem({ thread }: { thread: Thread }) {
             <span class="inbox-item-body">
                 <span class="inbox-item-title">{thread.title}</span>
                 <span class="inbox-item-meta">
+                    <SideTag threadId={thread.id} />
                     {!pinned && <span>Not pinned · </span>}
                     {pinned && !samePage && <span>{new URL(thread.pageUrl!).pathname} · </span>}
                     {statusLabel(thread)} · {timeAgo(thread.updatedAt)}

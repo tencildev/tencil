@@ -1,7 +1,7 @@
 import type { BuildInfo } from '@tencildev/protocol';
 import { h, render } from 'preact';
 import { App } from './components/app.tsx';
-import { connect } from './lib/connection.ts';
+import { closeCloudSide, connect, disconnect, isRelay } from './lib/connection.ts';
 import { installPicker } from './lib/element-picker.ts';
 import { keepHostPlaced } from './lib/host-placement.ts';
 import { isolateEvents } from './lib/isolate-events.ts';
@@ -65,6 +65,28 @@ function registerProperties(): void {
     }
 }
 
+/**
+ * The overlay's styles, as a sheet made in script: a page's Content-Security-Policy that
+ * refuses inline styles (`style-src 'self'`) leaves that alone, where it blocks a `<style>`
+ * element and leaves the overlay bare. A `<style>` element only where such sheets don't exist.
+ */
+function addStyles(shadow: ShadowRoot): void {
+    try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(styles);
+        shadow.adoptedStyleSheets = [sheet];
+        return;
+    } catch {
+        // An older browser, or a page that put something else in `CSSStyleSheet`'s place.
+    }
+    const style = document.createElement('style');
+    style.textContent = styles;
+    // Pages with a strict CSP usually already pass a nonce to their own scripts.
+    const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce;
+    if (nonce) style.nonce = nonce;
+    shadow.append(style);
+}
+
 function mount(bridgeUrl: string, build: BuildInfo | undefined, root: string | undefined): void {
     registerProperties();
     const host = document.createElement('tencil-overlay');
@@ -72,12 +94,7 @@ function mount(bridgeUrl: string, build: BuildInfo | undefined, root: string | u
     host.style.cssText =
         'position:fixed;inset:0;pointer-events:none;z-index:2147483646;display:block;contain:layout style;';
     const shadow = host.attachShadow({ mode: 'open' });
-    const style = document.createElement('style');
-    style.textContent = styles;
-    // Pages with a strict CSP usually already pass a nonce to their own scripts.
-    const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce;
-    if (nonce) style.nonce = nonce;
-    shadow.append(style);
+    addStyles(shadow);
     const container = document.createElement('div');
     shadow.append(container);
 
@@ -96,6 +113,10 @@ function mount(bridgeUrl: string, build: BuildInfo | undefined, root: string | u
         version: 1,
         bridgeUrl,
         destroy() {
+            // The relay stays on the page: a retry from here would have it connect again.
+            if (isRelay()) disconnect();
+            // So would Tencil Cloud's socket next to the daemon's, which is the relay's too.
+            else closeCloudSide();
             unplace();
             uninstall();
             unisolate();
