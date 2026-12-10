@@ -15,7 +15,6 @@ import {
     openCloudSide,
     project,
     provider,
-    providerLinkTarget,
     providerMachines,
     reconnect,
     refreshProviderMachines,
@@ -1212,13 +1211,5 @@ describe('Tencil Cloud next to the daemon', () => {
         site.server({ ...ready, threads: [pin('cloud-9')] });
         expect(site.kinds()).toHaveLength(posted);
         expect(threads.value.has('cloud-9')).toBe(false);
-    });
-});
-
-describe('providerLinkTarget', () => {
-    it('opens web pages in a new tab and app links in place', () => {
-        expect(providerLinkTarget('http://localhost:3773/env/thread')).toBe('_blank');
-        expect(providerLinkTarget('https://codex.example/thread')).toBe('_blank');
-        expect(providerLinkTarget('t3code://threads/env/thread')).toBeUndefined();
     });
 });

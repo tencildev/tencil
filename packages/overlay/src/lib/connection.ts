@@ -773,14 +773,6 @@ export function providerLabel(id: string): string {
     return settings.value?.providers.find(option => option.id === id)?.label ?? id;
 }
 
-/**
- * Where a provider's thread link opens: a web page in a new tab, an app link (`t3code://…`)
- * in place, since the OS hands it to the app and a new tab would stay empty.
- */
-export function providerLinkTarget(url: string): '_blank' | undefined {
-    return /^https?:/i.test(url) ? '_blank' : undefined;
-}
-
 export function refreshProviderThreads(): void {
     ask({ type: 'provider.threads' });
 }
