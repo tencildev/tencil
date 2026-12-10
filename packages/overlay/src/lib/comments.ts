@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
-import type { Member, Viewer } from '@tencildev/protocol';
-import { AGENT_HANDLE } from '@tencildev/protocol/mentions';
+import type { Member, Thread, ThreadMessage, Viewer } from '@tencildev/protocol';
+import { AGENT_HANDLE, mentionsOf } from '@tencildev/protocol/mentions';
 
 /** Pins are conversations among people (Tencil Cloud's `ready.comments`). */
 export const commentsOn = signal(false);
@@ -106,6 +106,62 @@ export function mentionTitle(mention: string, kind: 'agent' | 'member', people: 
     const handle = mention.slice(1).toLowerCase();
     const member = people.find(person => person.handle.toLowerCase() === handle);
     return `${member?.name ?? mention}: gets an email`;
+}
+
+/**
+ * The viewer's own comment to offer handing to the agent: the last word on an open pin,
+ * from someone who may hand work over. Not while the agent is on it, and not when the
+ * comment is for a teammate.
+ */
+export function handOffSuggestion(
+    thread: Pick<Thread, 'messages' | 'status' | 'delivery' | 'resolved'>,
+    scope: CommentScope,
+): ThreadMessage | undefined {
+    const { viewer } = scope;
+    const message = thread.messages.at(-1);
+    if (!scope.on || viewer?.access !== 'write' || message?.role !== 'comment') return undefined;
+    if (thread.resolved || agentBusy(thread) || !message.author) return undefined;
+    const { author } = message;
+    const own =
+        author.login && viewer.login ? author.login === viewer.login : author.name === viewer.name;
+    const handles = new Set(scope.members.map(member => member.handle.toLowerCase()));
+    if (!own || mentionsOf(message.text).some(handle => handles.has(handle))) return undefined;
+    return message;
+}
+
+/** What "Yes" sends: the comment itself, so the agent and the pull request have its words. */
+export function handOffText(comment: string): string {
+    return `@${AGENT_HANDLE} ${comment.trim()}`;
+}
+
+/** The agent is on it: waiting its turn in the branch's queue, starting or working. */
+export function agentBusy(thread: Pick<Thread, 'status' | 'delivery'>): boolean {
+    if (thread.status === 'starting' || thread.status === 'working') return true;
+    return thread.status === 'idle' && thread.delivery?.status === 'queued';
+}
+
+const DECLINED_KEY = 'tencil-hand-off-declined';
+const MAX_DECLINED = 200;
+
+/** Comments the viewer said "No" to handing over, so they aren't asked again. */
+export const declinedHandOffs = signal<readonly string[]>(readDeclined());
+
+function readDeclined(): string[] {
+    try {
+        const ids: unknown = JSON.parse(localStorage.getItem(DECLINED_KEY) ?? '[]');
+        return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [];
+    } catch {
+        return [];
+    }
+}
+
+export function declineHandOff(messageId: string): void {
+    declinedHandOffs.value = [...declinedHandOffs.value, messageId].slice(-MAX_DECLINED);
+    try {
+        localStorage.setItem(DECLINED_KEY, JSON.stringify(declinedHandOffs.value));
+    } catch {
+        // Storage can be blocked: asked again after a reload.
+    }
 }
 
 /** Initials for an avatar without a picture: "Ada Lovelace" → "AL". */

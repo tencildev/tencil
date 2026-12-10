@@ -1,5 +1,15 @@
+import type { Thread, ThreadMessage } from '@tencildev/protocol';
 import { describe, expect, it } from 'vitest';
-import { initials, insertMention, mentionParts, mentionQuery, suggestionsFor } from './comments.ts';
+import {
+    type CommentScope,
+    handOffSuggestion,
+    handOffText,
+    initials,
+    insertMention,
+    mentionParts,
+    mentionQuery,
+    suggestionsFor,
+} from './comments.ts';
 
 const people = [
     { handle: 'ada', name: 'Ada Lovelace', avatarUrl: 'https://x.dev/ada.png' },
@@ -66,5 +76,60 @@ describe('initials', () => {
         expect(initials('grace')).toBe('G');
         expect(initials('Mary Ann Smith')).toBe('MS');
         expect(initials(' ')).toBe('?');
+    });
+});
+
+describe('handOffSuggestion', () => {
+    const scope: CommentScope = {
+        on: true,
+        members: people,
+        viewer: { name: 'Ada Lovelace', login: 'ada', access: 'write' },
+    };
+    const comment = (message: Partial<ThreadMessage> = {}): ThreadMessage => ({
+        id: 'comment:1',
+        role: 'comment',
+        text: 'Make this card primary',
+        streaming: false,
+        createdAt: '2026-01-01T00:00:00Z',
+        author: { name: 'Ada Lovelace', login: 'ada' },
+        ...message,
+    });
+    const pin = (message = comment(), thread: Partial<Thread> = {}) => ({
+        status: 'discussion' as const,
+        resolved: false,
+        messages: [message],
+        ...thread,
+    });
+
+    it("offers the viewer's own last comment, also after the agent worked on the pin", () => {
+        expect(handOffSuggestion(pin(), scope)?.id).toBe('comment:1');
+        expect(handOffSuggestion(pin(comment(), { status: 'idle' }), scope)?.id).toBe('comment:1');
+    });
+
+    it('does not offer what is not theirs, or not for the agent', () => {
+        const other = comment({ author: { name: 'Ada Lovelace', login: 'grace' } });
+        expect(handOffSuggestion(pin(other), scope)).toBeUndefined();
+        expect(handOffSuggestion(pin(comment({ author: undefined })), scope)).toBeUndefined();
+        expect(handOffSuggestion(pin(comment({ role: 'user' })), scope)).toBeUndefined();
+        expect(handOffSuggestion(pin(comment({ text: '@grace ok?' })), scope)).toBeUndefined();
+    });
+
+    it('waits while the agent is on it, and is gone once the pin is resolved', () => {
+        for (const status of ['starting', 'working'] as const) {
+            expect(handOffSuggestion(pin(comment(), { status }), scope)).toBeUndefined();
+        }
+        const queued = pin(comment(), { status: 'idle', delivery: { status: 'queued' } });
+        expect(handOffSuggestion(queued, scope)).toBeUndefined();
+        expect(handOffSuggestion(pin(comment(), { resolved: true }), scope)).toBeUndefined();
+    });
+
+    it('is for who may hand work over, where comments are on', () => {
+        const reader = { ...scope, viewer: { ...scope.viewer!, access: 'read' as const } };
+        expect(handOffSuggestion(pin(), reader)).toBeUndefined();
+        expect(handOffSuggestion(pin(), { ...scope, on: false })).toBeUndefined();
+    });
+
+    it('tags the agent and keeps the words', () => {
+        expect(handOffText(' Make it blue\n')).toBe('@tencil Make it blue');
     });
 });

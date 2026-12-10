@@ -3,8 +3,13 @@ import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pinBlocked } from '../lib/cloud-auth.ts';
 import {
+    agentBusy,
     COMMENT_PLACEHOLDER,
     type CommentScope,
+    declinedHandOffs,
+    declineHandOff,
+    handOffSuggestion,
+    handOffText,
     mentionParts,
     mentionTitle,
 } from '../lib/comments.ts';
@@ -130,6 +135,7 @@ function Conversation({ thread }: { thread: Thread }) {
         <>
             <Messages thread={thread} scope={scope} />
             <RunStatus thread={thread} />
+            {blocked === null && <HandOffSuggestion thread={thread} scope={scope} />}
             {menu && models && (
                 <ModelMenu
                     choices={models}
@@ -169,6 +175,33 @@ function Conversation({ thread }: { thread: Thread }) {
                 )}
             </PromptInput>
         </>
+    );
+}
+
+/** Under the viewer's own comment: whether the agent should do it, for who didn't tag it. */
+function HandOffSuggestion({ thread, scope }: { thread: Thread; scope: CommentScope }) {
+    const comment = handOffSuggestion(thread, scope);
+    if (!comment || declinedHandOffs.value.includes(comment.id)) return null;
+    return (
+        <div key={comment.id} class="status-line hand-off">
+            <span>Hand this to Tencil?</span>
+            <button
+                type="button"
+                class="stop hand-off-yes"
+                onClick={() =>
+                    send({
+                        type: 'thread.reply',
+                        threadId: thread.id,
+                        text: handOffText(comment.text),
+                    })
+                }
+            >
+                Yes
+            </button>
+            <button type="button" class="stop" onClick={() => declineHandOff(comment.id)}>
+                No
+            </button>
+        </div>
     );
 }
 
@@ -473,12 +506,6 @@ function MessageText({ text, scope }: { text: string; scope: CommentScope }) {
             )}
         </>
     );
-}
-
-/** The agent is on it: waiting its turn in the branch's queue, starting or working. */
-function agentBusy(thread: Thread): boolean {
-    if (thread.status === 'starting' || thread.status === 'working') return true;
-    return thread.status === 'idle' && thread.delivery?.status === 'queued';
 }
 
 function sameAuthor(previous: ThreadMessage | undefined, message: ThreadMessage): boolean {
