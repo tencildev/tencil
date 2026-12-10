@@ -932,6 +932,16 @@ test('drags a box over parts of two sections and comments on the area', async ({
         }),
     );
     await openPlayground(page);
+    // Screenshots are a setting, off by default: on for this test, off again at its end.
+    const screenshotSetting = async () => {
+        await overlay(page).locator('.tool[title="Settings"]').click();
+        await overlay(page).getByRole('button', { name: 'Tools' }).click();
+        await overlay(page)
+            .getByRole('switch', { name: /Screenshot/ })
+            .click();
+        await page.keyboard.press('Escape');
+    };
+    await screenshotSetting();
     const text = (await page.locator('.hero > p').boundingBox())!;
     const cards = (await page.locator('.pricing').boundingBox())!;
     const details = (await page.getByRole('button', { name: 'View details' }).boundingBox())!;
@@ -987,6 +997,8 @@ test('drags a box over parts of two sections and comments on the area', async ({
     // On by default for an area: it's often about how it looks.
     expect(message.attachments).toHaveLength(1);
     await expect(overlay(page).locator('.thread .chip')).toContainText('Area in App');
+    await page.keyboard.press('Escape');
+    await screenshotSetting();
 });
 
 test('comments inside a native modal dialog', async ({ page }) => {
