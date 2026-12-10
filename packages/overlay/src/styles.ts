@@ -428,6 +428,16 @@ kbd {
   transition: box-shadow 150ms ease;
 }
 .prompt-input:focus-within { box-shadow: 0 0 0 1px var(--n-400), 0 0 0 4px var(--n-100); }
+.prompt-images { display: flex; gap: 8px; padding: 2px 0; }
+.prompt-image { position: relative; width: 52px; height: 52px; }
+.prompt-image canvas { display: block; width: 100%; height: 100%; border-radius: 8px; box-shadow: 0 0 0 1px var(--n-200); }
+.prompt-image-remove {
+  position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 999px;
+  display: grid; place-items: center;
+  background: var(--n-950); color: var(--n-50);
+}
+.prompt-image-remove::before { content: ''; position: absolute; inset: -5px; }
+.prompt-image-remove svg { width: 10px; height: 10px; }
 .prompt-input textarea {
   all: unset; display: block; width: 100%;
   min-height: 20px; max-height: 200px; overflow-y: auto;

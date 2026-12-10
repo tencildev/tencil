@@ -89,6 +89,72 @@ test('shows the screenshot the agent takes and opens it full size', async ({ pag
     await expect(overlay(page).locator('.pin')).toHaveCount(1);
 });
 
+test('sends pasted images along with a comment and a reply', async ({ page }) => {
+    const sent: Array<{ type: string; attachments?: unknown[] }> = [];
+    page.on('websocket', ws =>
+        ws.on('framesent', ({ payload }) => {
+            if (!ws.url().includes(':47391')) return;
+            sent.push(JSON.parse(String(payload)));
+        }),
+    );
+    const paste = (selector: string) =>
+        overlay(page)
+            .locator(selector)
+            .evaluate(async (textarea, edge) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = edge;
+                canvas.height = 40;
+                canvas.getContext('2d')!.fillRect(0, 0, edge, 40);
+                const blob = await new Promise<Blob | null>(done => canvas.toBlob(done));
+                const data = new DataTransfer();
+                data.items.add(new File([blob!], 'image.png', { type: 'image/png' }));
+                textarea.dispatchEvent(
+                    new ClipboardEvent('paste', {
+                        clipboardData: data,
+                        bubbles: true,
+                        composed: true,
+                        cancelable: true,
+                    }),
+                );
+            }, 2400);
+
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    await paste('.composer textarea');
+    await expect(composer.locator('.prompt-image')).toHaveCount(1);
+    await composer.getByRole('button', { name: 'Remove image 1' }).click();
+    await expect(composer.locator('.prompt-image')).toHaveCount(0);
+    await paste('.composer textarea');
+    await expect(composer.locator('.prompt-image')).toHaveCount(1);
+    // The comment box moves up to fit the image.
+    await expect(composer.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 });
+    await composer.locator('textarea').fill('Make it look like this');
+    await composer.locator('textarea').press('Enter');
+
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toHaveCount(1, { timeout: 10_000 });
+    const image = { mimeType: 'image/png', pasted: true, dataUrl: expect.stringMatching(/^data:/) };
+    expect(sent.find(message => message.type === 'thread.create')?.attachments).toEqual([
+        expect.objectContaining(image),
+    ]);
+
+    await paste('.thread textarea');
+    await expect(thread.locator('.prompt-image')).toHaveCount(1);
+    await thread.locator('textarea').fill('And this');
+    await thread.locator('textarea').press('Enter');
+    await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
+    await expect(thread.locator('.prompt-image')).toHaveCount(0);
+    expect(sent.find(message => message.type === 'thread.reply')?.attachments).toEqual([
+        expect.objectContaining(image),
+    ]);
+
+    // The other tests count pins from a clean slate.
+    await thread.getByRole('button', { name: 'Delete' }).click();
+    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+});
+
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {
     await openPlayground(page);
     // The pin itself is a 0×0 anchor; its body is what you see and click.

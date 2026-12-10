@@ -21,6 +21,8 @@ export function renderPrompt(input: {
     pageUrl: string;
     context: ElementContext;
     hasScreenshot: boolean;
+    /** Images the user pasted, attached after the screenshot. */
+    pastedImages?: number;
     instructions?: PinInstructions;
 }): string {
     const lines = [
@@ -30,6 +32,15 @@ export function renderPrompt(input: {
         ...contextLines(input.pageUrl, input.context),
     ];
     if (input.hasScreenshot) lines.push('- A screenshot of the element is attached.');
+    const pasted = input.pastedImages ?? 0;
+    if (pasted > 0) {
+        const images = pasted === 1 ? 'an image' : `${pasted} images`;
+        lines.push(
+            input.hasScreenshot
+                ? `- The user also attached ${images} to the comment, after the screenshot.`
+                : `- The user attached ${images} to the comment.`,
+        );
+    }
     lines.push(...instructionLines(input.instructions));
     return `${input.prompt.trim()}\n\n${CONTEXT_OPEN}\n${lines.join('\n')}\n${CONTEXT_CLOSE}`;
 }
@@ -47,6 +58,8 @@ export function renderBatchPrompt(
         context: ElementContext;
         /** 1-based positions of this comment's screenshots among the attachments. */
         screenshots: number[];
+        /** Same, for the images the user pasted. */
+        pastedImages?: number[];
     }>,
     instructions?: PinInstructions,
 ): string {
@@ -58,6 +71,9 @@ export function renderBatchPrompt(
         lines.push('', `#${comment.number}`, ...contextLines(comment.pageUrl, comment.context));
         if (comment.screenshots.length > 0) {
             lines.push(`- Screenshot: attached image ${comment.screenshots.join(', ')}`);
+        }
+        if (comment.pastedImages?.length) {
+            lines.push(`- Added by the user: attached image ${comment.pastedImages.join(', ')}`);
         }
     }
     lines.push(...instructionLines(instructions));

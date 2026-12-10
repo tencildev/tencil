@@ -26,6 +26,7 @@ import {
     queuedThreads,
     viewedImage,
 } from '../lib/state.ts';
+import { useHeight } from '../lib/use-height.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import {
     CheckIcon,
@@ -50,12 +51,8 @@ export function ThreadPanel() {
     const id = openThreadId.value;
     const thread = id ? threads.value.get(id) : undefined;
     const ref = useRef<HTMLDivElement>(null);
-    const [height, setHeight] = useState(320);
+    const height = useHeight(ref, 320);
     const popoverDrag = usePopoverDrag(thread?.id ?? null);
-
-    useLayoutEffect(() => {
-        if (ref.current) setHeight(ref.current.offsetHeight);
-    });
 
     if (!thread) return null;
     // Pinned threads float beside their pin (also mid-drag); unpinned ones dock to the right edge.
@@ -133,8 +130,8 @@ function Conversation({ thread }: { thread: Thread }) {
                     blocked ?? (thread.provider.threadId ? 'Reply…' : 'Waiting for the agent…')
                 }
                 disabled={!thread.provider.threadId || blocked !== null}
-                onSubmit={text => {
-                    send({ type: 'thread.reply', threadId: thread.id, text });
+                onSubmit={(text, attachments) => {
+                    send({ type: 'thread.reply', threadId: thread.id, text, attachments });
                 }}
                 onCancel={() => {
                     openThreadId.value = null;
@@ -187,9 +184,15 @@ function QueuedComment({ thread }: { thread: Thread }) {
                 key={`${thread.id}:${comment}`}
                 initialText={comment}
                 placeholder="What should change here?"
-                onSubmit={text => {
-                    if (text !== comment)
-                        send({ type: 'thread.edit', threadId: thread.id, prompt: text });
+                onSubmit={(text, attachments) => {
+                    if (text !== comment || attachments.length > 0) {
+                        send({
+                            type: 'thread.edit',
+                            threadId: thread.id,
+                            prompt: text,
+                            attachments,
+                        });
+                    }
                     openThreadId.value = null;
                 }}
                 onCancel={() => {
