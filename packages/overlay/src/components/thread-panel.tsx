@@ -23,6 +23,7 @@ import {
     images,
     isCloudThread,
     providerLabel,
+    providerLinkTarget,
     refreshThreadModels,
     requestImage,
     send,
@@ -356,7 +357,7 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                     <a
                         class="icon-button"
                         href={thread.provider.url}
-                        target="_blank"
+                        target={providerLinkTarget(thread.provider.url)}
                         rel="noreferrer"
                         title={`Open in ${providerLabel(thread.provider.id)}`}
                     >

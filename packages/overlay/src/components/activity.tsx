@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import type { StepKind, Thread, ThreadStep } from '@tencildev/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { send } from '../lib/connection.ts';
+import { providerLinkTarget, send } from '../lib/connection.ts';
 import { clock, duration, elapsed, summary } from '../lib/steps.ts';
 import {
     AgentIcon,
@@ -126,7 +126,7 @@ function LiveActivity({
                     <a
                         class="activity-open"
                         href={thread.provider.url}
-                        target="_blank"
+                        target={providerLinkTarget(thread.provider.url)}
                         rel="noreferrer"
                         onClick={event => event.stopPropagation()}
                     >
