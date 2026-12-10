@@ -419,6 +419,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
         const handle = async (raw: unknown) => {
             const message = raw as { type?: string; pageUrl?: string; root?: string };
             if (message.type === 'hello') {
+                updater?.pageConnected();
                 pageUrl = message.pageUrl ?? '';
                 // `root` on hello is the repository the Vite or Next loader claims.
                 const claimed = typeof message.root === 'string' ? message.root : undefined;

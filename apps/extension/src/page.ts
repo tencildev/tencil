@@ -8,6 +8,10 @@ type PageWindow = Window & {
     __TENCIL__?: { destroy(): void };
     /** Set when this extension put Tencil on the page. */
     __TENCIL_EXTENSION__?: boolean;
+    /** Set when the overlay reaches Tencil Cloud through the extension's relay. */
+    __TENCIL_RELAY__?: { version: 1 };
+    /** Set when the relay is on the page next to the daemon's overlay (`markCloud`). */
+    __TENCIL_CLOUD__?: { version: 1; known: boolean; taken?: boolean };
 };
 
 /** `blocked` when the page refused the tag, usually its Content-Security-Policy. */
@@ -31,13 +35,58 @@ export function loadScript(src: string): Promise<LoadResult> {
     });
 }
 
+/**
+ * Tells the bundled overlay, which loads right after, that there is no daemon here: it
+ * talks to Tencil Cloud through the relay, the content script that is already on the page.
+ */
+export function markRelay(): void {
+    const page = window as PageWindow;
+    page.__TENCIL_EXTENSION__ = true;
+    page.__TENCIL_RELAY__ = { version: 1 };
+}
+
+/**
+ * Tells the overlay, which loads right after from the daemon, that the relay is on the
+ * page too: a comment can go to Tencil Cloud instead of this computer. `known`: this site
+ * used Tencil Cloud from this browser before, so the overlay may ask for its socket at
+ * once. Not `__TENCIL_RELAY__`: that one says there is no daemon, and an overlay from
+ * before this would leave its daemon for it.
+ */
+export function markCloud(known: boolean): void {
+    (window as PageWindow).__TENCIL_CLOUD__ = { version: 1, known };
+}
+
+/**
+ * Whether the overlay that loaded offers the switch: it says so on the mark it was left
+ * (`taken`). An overlay from before the switch, as an older daemon serves, never does.
+ */
+export function tookCloud(): boolean {
+    return (window as PageWindow).__TENCIL_CLOUD__?.taken === true;
+}
+
+/** Runs only in a document that is still there: asking it is how we know it is. */
+export function isThere(): boolean {
+    return true;
+}
+
 export function isLoaded(): boolean {
     return Boolean((window as PageWindow).__TENCIL_EXTENSION__);
 }
 
+/** Tencil is on the page, the extension's or the page's own (a Tencil Cloud preview's). */
+export function hasOverlay(): boolean {
+    return Boolean((window as PageWindow).__TENCIL__);
+}
+
+/**
+ * Takes the overlay off the page. The relay is not closed from here: the page could
+ * swallow that, so the service worker tells the relay itself.
+ */
 export function unload(): void {
     const page = window as PageWindow;
     page.__TENCIL__?.destroy();
     page.__TENCIL_EXTENSION__ = undefined;
+    delete page.__TENCIL_RELAY__;
+    delete page.__TENCIL_CLOUD__;
     document.querySelector('script[data-tencil-extension]')?.remove();
 }

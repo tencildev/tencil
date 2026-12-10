@@ -9,14 +9,16 @@
         "48": "icon-48.png",
         "128": "icon-128.png"
     },
-    "permissions": ["activeTab", "scripting", "storage"],
+    "permissions": ["activeTab", "scripting", "storage", "identity"],
     "host_permissions": [
         "http://localhost/*",
         "http://127.0.0.1/*",
         "http://*.localhost/*",
         "https://localhost/*",
-        "https://*.localhost/*"
+        "https://*.localhost/*",
+        "https://cloud.tencil.dev/*"
     ],
+    "optional_host_permissions": ["https://*/*"],
     "background": {
         "service_worker": "background.js"
     },

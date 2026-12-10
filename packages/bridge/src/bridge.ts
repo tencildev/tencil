@@ -175,6 +175,9 @@ export class Bridge {
                     if (message.provider) await providers.setDefault(message.provider);
                     if (message.batch !== undefined) await providers.setBatch(message.batch);
                     if (message.ruler !== undefined) await providers.setRuler(message.ruler);
+                    if (message.screenshot !== undefined) {
+                        await providers.setScreenshot(message.screenshot);
+                    }
                     if (message.otherMachines !== undefined) {
                         await providers.setOtherMachines(message.otherMachines);
                     }
@@ -277,6 +280,8 @@ export class Bridge {
                     throw new Error("Preferences aren't saved here");
                 case 'project.choices':
                     throw new Error("Projects can't be switched here");
+                case 'branch.select':
+                    throw new Error("Branches can't be switched here");
             }
         } catch (error) {
             const threadId = 'threadId' in message ? message.threadId : undefined;
@@ -831,6 +836,7 @@ export class Bridge {
             ...(machine ? { machine } : {}),
             batch: providers.batch,
             ruler: providers.ruler,
+            screenshot: providers.screenshot,
             otherMachines: providers.otherMachines,
             context: providers.context,
             ...(this.#options.globalContext && {

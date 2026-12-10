@@ -5,6 +5,7 @@ import { forgetToken, viewer } from '../lib/cloud-auth.ts';
 import {
     cloudUrl,
     isCloud,
+    isRelay,
     project,
     provider,
     reconnect,
@@ -12,6 +13,7 @@ import {
     settings,
 } from '../lib/connection.ts';
 import { getHost } from '../lib/overlay-host.ts';
+import { postRelay } from '../lib/relay.ts';
 import { labels } from '../lib/shortcuts.ts';
 import {
     dockHidden,
@@ -20,13 +22,14 @@ import {
     setDockHidden,
     setOtherMachinesAvailable,
     setRulerAvailable,
+    setScreenshotAvailable,
     settingsOpen,
     settingsSection,
 } from '../lib/state.ts';
 import { setTheme, type Theme, theme } from '../lib/theme.ts';
 import { AboutSection, updateAvailable } from './about-section.tsx';
 import { AgentIcon } from './agent-icons.tsx';
-import { CloseIcon, LayersIcon, RulerIcon, TencilLogo } from './icons.tsx';
+import { CameraIcon, CloseIcon, LayersIcon, RulerIcon, TencilLogo } from './icons.tsx';
 import { ProjectOverview } from './project-overview.tsx';
 import { ShortcutsPage } from './shortcuts-page.tsx';
 
@@ -50,7 +53,9 @@ export function SettingsPanel() {
         { id: 'overview', label: 'Project' },
         AGENT_PAGE,
         { id: 'tools', label: 'Tools' },
-        { id: 'context', label: 'Instructions' },
+        // The extension's relay drops instructions a page sends: a script on the page could
+        // write them as well as the user, and they steer every later run.
+        ...(isRelay() ? [] : [{ id: 'context', label: 'Instructions' } as const]),
     ];
     const browserPages: Page[] = [
         { id: 'appearance', label: 'Appearance' },
@@ -310,6 +315,17 @@ function ToolsPage() {
                 }
             />
             <SwitchRow
+                label="Screenshot"
+                checked={current.screenshot === true}
+                onChange={setScreenshotAvailable}
+                help={
+                    <>
+                        Adds <CameraIcon /> to the comment box to attach a screenshot of the
+                        element.
+                    </>
+                }
+            />
+            <SwitchRow
                 label="Ruler"
                 checked={current.ruler}
                 onChange={setRulerAvailable}
@@ -502,11 +518,14 @@ function AccountPage() {
                 type="button"
                 class="hint-action"
                 onClick={() => {
+                    // The extension holds the token, and only its own window signs out: a
+                    // page could post whatever this button does.
+                    if (isRelay()) return postRelay('up', { kind: 'window' });
                     forgetToken(cloudUrl());
                     reconnect();
                 }}
             >
-                Sign out
+                {isRelay() ? 'Sign out…' : 'Sign out'}
             </button>
         </div>
     );

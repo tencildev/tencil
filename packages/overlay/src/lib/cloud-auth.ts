@@ -3,6 +3,12 @@ import type { CloudSignIn, Viewer } from '@tencildev/protocol';
 
 /** Set while Tencil Cloud wants a sign-in before it serves this page. */
 export const signInRequired = signal<{ signIn: CloudSignIn; reason?: string } | null>(null);
+/**
+ * Set while the extension's window needs the user before Tencil Cloud serves this page:
+ * to sign in, or to say which repository and branch the site is built from. The page
+ * isn't told which.
+ */
+export const relaySetup = signal(false);
 /** Who is signed in to Tencil Cloud (null for the local daemon). */
 export const viewer = signal<Viewer | null>(null);
 export const signingIn = signal(false);
@@ -10,6 +16,7 @@ export const signingIn = signal(false);
 /** Why this viewer can't pin or reply right now, if they can't. */
 export const pinBlocked = computed(() => {
     if (signInRequired.value) return 'Sign in to Tencil Cloud to pin';
+    if (relaySetup.value) return 'Set up Tencil Cloud to pin';
     if (viewer.value?.access === 'read') {
         return 'View only: you need write access to the repository to pin';
     }

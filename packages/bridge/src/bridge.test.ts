@@ -481,6 +481,27 @@ describe('Bridge', () => {
         await bridge.dispose();
     });
 
+    it('refuses what only a host can do, like linking a site to a branch', async () => {
+        const bridge = new Bridge({
+            providers: ProjectProviders.of(new FakeAgentProvider()),
+            store: new MemoryThreadStore(),
+            project: { name: 'acme', root: '/projects/acme' },
+            version: '0',
+        });
+        const received: ServerMessage[] = [];
+        const client = { send: (message: ServerMessage) => received.push(message) };
+        bridge.connect(client);
+
+        await bridge.handle(client, { type: 'branch.select', repo: 'acme/site', branch: 'main' });
+        expect(received).toEqual([{ type: 'error', message: "Branches can't be switched here" }]);
+        await bridge.handle(client, { type: 'project.choices' });
+        expect(received.at(-1)).toEqual({
+            type: 'error',
+            message: "Projects can't be switched here",
+        });
+        await bridge.dispose();
+    });
+
     it('archives a thread started for its pins once they are all resolved, and reopens it for a reply', async () => {
         const provider = new FakeAgentProvider({ archivable: true });
         const store = new MemoryThreadStore();

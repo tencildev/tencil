@@ -122,6 +122,15 @@ export function setRulerAvailable(on: boolean): void {
     settings.value = { ...current, ruler: on };
 }
 
+/** The comment box offers a screenshot of the element: off unless the project turns it on. */
+export const screenshotAvailable = computed(() => settings.value?.screenshot === true);
+
+export function setScreenshotAvailable(on: boolean): void {
+    const current = settings.value;
+    if (!current || !send({ type: 'settings.update', screenshot: on })) return;
+    settings.value = { ...current, screenshot: on };
+}
+
 /** New threads can run on other machines; a bridge from before the setting leaves it out. */
 export const otherMachinesAvailable = computed(() => settings.value?.otherMachines !== false);
 

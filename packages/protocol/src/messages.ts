@@ -161,10 +161,24 @@ export const ClientMessage = z.discriminatedUnion('type', [
     }),
     /** The machines new threads of the default provider can run on. */
     z.object({ type: z.literal('provider.machines') }),
-    /** List the projects this page could belong to, to switch (local daemon only). */
+    /**
+     * List the projects this page could belong to, to switch. The local daemon lists
+     * folders; Tencil Cloud, on a page without a build, lists repositories.
+     */
     z.object({ type: z.literal('project.choices') }),
-    /** Attach this page to a project folder (answer to `project.unknown`, or a switch). */
+    /**
+     * Attach this page to a project (answer to `project.unknown`, or a switch): a folder
+     * on the local daemon, a repository (`owner/name`) on Tencil Cloud, which answers
+     * with `branch.choices`.
+     */
     z.object({ type: z.literal('project.select'), root: z.string().min(1) }),
+    /** Tencil Cloud, on a page without a build: link this site to a branch of a repository. */
+    z.object({
+        type: z.literal('branch.select'),
+        /** `owner/name` on GitHub. */
+        repo: z.string().min(3).max(200),
+        branch: z.string().min(1).max(255),
+    }),
     /** Ask the provider to authorize (e.g. pair with a local T3 Code). */
     z.object({ type: z.literal('provider.pair') }),
     z.object({
@@ -186,6 +200,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
         provider: z.string().min(1).optional(),
         batch: z.boolean().optional(),
         ruler: z.boolean().optional(),
+        screenshot: z.boolean().optional(),
         otherMachines: z.boolean().optional(),
         /** Instructions for every pin of this project; empty clears them. */
         context: z.string().max(CONTEXT_MAX).optional(),
@@ -238,6 +253,11 @@ export const ProjectSettings = z.object({
     /** The toolbar offers the ruler: spacing while picking, distances with Alt. */
     ruler: z.boolean(),
     /**
+     * The comment box offers to attach a screenshot of the element. Off unless the project
+     * turns it on; older bridges leave it out, which is off too.
+     */
+    screenshot: z.boolean().optional(),
+    /**
      * New threads can run on other machines the provider links to; off keeps them on this
      * one and leaves the picker out. Older bridges leave it out: treat that as on.
      */
@@ -269,6 +289,24 @@ export const ProjectSource = z.object({
 });
 export type ProjectSource = z.infer<typeof ProjectSource>;
 
+/** Where to install the Tencil Cloud GitHub App, or add a repository to it. */
+export interface InstallLink {
+    url: string;
+}
+
+/**
+ * Why Tencil Cloud refused something on a page without a build. `extension_disabled`
+ * is fatal (the socket closes); `branch_not_found` answers `branch.select`;
+ * `app_not_installed` and `no_write_access` answer `project.select` or `branch.select`;
+ * `github_unavailable` means GitHub failed and it's worth trying again.
+ */
+export type SiteErrorCode =
+    | 'extension_disabled'
+    | 'branch_not_found'
+    | 'app_not_installed'
+    | 'no_write_access'
+    | 'github_unavailable';
+
 export type ServerMessage =
     | {
           type: 'ready';
@@ -286,8 +324,12 @@ export type ServerMessage =
       }
     /** The update status changed: a check found a newer version, or an update moved on. */
     | { type: 'update'; update: UpdateStatus }
-    /** Local daemon only: the answer to `project.choices`. */
-    | { type: 'project.choices'; choices: Array<{ root: string; title: string }> }
+    /** The answer to `project.choices`. `install` is Tencil Cloud's, like `project.unknown`'s. */
+    | {
+          type: 'project.choices';
+          choices: Array<{ root: string; title: string }>;
+          install?: InstallLink;
+      }
     /** Local daemon only: how this page's project was found, after it attaches. */
     | { type: 'project.source'; source: ProjectSource }
     /** Local daemon only: the saved preferences, on connect and whenever they change. */
@@ -301,14 +343,39 @@ export type ServerMessage =
      * at `approveUrl`, a page the daemon serves; the socket closes right after.
      */
     | { type: 'origin.blocked'; origin: string; approveUrl: string }
-    /** The daemon couldn't tell which project this page belongs to; the overlay asks. */
+    /**
+     * The host couldn't tell which project this page belongs to; the user picks. On
+     * Tencil Cloud, for a page without a build, the choices are the repositories the user
+     * can write to and the GitHub App reaches: `root` and `title` are both `owner/name`.
+     */
     | {
           type: 'project.unknown';
           pageUrl: string;
           choices: Array<{ root: string; title: string }>;
           /** What to do when there are no choices. */
           emptyHint?: string;
+          /** Tencil Cloud: where to install the GitHub App or add a repository to it. */
+          install?: InstallLink;
+          /** Tencil Cloud: why the site isn't linked anymore, when it was before. */
+          reason?: 'branch_gone' | 'repo_unavailable' | 'no_write_access';
+          /** Tencil Cloud: the link that stopped working, to preselect. */
+          previous?: { repo: string; branch: string };
       }
+    /** Tencil Cloud, on a page without a build: the answer to `project.select`. */
+    | {
+          type: 'branch.choices';
+          /** `owner/name` on GitHub. */
+          repo: string;
+          defaultBranch: string;
+          /** Sorted by name, 100 at most. */
+          branches: Array<{ name: string; protected: boolean }>;
+          /** The repository has more than 100 branches; the user can type another one. */
+          truncated: boolean;
+          /** Preselected: the branch this user linked last on this repository, else the default. */
+          selected: string;
+      }
+    /** Tencil Cloud, on a page without a build: sent right after every `ready`. */
+    | { type: 'site.linked'; origin: string; repo: string; branch: string }
     | { type: 'thread.upsert'; thread: Thread }
     | { type: 'thread.removed'; threadId: string }
     /** The answer to `image.get`; no `dataUrl` when the bridge doesn't have it (any more). */
@@ -330,4 +397,4 @@ export type ServerMessage =
           /** Where new threads run when no machine is picked. */
           defaultMachine?: string;
       }
-    | { type: 'error'; message: string; threadId?: string };
+    | { type: 'error'; message: string; threadId?: string; code?: SiteErrorCode };

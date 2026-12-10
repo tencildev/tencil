@@ -8,15 +8,21 @@ import type {
 } from '@tencildev/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
+    cloudBlocked,
+    cloudSide,
+    openCloudSide,
     provider,
     providerMachines,
     providerModels,
     providerThreads,
+    type RunSide,
     refreshProviderMachines,
     refreshProviderModels,
     refreshProviderThreads,
     refreshThreadModels,
+    runOn,
     send,
+    setRunOn,
     settings,
     threadModels,
     threadModelsKey,
@@ -29,6 +35,7 @@ import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
+import { postRelay } from '../lib/relay.ts';
 import { captureArea, captureElement } from '../lib/screenshot.ts';
 import {
     batchAvailable,
@@ -41,16 +48,25 @@ import {
     otherMachinesAvailable,
     queuedThreads,
     rulerOn,
+    screenshotAvailable,
     startPicking,
 } from '../lib/state.ts';
 import { AgentIcon } from './agent-icons.tsx';
 import { areaBox } from './area-selection.tsx';
-import { CameraIcon, ChevronIcon, CloseIcon, CodeIcon, LayersIcon, MachineIcon } from './icons.tsx';
+import {
+    CameraIcon,
+    ChevronIcon,
+    CloseIcon,
+    CloudIcon,
+    CodeIcon,
+    LayersIcon,
+    MachineIcon,
+} from './icons.tsx';
 import { timeAgo } from './inbox.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
-const WIDTH = 340;
+const WIDTH = 380;
 
 /**
  * Where new pins go: a fresh thread (null) or an existing one. Sticky across
@@ -88,8 +104,11 @@ export function Composer() {
     useEffect(() => {
         composerTarget.value = null;
     }, [providerId]);
-    // A batch always starts its own thread.
-    const existing = batchMode.value ? null : composerTarget.value;
+    // Tencil Cloud next to the daemon: this comment runs there, as a pull request.
+    const side = cloudSide.value;
+    const cloud = side !== null && runOn.value === 'cloud';
+    // A batch always starts its own thread, and so does a comment for Tencil Cloud.
+    const existing = batchMode.value || cloud ? null : composerTarget.value;
     // Another thread, or the next comment, starts from what that thread runs on.
     useEffect(() => {
         setThreadModel(null);
@@ -110,18 +129,23 @@ export function Composer() {
     if (!point) return null;
     const size = { width: WIDTH, height };
     const { left, top, origin } = drag.place(popoverPosition(point, size), size);
-    const target = provider.value;
-    const ready = target?.state === 'ready';
-    const batching = batchMode.value;
-    // A continued thread keeps its own machine; only new threads can pick one.
-    const machines = existing || !otherMachines ? undefined : machineChoices(target?.id);
+    const target = cloud ? side.provider : provider.value;
+    const blocked = cloud ? cloudBlocked.value : null;
+    const ready = cloud ? blocked === null : target?.state === 'ready';
+    // The batch is the daemon's: a comment for Tencil Cloud goes out by itself.
+    const batching = !cloud && batchMode.value;
+    // A continued thread keeps its own machine; only new threads can pick one. Tencil
+    // Cloud runs on machines and a model of its own, so there is nothing to pick there.
+    const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
     // Models are this machine's; another machine runs its project's default.
     const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
-    const models = existing
-        ? continuedModelChoices(target?.id, existing.id, threadModel)
-        : elsewhere
-          ? undefined
-          : modelChoices(target?.id);
+    const models = cloud
+        ? undefined
+        : existing
+          ? continuedModelChoices(target?.id, existing.id, threadModel)
+          : elsewhere
+            ? undefined
+            : modelChoices(target?.id);
     // Only a change goes with the comment; the thread otherwise keeps its model.
     const switchTo =
         existing &&
@@ -135,7 +159,8 @@ export function Composer() {
         try {
             const context = withSpacing(await pending.context, pending);
             const attachments: ImageAttachment[] = [];
-            if (withScreenshot) {
+            // Turned off in Settings meanwhile: nothing is attached.
+            if (withScreenshot && screenshotAvailable.value) {
                 const shot = area
                     ? await captureArea(
                           pending.element,
@@ -147,18 +172,22 @@ export function Composer() {
             }
             const id = newId();
             const anchor = { ...pending.anchor, selector: context.selector };
-            const ok = send({
-                type: 'thread.create',
-                id,
-                pageUrl: location.href,
-                prompt,
-                anchor,
-                context,
-                attachments,
-                ...(existing ? { providerThreadId: existing.id } : {}),
-                ...(existing && switchTo ? { model: switchTo } : {}),
-                ...(batching ? { draft: true } : {}),
-            });
+            const runSide: RunSide = cloud ? 'cloud' : 'local';
+            const ok = send(
+                {
+                    type: 'thread.create',
+                    id,
+                    pageUrl: location.href,
+                    prompt,
+                    anchor,
+                    context,
+                    attachments,
+                    ...(existing ? { providerThreadId: existing.id } : {}),
+                    ...(existing && switchTo ? { model: switchTo } : {}),
+                    ...(batching ? { draft: true } : {}),
+                },
+                runSide,
+            );
             if (!ok) return;
             const now = new Date().toISOString();
             const optimistic: Thread = {
@@ -185,7 +214,7 @@ export function Composer() {
                 createdAt: now,
                 updatedAt: now,
             };
-            upsertLocal(optimistic);
+            upsertLocal(optimistic, runSide);
             draft.value = null;
             // Queued: straight on to the next element.
             if (batching) startPicking();
@@ -211,12 +240,29 @@ export function Composer() {
                     <CodeIcon />
                     {area ? areaLabel(area.parts) : pending.label}
                 </span>
-                {target && batching && (
+                {cloud && (
+                    // Where the pull request goes; the Tencil window shows the link, with Change.
+                    <button
+                        type="button"
+                        class="composer-provider composer-cloud"
+                        onClick={() => postRelay('up', { kind: 'window' })}
+                        title={
+                            side.link
+                                ? `A pull request into ${side.link.branch} of ${side.link.repo}. Change it in the Tencil window.`
+                                : 'Runs on Tencil Cloud. Open the Tencil window to set it up.'
+                        }
+                    >
+                        <span class="composer-provider-label">
+                            → {side.link ? `PR into ${side.link.branch}` : 'Tencil Cloud'}
+                        </span>
+                    </button>
+                )}
+                {!cloud && target && batching && (
                     <span class="composer-provider composer-batch">
                         → Batch · {queuedThreads.value.length} queued
                     </span>
                 )}
-                {target && !batching && (
+                {!cloud && target && !batching && (
                     <button
                         type="button"
                         class={`composer-provider${menu === 'target' ? ' open' : ''}`}
@@ -231,19 +277,10 @@ export function Composer() {
                 )}
             </div>
             {pending.measuredTo && rulerOn.value && <MeasuredTo pending={pending} />}
-            {menu === 'target' && !batching && (
+            {menu === 'target' && !cloud && !batching && (
                 <TargetMenu
                     onPick={summary => {
                         composerTarget.value = summary;
-                        setMenu(null);
-                    }}
-                />
-            )}
-            {menu === 'machine' && machines && (
-                <MachineMenu
-                    choices={machines}
-                    onPick={machine => {
-                        send({ type: 'machine.select', machine });
                         setMenu(null);
                     }}
                 />
@@ -261,13 +298,15 @@ export function Composer() {
             )}
             <PromptInput
                 placeholder={
-                    batching
-                        ? 'Add a comment to the batch…'
-                        : !ready
-                          ? 'Waiting for the agent connection…'
-                          : existing
-                            ? `Continue the thread with this ${area ? 'area' : 'element'}…`
-                            : 'What should change here?'
+                    cloud
+                        ? (blocked ?? 'What should change here?')
+                        : batching
+                          ? 'Add a comment to the batch…'
+                          : !ready
+                            ? 'Waiting for the agent connection…'
+                            : existing
+                              ? `Continue the thread with this ${area ? 'area' : 'element'}…`
+                              : 'What should change here?'
                 }
                 autoFocus
                 busy={busy}
@@ -278,16 +317,66 @@ export function Composer() {
                     draft.value = null;
                 }}
             >
-                <button
-                    type="button"
-                    class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
-                    onClick={() => setWithScreenshot(!withScreenshot)}
-                    title={withScreenshot ? 'Screenshot attached' : 'No screenshot'}
-                    aria-pressed={withScreenshot}
-                >
-                    <CameraIcon />
-                </button>
-                {batchAvailable.value && (
+                {side ? (
+                    <RunOnSwitch
+                        on={cloud ? 'cloud' : 'local'}
+                        machines={machines}
+                        machineOpen={menu === 'machine'}
+                        onPick={next => {
+                            // "This computer" picked already: a press opens its machines.
+                            if (next === 'local' && !cloud && machines) {
+                                setMenu(menu === 'machine' ? null : 'machine');
+                                return;
+                            }
+                            setMenu(null);
+                            setRunOn(next);
+                        }}
+                        onMachine={machine => {
+                            send({ type: 'machine.select', machine });
+                            setMenu(null);
+                        }}
+                    />
+                ) : (
+                    machines && (
+                        // Its own popover, beside the toggle: the list never pushes the box around.
+                        <span class="menu-anchor">
+                            <button
+                                type="button"
+                                class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
+                                onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
+                                title="Machine the new thread runs on"
+                                aria-expanded={menu === 'machine'}
+                            >
+                                <MachineIcon />
+                                <span class="model-toggle-label">
+                                    {machines.current?.label ?? 'This machine'}
+                                </span>
+                                <ChevronIcon />
+                            </button>
+                            {menu === 'machine' && (
+                                <MachineMenu
+                                    choices={machines}
+                                    onPick={machine => {
+                                        send({ type: 'machine.select', machine });
+                                        setMenu(null);
+                                    }}
+                                />
+                            )}
+                        </span>
+                    )
+                )}
+                {screenshotAvailable.value && (
+                    <button
+                        type="button"
+                        class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
+                        onClick={() => setWithScreenshot(!withScreenshot)}
+                        title={withScreenshot ? 'Screenshot attached' : 'No screenshot'}
+                        aria-pressed={withScreenshot}
+                    >
+                        <CameraIcon />
+                    </button>
+                )}
+                {!cloud && batchAvailable.value && (
                     <button
                         type="button"
                         class={`toggle${batching ? ' toggle-on' : ''}`}
@@ -306,20 +395,6 @@ export function Composer() {
                         <LayersIcon />
                     </button>
                 )}
-                {machines && (
-                    <button
-                        type="button"
-                        class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
-                        onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
-                        title="Machine the new thread runs on"
-                    >
-                        <MachineIcon />
-                        <span class="model-toggle-label">
-                            {machines.current?.label ?? 'This machine'}
-                        </span>
-                        <ChevronIcon />
-                    </button>
-                )}
                 {models && (
                     <ModelToggle
                         choices={models}
@@ -333,7 +408,8 @@ export function Composer() {
                     />
                 )}
             </PromptInput>
-            {!ready && target?.detail && <p class="hint">{target.detail}</p>}
+            {cloud && <CloudHint />}
+            {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
             {elsewhere && !batching && (
                 <p class="hint">
                     Runs in this repository on {machines?.current?.label}, with its default model.
@@ -346,6 +422,101 @@ export function Composer() {
 
 function areaLabel(parts: number): string {
     return parts > 1 ? `Area · ${parts} elements` : 'Area';
+}
+
+/**
+ * Where this comment runs: Tencil Cloud, as a pull request, or this computer. Two round
+ * icons in the toolbar. Picked, "This computer" grows to name the machine the new thread
+ * runs on, and a press on it then opens the machine list as a popover of its own.
+ */
+function RunOnSwitch({
+    on,
+    machines,
+    machineOpen,
+    onPick,
+    onMachine,
+}: {
+    on: RunSide;
+    machines: MachineChoices | undefined;
+    machineOpen: boolean;
+    onPick: (side: RunSide) => void;
+    onMachine: (machine: string | null) => void;
+}) {
+    const local = on === 'local';
+    const machine = local ? machines?.current?.label : undefined;
+    return (
+        // The list sits outside the switch, so the switch's round buttons never shape its rows.
+        <span class="menu-anchor">
+            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser. */}
+            <div class="segmented run-on" role="group" aria-label="Where this comment runs">
+                <button
+                    type="button"
+                    class={on === 'cloud' ? 'active' : ''}
+                    aria-pressed={on === 'cloud'}
+                    aria-label="Tencil Cloud"
+                    title="Tencil Cloud: changes are made using a pull request on GitHub"
+                    onClick={() => onPick('cloud')}
+                >
+                    <CloudIcon />
+                </button>
+                <button
+                    type="button"
+                    class={`${local ? 'active' : ''}${machine ? ' run-on-machine' : ''}${machineOpen ? ' open' : ''}`}
+                    aria-pressed={local}
+                    aria-label="This computer"
+                    aria-expanded={machine ? machineOpen : undefined}
+                    title={
+                        machine
+                            ? `This computer, on ${machine}: pick the machine the new thread runs on`
+                            : 'This computer: the agent here changes your files'
+                    }
+                    onClick={() => onPick('local')}
+                >
+                    <MachineIcon />
+                    {machine && (
+                        <>
+                            <span class="run-on-label">{machine}</span>
+                            <ChevronIcon />
+                        </>
+                    )}
+                </button>
+            </div>
+            {machineOpen && machines && <MachineMenu choices={machines} onPick={onMachine} />}
+        </span>
+    );
+}
+
+/** Under the comment box, for Tencil Cloud: what is in the way, while something is. */
+function CloudHint() {
+    const side = cloudSide.value;
+    if (!side) return null;
+    if (side.state === 'setup') {
+        return (
+            <p class="hint hint-row">
+                Finish setting up Tencil Cloud in the Tencil window.
+                <button
+                    type="button"
+                    class="hint-action"
+                    onClick={() => postRelay('up', { kind: 'window' })}
+                >
+                    Open
+                </button>
+            </p>
+        );
+    }
+    if (side.state === 'closed') {
+        return (
+            <p class="hint hint-row">
+                Can't reach Tencil Cloud. Retrying…
+                <button type="button" class="hint-action" onClick={openCloudSide}>
+                    Retry
+                </button>
+            </p>
+        );
+    }
+    // Anything else in the way is said in the comment box itself, and where the change goes
+    // in its header.
+    return null;
 }
 
 const SIDE_WORDS = { top: 'above', right: 'right', bottom: 'below', left: 'left' };
@@ -487,7 +658,7 @@ function MachineMenu({
     onPick: (machine: string | null) => void;
 }) {
     return (
-        <div class="target-menu" role="listbox">
+        <div class="target-menu menu-float" role="listbox">
             {choices.machines.map(machine => {
                 const isDefault = machine.id === choices.fallback?.id;
                 const selected = isDefault
