@@ -625,10 +625,11 @@ kbd {
 .message-edit .hint { margin: 6px 4px 0; color: var(--n-600); }
 /* Where a comment was right-clicked: Edit and Delete. */
 .target-menu.comment-menu {
-  position: fixed; z-index: 2; width: 132px; overflow: visible;
+  position: fixed; z-index: 2; width: 96px; padding: 3px; border-radius: 9px; overflow: visible;
   box-shadow: var(--shadow), 0 0 0 1px var(--n-200); transform-origin: top left;
 }
-.comment-menu .target-option { cursor: pointer; outline: none; }
+.comment-menu .target-option { gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: pointer; outline: none; }
+.comment-menu .target-option-icon svg { width: 13px; height: 13px; }
 .comment-menu .target-option:hover, .comment-menu .target-option:focus-visible { background: var(--n-100); }
 .comment-menu .comment-menu-delete, .comment-menu .comment-menu-delete .target-option-icon { color: var(--error); }
 .mention { font-weight: 500; color: var(--primary); }
