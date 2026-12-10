@@ -266,6 +266,60 @@ test('cancels comment mode with Escape without touching the page', async ({ page
     await expect(overlay(page).locator('.tool-active')).toHaveCount(0);
 });
 
+test('types in a thread on a page whose own shortcut takes the letter', async ({ page }) => {
+    // A shortcut of the page's own, as a review toolbar has: C does something, unless a
+    // field has the focus. The overlay's field is in a shadow root, where the page sees
+    // only the overlay itself.
+    const shortcut = (target: 'window' | 'document') => {
+        const taken = { count: 0 };
+        Object.assign(window, { __shortcut: taken });
+        (target === 'window' ? window : document).addEventListener(
+            'keydown',
+            event => {
+                const on = event.target;
+                if (!(event instanceof KeyboardEvent) || event.key !== 'c') return;
+                if (on instanceof Element && on.closest('input, textarea')) return;
+                taken.count++;
+                event.preventDefault();
+            },
+            true,
+        );
+    };
+    const taken = () =>
+        page.evaluate(() => (window as unknown as { __shortcut: { count: number } }).__shortcut);
+    const thread = overlay(page).locator('.thread');
+    const reply = thread.locator('textarea');
+    const typeReply = async () => {
+        await overlay(page).locator('.pin .pin-body').first().click();
+        await reply.click();
+        await page.keyboard.type('cab c');
+        await expect(reply).toHaveValue('cab c');
+        // The overlay's own keys still work from there.
+        await page.keyboard.press('Shift+Enter');
+        await expect(reply).toHaveValue('cab c\n');
+        await page.keyboard.press('Escape');
+        await expect(thread).toHaveCount(0);
+    };
+
+    // Added once the overlay is there: the page never hears the key.
+    await openPlayground(page);
+    await page.evaluate(shortcut, 'document' as const);
+    await typeReply();
+    expect(await taken()).toEqual({ count: 0 });
+    // Outside the overlay the shortcut is the page's as ever.
+    await page.keyboard.press('Escape');
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('c');
+    expect(await taken()).toEqual({ count: 1 });
+    await page.keyboard.press('Escape');
+
+    // On `window` from before the overlay loaded, as when the extension adds it to a
+    // page: that one hears the key first and cancels it. The letter is typed all the same.
+    await page.addInitScript(shortcut, 'window' as const);
+    await openPlayground(page);
+    await typeReply();
+});
+
 test('comments on a disabled button, which gets no click', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');
