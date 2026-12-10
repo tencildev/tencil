@@ -619,6 +619,18 @@ kbd {
     color-mix(in oklab, var(--accent), transparent 40%) 40deg, transparent 120deg 300deg, var(--accent) 360deg);
   filter: blur(8px); opacity: 0.45;
 }
+.message-comment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.message-edited { margin-left: 8px; color: var(--n-500); font-size: 11px; }
+.message-edit { align-self: stretch; }
+.message-edit .hint { margin: 6px 4px 0; color: var(--n-600); }
+/* Where a comment was right-clicked: Edit and Delete. */
+.target-menu.comment-menu {
+  position: fixed; z-index: 2; width: 132px; overflow: visible;
+  box-shadow: var(--shadow), 0 0 0 1px var(--n-200); transform-origin: top left;
+}
+.comment-menu .target-option { cursor: pointer; outline: none; }
+.comment-menu .target-option:hover, .comment-menu .target-option:focus-visible { background: var(--n-100); }
+.comment-menu .comment-menu-delete, .comment-menu .comment-menu-delete .target-option-icon { color: var(--error); }
 .mention { font-weight: 500; color: var(--primary); }
 .mention-agent { background: var(--accent-soft); border-radius: 5px; padding: 0 3px; }
 

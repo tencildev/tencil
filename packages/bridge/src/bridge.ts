@@ -13,6 +13,7 @@ import {
     type ProviderMachines,
     type ProviderMessage,
     type ServerMessage,
+    samePerson,
     type Thread,
     type ThreadMessage,
     type ThreadStep,
@@ -72,6 +73,7 @@ const LOCAL_PREFIX = 'local:';
 const COMMENT_PREFIX = 'comment:';
 /** Most screenshots a pin holds for its handoff to the agent. */
 const MAX_HELD_ATTACHMENTS = 4;
+const NOT_YOUR_COMMENT = 'You can only change your own comments';
 const READ_ONLY_HANDOFF =
     'Only people with write access to the repository can hand work to the agent';
 /** Tencil's own note that the thread moved to another model; no provider sends these. */
@@ -261,6 +263,12 @@ export class Bridge {
                 case 'thread.reply':
                     await this.#reply(client, message);
                     return;
+                case 'comment.edit':
+                    this.#editComment(client, message);
+                    return;
+                case 'comment.delete':
+                    await this.#deleteComment(client, message);
+                    return;
                 case 'thread.interrupt': {
                     const thread = this.#require(message.threadId);
                     if (thread.provider.threadId) {
@@ -282,25 +290,9 @@ export class Bridge {
                     client.send({ type: 'image', id: message.id, ...(dataUrl && { dataUrl }) });
                     return;
                 }
-                case 'thread.delete': {
-                    const thread = this.#options.store.get(message.threadId);
-                    this.#draftAttachments.delete(message.threadId);
-                    if (this.#options.store.delete(message.threadId)) {
-                        this.#broadcast({ type: 'thread.removed', threadId: message.threadId });
-                        if (thread) this.#dropImages(thread);
-                    }
-                    if (!thread?.provider.threadId) return;
-                    // Deleting the last open pin is done with the thread, as resolving it is.
-                    if (
-                        !thread.resolved &&
-                        this.#options.providers.has(thread.provider.id) &&
-                        this.#archived(thread.provider)
-                    ) {
-                        await this.#archive(thread);
-                    }
-                    this.#release(thread.provider.id, thread.provider.threadId);
+                case 'thread.delete':
+                    await this.#delete(message.threadId);
                     return;
-                }
                 case 'update.start':
                     throw new Error("Tencil can't update itself here");
                 case 'preferences.update':
@@ -688,6 +680,57 @@ export class Bridge {
                 commentMessage(message.text, new Date().toISOString(), authorOf(client)),
             ],
         }));
+    }
+
+    #editComment(
+        client: BridgeClient,
+        { threadId, commentId, text }: Extract<ClientMessage, { type: 'comment.edit' }>,
+    ): void {
+        const thread = this.#require(threadId);
+        if (ownComment(client, thread, commentId) === undefined) throw new Error(NOT_YOUR_COMMENT);
+        // Handing over starts the agent: a reply that replaces the comment does that.
+        if (mentionsAgent(text)) throw new Error('Reply with @tencil to hand this to the agent');
+        this.#update(threadId, current =>
+            retitled(current, {
+                ...current,
+                messages: current.messages.map(message =>
+                    message.id === commentId && message.text !== text
+                        ? { ...message, text, edited: true }
+                        : message,
+                ),
+            }),
+        );
+    }
+
+    async #deleteComment(
+        client: BridgeClient,
+        { threadId, commentId }: Extract<ClientMessage, { type: 'comment.delete' }>,
+    ): Promise<void> {
+        const thread = this.#require(threadId);
+        if (ownComment(client, thread, commentId) === undefined) throw new Error(NOT_YOUR_COMMENT);
+        // A pin without a word on it says nothing to anyone.
+        if (thread.messages.length === 1) return this.#delete(threadId);
+        this.#update(threadId, current => retitled(current, withoutMessage(current, commentId)));
+    }
+
+    /** Remove a pin; its agent thread is put away once no pin needs it. */
+    async #delete(threadId: string): Promise<void> {
+        const thread = this.#options.store.get(threadId);
+        this.#draftAttachments.delete(threadId);
+        if (this.#options.store.delete(threadId)) {
+            this.#broadcast({ type: 'thread.removed', threadId });
+            if (thread) this.#dropImages(thread);
+        }
+        if (!thread?.provider.threadId) return;
+        // Deleting the last open pin is done with the thread, as resolving it is.
+        if (
+            !thread.resolved &&
+            this.#options.providers.has(thread.provider.id) &&
+            this.#archived(thread.provider)
+        ) {
+            await this.#archive(thread);
+        }
+        this.#release(thread.provider.id, thread.provider.threadId);
     }
 
     /** Hand a discussion to the agent: a new provider thread with what the team said. */
@@ -1109,13 +1152,14 @@ function authorOf(client: BridgeClient): MessageAuthor | undefined {
     const { viewer } = client;
     if (!viewer) return undefined;
     return {
+        ...(viewer.id && { id: viewer.id }),
         name: viewer.name,
         ...(viewer.login && { login: viewer.login }),
         ...(viewer.avatarUrl && { avatarUrl: viewer.avatarUrl }),
     };
 }
 
-/** The comment a hand-off replaces: one of the sender's own, so nobody removes another's words. */
+/** A comment by its id, if it's the sender's own: nobody changes or removes another's words. */
 function ownComment(
     client: BridgeClient,
     thread: Thread,
@@ -1124,11 +1168,18 @@ function ownComment(
     const comment = thread.messages.find(m => m.id === id && m.role === 'comment');
     const author = authorOf(client);
     if (!comment?.author || !author) return undefined;
-    const own =
-        comment.author.login && author.login
-            ? comment.author.login === author.login
-            : comment.author.name === author.name;
-    return own ? comment.id : undefined;
+    return samePerson(comment.author, author) ? comment.id : undefined;
+}
+
+/** With the title of its first message, where a comment that gave it one changed or went. */
+function retitled(before: Thread, after: Thread): Thread {
+    const [was] = before.messages;
+    const [first] = after.messages;
+    if (!after.context || was?.role !== 'comment' || !first) return after;
+    if (first.id === was.id && first.text === was.text) return after;
+    // The answer to a comment that is gone is no title; the next thing a person said is.
+    const said = after.messages.find(m => m.role === 'comment' || m.role === 'user');
+    return said ? { ...after, title: titleFor(said.text, after.context) } : after;
 }
 
 function withoutMessage(thread: Thread, id: string | undefined): Thread {

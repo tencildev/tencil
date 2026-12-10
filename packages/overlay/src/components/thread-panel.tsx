@@ -1,4 +1,5 @@
 import type { Delivery, MessageImage, Thread, ThreadMessage } from '@tencildev/protocol';
+import { mentionsAgent, samePerson } from '@tencildev/protocol/mentions';
 import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pinBlocked } from '../lib/cloud-auth.ts';
@@ -13,7 +14,6 @@ import {
     isOwn,
     mentionParts,
     mentionTitle,
-    samePerson,
 } from '../lib/comments.ts';
 import {
     bridgeState,
@@ -43,6 +43,7 @@ import {
 } from '../lib/state.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
+import { CommentMenu, type CommentMenuAt } from './comment-menu.tsx';
 import {
     CheckIcon,
     CloseIcon,
@@ -117,6 +118,9 @@ export function ThreadPanel() {
 /** The messages, what the agent is doing, and the reply box with its model. */
 function Conversation({ thread }: { thread: Thread }) {
     const [menu, setMenu] = useState(false);
+    /** The comment that was right-clicked, and the one being rewritten. */
+    const [commentMenu, setCommentMenu] = useState<CommentMenuAt | null>(null);
+    const [editing, setEditing] = useState<string | null>(null);
     const providerThreadId = thread.provider.threadId;
     const connected = bridgeState.value === 'open';
     // Tencil Cloud's pin on a page with a daemon: it runs on a model of Tencil Cloud's own.
@@ -135,9 +139,28 @@ function Conversation({ thread }: { thread: Thread }) {
     const canReply = scope.on || providerThreadId !== undefined;
     return (
         <>
-            <Messages thread={thread} scope={scope} />
+            <Messages
+                thread={thread}
+                scope={scope}
+                editing={editing}
+                onEditEnd={() => setEditing(null)}
+                onMenu={blocked === null ? setCommentMenu : undefined}
+            />
+            {commentMenu && (
+                <CommentMenu
+                    at={commentMenu}
+                    onEdit={() => setEditing(commentMenu.id)}
+                    onDelete={() => {
+                        const commentId = commentMenu.id;
+                        // The last message takes its pin along.
+                        if (thread.messages.length === 1) openThreadId.value = null;
+                        send({ type: 'comment.delete', threadId: thread.id, commentId });
+                    }}
+                    onClose={() => setCommentMenu(null)}
+                />
+            )}
             <RunStatus thread={thread} />
-            {blocked === null && <HandOffSuggestion thread={thread} scope={scope} />}
+            {blocked === null && !editing && <HandOffSuggestion thread={thread} scope={scope} />}
             {menu && models && (
                 <ModelMenu
                     choices={models}
@@ -384,7 +407,19 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     );
 }
 
-function Messages({ thread, scope }: { thread: Thread; scope: CommentScope }) {
+function Messages({
+    thread,
+    scope,
+    editing,
+    onEditEnd,
+    onMenu,
+}: {
+    thread: Thread;
+    scope: CommentScope;
+    editing: string | null;
+    onEditEnd: () => void;
+    onMenu?: (at: CommentMenuAt) => void;
+}) {
     const ref = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     /** Follow new output until the user scrolls up to read. */
@@ -430,6 +465,10 @@ function Messages({ thread, scope }: { thread: Thread; scope: CommentScope }) {
                     message.role === 'user' || message.role === 'comment' ? (
                         <Fragment key={message.id}>
                             <PersonMessage
+                                threadId={thread.id}
+                                editing={message.id === editing}
+                                onEditEnd={onEditEnd}
+                                onMenu={onMenu}
                                 scope={scope}
                                 message={message}
                                 // One name over consecutive messages by the same person, and
@@ -463,26 +502,52 @@ function Messages({ thread, scope }: { thread: Thread; scope: CommentScope }) {
  * a neutral one), under their name when known. The viewer's own are on the right.
  */
 function PersonMessage({
+    threadId,
     scope,
     message,
     showAuthor,
     working = false,
+    editing,
+    onEditEnd,
+    onMenu,
 }: {
+    threadId: string;
+    editing: boolean;
+    onEditEnd: () => void;
+    /** Where the viewer's own comments can be edited and deleted. */
+    onMenu?: (at: CommentMenuAt) => void;
     scope: CommentScope;
     message: ThreadMessage;
     showAuthor: boolean;
     working?: boolean;
 }) {
     const { author } = message;
-    const bubble = (
-        <div class={`message message-${message.role}${working ? ' message-working' : ''}`}>
-            <MessageText text={message.text} scope={scope} />
-        </div>
-    );
+    const own = isOwn(message, scope);
+    // What went to the agent stays as it read it.
+    const changeable = onMenu && scope.on && own && message.role === 'comment';
+    const bubble =
+        editing && changeable ? (
+            <EditComment threadId={threadId} scope={scope} comment={message} onDone={onEditEnd} />
+        ) : (
+            <div
+                class={`message message-${message.role}${working ? ' message-working' : ''}`}
+                {...(changeable && {
+                    tabIndex: 0,
+                    title: 'Right-click to edit or delete',
+                    onContextMenu: (event: MouseEvent) => {
+                        event.preventDefault();
+                        onMenu({ id: message.id, x: event.clientX, y: event.clientY });
+                    },
+                })}
+            >
+                <MessageText text={message.text} scope={scope} />
+                {message.edited && <span class="message-edited">edited</span>}
+            </div>
+        );
     if (!author) return bubble;
     return (
         <div
-            class={`message-group${isOwn(message, scope) ? ' message-group-own' : ''}${showAuthor ? '' : ' message-group-continued'}`}
+            class={`message-group${own ? ' message-group-own' : ''}${showAuthor ? '' : ' message-group-continued'}`}
         >
             {showAuthor && (
                 <div class="message-author">
@@ -491,6 +556,43 @@ function PersonMessage({
                 </div>
             )}
             {bubble}
+        </div>
+    );
+}
+
+/** Rewriting a comment in its own place: Enter saves, Escape leaves it as it was. */
+function EditComment({
+    threadId,
+    scope,
+    comment,
+    onDone,
+}: {
+    threadId: string;
+    scope: CommentScope;
+    comment: ThreadMessage;
+    onDone: () => void;
+}) {
+    return (
+        <div class="message-edit">
+            <PromptInput
+                autoFocus
+                initialText={comment.text}
+                placeholder="Edit your comment"
+                scope={scope}
+                onSubmit={text => {
+                    if (text !== comment.text) {
+                        send(
+                            // Tagging the agent hands the comment over, as "Yes" does.
+                            mentionsAgent(text)
+                                ? { type: 'thread.reply', threadId, text, replaces: comment.id }
+                                : { type: 'comment.edit', threadId, commentId: comment.id, text },
+                        );
+                    }
+                    onDone();
+                }}
+                onCancel={onDone}
+            />
+            <p class="hint">Enter to save, Esc to cancel</p>
         </div>
     );
 }

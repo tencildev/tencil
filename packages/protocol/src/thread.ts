@@ -44,6 +44,8 @@ export type MessageImage = z.infer<typeof MessageImage>;
 
 /** Who wrote a message, when the host knows (Tencil Cloud's signed-in viewer). */
 export const MessageAuthor = z.object({
+    /** The viewer's id at the host. */
+    id: z.string().optional(),
     name: z.string(),
     /** GitHub login. */
     login: z.string().optional(),
@@ -61,6 +63,8 @@ export const ThreadMessage = z.object({
     streaming: z.boolean().default(false),
     createdAt: z.string(),
     author: MessageAuthor.optional(),
+    /** Its author changed the text after sending it. */
+    edited: z.boolean().optional(),
 });
 export type ThreadMessage = z.infer<typeof ThreadMessage>;
 

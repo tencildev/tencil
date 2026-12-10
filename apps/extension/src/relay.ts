@@ -34,6 +34,8 @@ const PASSED: ReadonlySet<string> = new Set<ClientMessage['type']>([
     'drafts.send',
     'thread.open',
     'thread.reply',
+    'comment.edit',
+    'comment.delete',
     'thread.interrupt',
     'thread.resolve',
     'thread.delete',

@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
-import type { Member, MessageAuthor, Thread, ThreadMessage, Viewer } from '@tencildev/protocol';
-import { AGENT_HANDLE, mentionsOf } from '@tencildev/protocol/mentions';
+import type { Member, Thread, ThreadMessage, Viewer } from '@tencildev/protocol';
+import { AGENT_HANDLE, mentionsOf, samePerson } from '@tencildev/protocol/mentions';
 
 /** Pins are conversations among people (Tencil Cloud's `ready.comments`). */
 export const commentsOn = signal(false);
@@ -111,13 +111,6 @@ export function mentionTitle(mention: string, kind: 'agent' | 'member', people: 
 /** Whether the viewer wrote this message: theirs are on the right, everyone else's on the left. */
 export function isOwn(message: ThreadMessage, { viewer }: Pick<CommentScope, 'viewer'>): boolean {
     return Boolean(viewer && message.author && samePerson(message.author, viewer));
-}
-
-type Person = Pick<MessageAuthor, 'name' | 'login'>;
-
-/** By GitHub login where both have one: names aren't unique. */
-export function samePerson(a: Person, b: Person): boolean {
-    return a.login && b.login ? a.login === b.login : a.name === b.name;
 }
 
 /**

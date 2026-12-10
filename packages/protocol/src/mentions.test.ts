@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_HANDLE, mentionsAgent, mentionsOf } from './mentions.ts';
+import { AGENT_HANDLE, mentionsAgent, mentionsOf, samePerson } from './mentions.ts';
 
 describe('mentionsOf', () => {
     it('finds handles, lowercased, each once', () => {
@@ -34,5 +34,18 @@ describe('mentionsAgent', () => {
         expect(mentionsAgent('ask @tencil-bot')).toBe(false);
         expect(mentionsAgent('team@tencil.dev')).toBe(false);
         expect(mentionsAgent('tencil, please')).toBe(false);
+    });
+});
+
+describe('samePerson', () => {
+    it('goes by id, then GitHub login, then name', () => {
+        expect(samePerson({ id: '1', name: 'Ada' }, { id: '1', name: 'Countess' })).toBe(true);
+        expect(samePerson({ id: '1', name: 'Ada' }, { id: '2', name: 'Ada' })).toBe(false);
+        expect(samePerson({ name: 'A', login: 'ada' }, { id: '1', name: 'B', login: 'ada' })).toBe(
+            true,
+        );
+        expect(samePerson({ name: 'Ada', login: 'ada' }, { name: 'Ada' })).toBe(false);
+        expect(samePerson({ id: '1', name: 'Ada' }, { name: 'Ada' })).toBe(false);
+        expect(samePerson({ name: 'Ada' }, { name: 'Ada' })).toBe(true);
     });
 });

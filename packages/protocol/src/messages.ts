@@ -37,6 +37,8 @@ export interface CloudSignIn {
 
 /** Who is signed in to Tencil Cloud, and what they may do on this project. */
 export interface Viewer {
+    /** Their id at the host: what tells people apart, where it gives one. */
+    id?: string;
     name: string;
     /** GitHub login. */
     login?: string;
@@ -198,6 +200,19 @@ export const ClientMessage = z.discriminatedUnion('type', [
         attachments: z.array(ImageAttachment).max(4).default([]),
         /** With `@tencil`: the sender's own comment this takes the place of. */
         replaces: z.string().optional(),
+    }),
+    /** Rewrite a comment of the sender's own. A hand-off to the agent can't be: it has read it. */
+    z.object({
+        type: z.literal('comment.edit'),
+        threadId: z.string(),
+        commentId: z.string(),
+        text: z.string().min(1),
+    }),
+    /** Delete a comment of the sender's own; a pin's only message takes the pin along. */
+    z.object({
+        type: z.literal('comment.delete'),
+        threadId: z.string(),
+        commentId: z.string(),
     }),
     z.object({ type: z.literal('thread.interrupt'), threadId: z.string() }),
     /** The bytes of an image a message refers to (`MessageImage`). */

@@ -142,10 +142,10 @@ describe('isOwn', () => {
             { viewer: { name: 'Ada', login: 'ada', access: 'write' } },
         );
 
-    it('goes by the login, and by the name for who has none', () => {
+    it('goes by the login: anyone can pick a name', () => {
         expect(own({ name: 'Countess', login: 'ada' })).toBe(true);
         expect(own({ name: 'Ada', login: 'other-ada' })).toBe(false);
-        expect(own({ name: 'Ada' })).toBe(true);
+        expect(own({ name: 'Ada' })).toBe(false);
         expect(own({ name: 'Grace' })).toBe(false);
     });
 

@@ -129,6 +129,84 @@ describe('comments', () => {
         expect(provider.sent.at(-1)!.text).toBe('@tencil Bigger');
     });
 
+    it('lets people edit their own comments, and says so', async () => {
+        const { bridge, client, store } = setup();
+        const connection = client(ada);
+        await pin(bridge, connection, 'Make it rde');
+        const { id } = store.get('pin1')!.messages[0]!;
+        const edit = (text: string) =>
+            bridge.handle(connection, {
+                type: 'comment.edit',
+                threadId: 'pin1',
+                commentId: id,
+                text,
+            });
+        await edit('Make it rde');
+        expect(store.get('pin1')!.messages[0]).not.toHaveProperty('edited');
+        await edit('Make it red');
+        expect(store.get('pin1')).toMatchObject({
+            title: '<h1>: Make it red',
+            messages: [{ id, text: 'Make it red', edited: true }],
+        });
+        // Handing over is a reply's to do.
+        await edit('@tencil Make it red');
+        expect(store.get('pin1')!.messages[0]!.text).toBe('Make it red');
+    });
+
+    it('lets people delete their own comments, and the pin with the last one', async () => {
+        const { bridge, client, store, received } = setup();
+        const connection = client(ada);
+        await pin(bridge, connection, 'First');
+        await bridge.handle(connection, { type: 'thread.reply', threadId: 'pin1', text: 'Second' });
+        const remove = (commentId: string) =>
+            bridge.handle(connection, { type: 'comment.delete', threadId: 'pin1', commentId });
+        const [first, second] = store.get('pin1')!.messages;
+        await remove(first!.id);
+        expect(store.get('pin1')).toMatchObject({
+            title: '<h1>: Second',
+            messages: [{ text: 'Second' }],
+        });
+        await remove(second!.id);
+        expect(store.get('pin1')).toBeUndefined();
+        expect(received).toContainEqual({ type: 'thread.removed', threadId: 'pin1' });
+    });
+
+    it("leaves alone what isn't theirs, or is the agent's to have read", async () => {
+        const { bridge, client, store, received } = setup();
+        const connection = client(ada);
+        await pin(bridge, connection, 'Make it red');
+        const { id } = store.get('pin1')!.messages[0]!;
+        // The same name is not the same person.
+        const otherAda = client({ name: 'Ada', access: 'write' });
+        for (const other of [client(bob), otherAda]) {
+            await bridge.handle(other, { type: 'comment.delete', threadId: 'pin1', commentId: id });
+            await bridge.handle(other, {
+                type: 'comment.edit',
+                threadId: 'pin1',
+                commentId: id,
+                text: 'No',
+            });
+        }
+        await bridge.handle(connection, {
+            type: 'thread.reply',
+            threadId: 'pin1',
+            text: '@tencil do it',
+        });
+        const ask = store.get('pin1')!.messages.find(m => m.role === 'user')!;
+        await bridge.handle(connection, {
+            type: 'comment.delete',
+            threadId: 'pin1',
+            commentId: ask.id,
+        });
+        expect(store.get('pin1')!.messages.map(m => m.text)).toEqual([
+            'Make it red',
+            '@tencil do it',
+        ]);
+        expect(
+            received.filter(m => m.type === 'error' && /your own comments/.test(m.message)),
+        ).toHaveLength(5);
+    });
+
     it("never replaces someone else's comment", async () => {
         const { bridge, client, store } = setup();
         await pin(bridge, client(ada), 'Make it red');
