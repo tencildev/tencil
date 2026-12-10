@@ -110,6 +110,9 @@ export const NO_GESTURE =
 export const NOT_SENT =
     "Tencil Cloud wasn't connected just now, so this comment was not sent. Send it again.";
 
+export const NOT_SENT_REFRESH =
+    'Tencil was updated, so this comment was not sent. Refresh this page and send it again.';
+
 /** What the popup shows. Titles and button labels are the popup's; the rest is decided here. */
 export type SetupView =
     /** `error`: why the sign-in failed, where Tencil Cloud said so. */
@@ -284,6 +287,27 @@ function isPicture(dataUrl: unknown): boolean {
     return (
         typeof dataUrl === 'string' && dataUrl.length <= MAX_PICTURE_CHARS && PICTURE.test(dataUrl)
     );
+}
+
+/** What a relay that lost its extension answers a comment that still came its way. */
+export function lostComment(message: RelayUp): RelayDown | undefined {
+    if (message.kind !== 'send' || typeof message.data !== 'string') return undefined;
+    let parsed: { type?: unknown; id?: unknown; threadId?: unknown } | null;
+    try {
+        parsed = JSON.parse(message.data) as typeof parsed;
+    } catch {
+        return undefined;
+    }
+    if (typeof parsed?.type !== 'string' || !STARTS_A_RUN.has(parsed.type)) return undefined;
+    const threadId = [parsed.id, parsed.threadId].find(
+        (id): id is string => typeof id === 'string',
+    );
+    const error: Failure = {
+        type: 'error',
+        message: NOT_SENT_REFRESH,
+        ...(threadId && { threadId }),
+    };
+    return { kind: 'message', data: JSON.stringify(error) };
 }
 
 export function createRelay(host: RelayHost): Relay {

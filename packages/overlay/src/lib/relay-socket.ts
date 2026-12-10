@@ -30,6 +30,10 @@ export class RelaySocket extends EventTarget {
                 this.readyState = CLOSED;
                 this.dispatchEvent(new Event('close'));
                 return;
+            case 'gone':
+                this.readyState = CLOSED;
+                this.dispatchEvent(new Event('gone'));
+                return;
             case 'setup':
                 this.dispatchEvent(new MessageEvent('setup', { data: message.pending === true }));
                 return;

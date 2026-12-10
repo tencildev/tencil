@@ -1041,6 +1041,27 @@ describe('Tencil Cloud next to the daemon', () => {
         expect(cloudSide.value?.link).toEqual({ repo: 'acme/site', branch: 'main' });
     });
 
+    it('asks for a refresh, and nothing else, once the extension was updated', () => {
+        vi.useFakeTimers();
+        connect('http://localhost:4747');
+        setRunOn('cloud');
+        site.down({ kind: 'open' });
+        site.server({ ...ready, threads: [] });
+        site.down({ kind: 'close', code: 1000 });
+        site.down({ kind: 'gone' });
+        expect(cloudSide.value?.state).toBe('gone');
+        expect(cloudBlocked.value).toContain('Refresh this page');
+
+        const asked = site.kinds().length;
+        vi.advanceTimersByTime(60_000);
+        expect(site.kinds()).toHaveLength(asked);
+
+        // The toolbar button brought the new relay.
+        site.down({ kind: 'open' });
+        site.server({ ...ready, threads: [] });
+        expect(cloudSide.value?.state).toBe('open');
+    });
+
     it('says why a comment can not go to Tencil Cloud', () => {
         connect('http://localhost:4747');
         setRunOn('cloud');
