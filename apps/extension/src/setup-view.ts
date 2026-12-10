@@ -71,6 +71,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .secondary:disabled { opacity: 0.5; }
 .link { align-self: flex-start; padding: 0; color: var(--accent-text); font-size: 12px; text-align: left; }
 .link:hover { text-decoration: underline; }
+/* The other way to use Tencil, under the one this popup is for. */
+.or { display: grid; gap: 4px; margin-top: 2px; padding-top: 12px; border-top: 1px solid var(--line); }
+.command {
+  margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--hover);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere; user-select: all;
+}
 .search {
   width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; outline: none;
   background: var(--surface); box-shadow: 0 0 0 1px var(--line);
@@ -162,7 +169,15 @@ export type PopupAction =
     | { kind: 'sign-out' }
     /** The sign-in this popup asked for never got an answer: the service worker was stopped. */
     | { kind: 'sign-in-lost' }
+    /** "Use this computer instead": the daemon's overlay, where a daemon runs. */
+    | { kind: 'local' }
     | { kind: 'off' };
+
+/**
+ * What came of "Use this computer instead". `no-daemon`: Tencil does not run on this
+ * computer. `failed`: it runs, and its overlay could not go into the page.
+ */
+export type LocalAnswer = 'ok' | 'no-daemon' | 'failed';
 
 /** The tab this popup belongs to, as the service worker knows it: never as a page says. */
 export interface Site {
@@ -170,10 +185,18 @@ export interface Site {
     origin: string;
     /** `shop.example` */
     host: string;
+    /** The daemon's overlay is on this page already: Tencil Cloud is its switch away. */
+    beside: boolean;
 }
 
-/** `connecting`: the popup's own, while the tab's relay has nothing to show yet. */
-export type PopupView = SetupView | { step: 'connecting' };
+/**
+ * The popup's own, which no relay asks for. `connecting`: the tab's relay has nothing to
+ * show yet. `local`: the user would rather use Tencil on this computer.
+ */
+export type PopupView =
+    | SetupView
+    | { step: 'connecting' }
+    | { step: 'local'; state: 'checking' | Exclude<LocalAnswer, 'ok'> };
 
 export interface Setup {
     show(view: PopupView): void;
@@ -183,6 +206,8 @@ export function createSetup(
     parent: HTMLElement,
     site: Site,
     act: (action: PopupAction) => void,
+    /** Moves this tab to Tencil on this computer, if it runs there. */
+    useLocal: () => Promise<LocalAnswer>,
 ): Setup {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(styles);
@@ -273,12 +298,66 @@ export function createSetup(
         return node;
     }
 
+    /** What the relay wants shown, kept while the popup shows something of its own. */
+    let latest: PopupView = { step: 'connecting' };
+    /** The user asked for this computer: shown until they go back, whatever the relay says. */
+    let local: Extract<PopupView, { step: 'local' }> | undefined;
+
+    async function tryLocal(): Promise<void> {
+        local = { step: 'local', state: 'checking' };
+        draw(local);
+        const answer = await useLocal();
+        // It worked: the service worker closes this popup, and the daemon's overlay is on.
+        if (answer === 'ok' || !local) return;
+        local = { step: 'local', state: answer };
+        draw(local);
+    }
+
     function content(view: PopupView): Children {
         switch (view.step) {
             case 'connecting':
                 return [
                     el('p', 'text waiting', el('span', 'spinner'), 'Connecting to Tencil Cloud…'),
                 ];
+            case 'local': {
+                if (view.state === 'checking') {
+                    return [
+                        el(
+                            'p',
+                            'text waiting',
+                            el('span', 'spinner'),
+                            'Looking for Tencil on this computer…',
+                        ),
+                    ];
+                }
+                const back = button('secondary', 'Back', () => {
+                    local = undefined;
+                    draw(latest);
+                });
+                const again = button('primary', 'Try again', () => void tryLocal());
+                if (view.state === 'failed') {
+                    return [
+                        el('h1', 'title', 'Tencil could not load into this page'),
+                        el(
+                            'p',
+                            'text',
+                            'Tencil runs on this computer, but this page did not take it. Reload the page and click the Tencil button again.',
+                        ),
+                        el('div', 'actions', again, back),
+                    ];
+                }
+                return [
+                    el('h1', 'title', "Tencil isn't running on this computer"),
+                    el('p', 'text', "Start it in your project's folder, then try again:"),
+                    el('pre', 'command', 'npx tencil'),
+                    el(
+                        'p',
+                        'muted',
+                        'The first time, it sets up this computer. Changes then go to the files here, with your own coding agent.',
+                    ),
+                    el('div', 'actions', again, back),
+                ];
+            }
             case 'sign-in': {
                 const signIn = button('primary', 'Sign in with GitHub', () =>
                     act({ kind: 'sign-in' }),
@@ -294,6 +373,20 @@ export function createSetup(
                     el('h1', 'title', 'Sign in to Tencil Cloud'),
                     el('p', view.state === 'failed' ? 'error' : 'text', text),
                     view.state !== 'waiting' && signIn,
+                    // The other choice, for whoever has the code on this computer. Beside
+                    // a daemon it is on already.
+                    view.state !== 'waiting' &&
+                        !site.beside &&
+                        el(
+                            'div',
+                            'or',
+                            el(
+                                'p',
+                                'muted',
+                                'Or change the files on this computer, with your own coding agent.',
+                            ),
+                            button('link', 'Use this computer instead', () => void tryLocal()),
+                        ),
                 ];
             }
             case 'repository': {
@@ -475,16 +568,21 @@ export function createSetup(
 
     let step: PopupView['step'] | undefined;
 
+    function draw(view: PopupView): void {
+        const searching = document.activeElement instanceof HTMLInputElement;
+        body.replaceChildren(
+            ...content(view).filter(child => child !== false && child !== undefined),
+        );
+        if (searching) body.querySelector('input')?.focus();
+        // A new step starts at its top, also where not all of it fits.
+        if (view.step !== step) body.scrollTop = 0;
+        step = view.step;
+    }
+
     return {
         show(view) {
-            const searching = document.activeElement instanceof HTMLInputElement;
-            body.replaceChildren(
-                ...content(view).filter(child => child !== false && child !== undefined),
-            );
-            if (searching) body.querySelector('input')?.focus();
-            // A new step starts at its top, also where not all of it fits.
-            if (view.step !== step) body.scrollTop = 0;
-            step = view.step;
+            latest = view;
+            if (!local) draw(view);
         },
     };
 }

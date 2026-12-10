@@ -44,7 +44,7 @@ const repository = realpathSync.native(fileURLToPath(new URL('../../..', import.
  * and pins in a folder that is thrown away and a fake T3 Code as its agent. It finds the
  * dev site's project from the port that site listens on, as on a developer's machine.
  */
-async function startDaemon(): Promise<{ close(): Promise<void> }> {
+export async function startDaemon(): Promise<{ close(): Promise<void> }> {
     const home = mkdtempSync(join(tmpdir(), 'tencil-extension-e2e-'));
     const t3 = await FakeT3Server.start({
         port: T3_PORT,
@@ -94,13 +94,14 @@ async function startDaemon(): Promise<{ close(): Promise<void> }> {
  * A Chromium with the built extension in it, a fake Tencil Cloud and a site without
  * Tencil. A developer's own daemon may run on this machine, and with it the extension
  * never gets to the cloud: this browser alone is told there is nothing on its port.
- * With `daemon` it is told that a daemon of these tests' own is there.
+ * With `daemon` it is told that a daemon of these tests' own is there. `later`: where that
+ * one will be, once the test starts it (`startDaemon`); until then nothing answers there.
  */
 export const test = base.extend<{
     cloud: FakeCloud;
     context: BrowserContext;
     worker: Worker;
-    daemon: boolean;
+    daemon: boolean | 'later';
 }>({
     daemon: [false, { option: true }],
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads the fixtures from the pattern.
@@ -120,7 +121,7 @@ export const test = base.extend<{
         await Promise.all([cloud.close(), ...sites.map(site => site.close())]);
     },
     context: async ({ cloud: _, daemon }, use) => {
-        const running = daemon ? await startDaemon() : undefined;
+        const running = daemon === true ? await startDaemon() : undefined;
         const context = await chromium.launchPersistentContext('', {
             // The headless shell doesn't load extensions; the full browser does.
             channel: 'chromium',
@@ -132,7 +133,7 @@ export const test = base.extend<{
                 `--load-extension=${EXTENSION}`,
                 // Nothing leaves this machine either: GitHub, where the install link goes.
                 `--host-resolver-rules=${[
-                    `MAP localhost:4747 127.0.0.1:${running ? DAEMON_PORT : 9}`,
+                    `MAP localhost:4747 127.0.0.1:${daemon ? DAEMON_PORT : 9}`,
                     `MAP ${DEPLOYED_HOST} 127.0.0.1`,
                     'MAP github.com 127.0.0.1:9',
                 ].join(', ')}`,

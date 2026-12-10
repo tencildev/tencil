@@ -1560,6 +1560,7 @@ describe('the popup', () => {
         chromeWorld.relay = () => ({ view: picker, seq: 2, setup: true });
         expect(await fromPopup({ type: 'setup.hello' })).toEqual({
             origin: LOCAL,
+            beside: true,
             view: picker,
             seq: 2,
             setup: true,
@@ -1762,6 +1763,7 @@ describe('what the popup asks', () => {
 
         expect(await fromPopup({ type: 'setup.hello' })).toEqual({
             origin: DEPLOYED,
+            beside: false,
             view: picker,
             seq: 4,
             setup: true,
@@ -1782,6 +1784,7 @@ describe('what the popup asks', () => {
 
         expect(await fromPopup({ type: 'setup.hello' })).toEqual({
             origin: DEPLOYED,
+            beside: false,
             view: account,
             seq: 6,
             setup: false,
@@ -1800,6 +1803,7 @@ describe('what the popup asks', () => {
 
         expect(await fromPopup({ type: 'setup.hello' })).toEqual({
             origin: DEPLOYED,
+            beside: false,
             view: null,
             seq: 0,
             setup: false,
@@ -1915,6 +1919,86 @@ describe('what the popup asks', () => {
         closedByUser();
         await ask({ type: 'cloud.view', view: picker, seq: 3, setup: true }, `${LOCAL}/`);
         expect(chromeWorld.open).toEqual([]);
+    });
+
+    it('says so when the user wants this computer and no daemon runs there', async () => {
+        await setUp();
+        chromeWorld.injected.length = 0;
+
+        expect(await fromPopup({ type: 'setup.act', action: { kind: 'local' } })).toEqual({
+            local: 'no-daemon',
+        });
+        // Tencil Cloud stays as it was: nothing came off the page, and the relay heard nothing.
+        expect(chromeWorld.injected).toEqual([]);
+        expect(told()).toEqual([]);
+        expect(tabs()[7]).toMatchObject({ mode: 'cloud', origin: DEPLOYED });
+        expect(chromeWorld.under[7]).toBe(`${SETUP}?tab=7`);
+    });
+
+    it('moves the tab to the daemon on this computer once one runs', async () => {
+        // The popup is open: the click that turned Tencil Cloud on opened it.
+        await setUp();
+        chromeWorld.injected.length = 0;
+        chromeWorld.toPopup.length = 0;
+        // The user started it meanwhile.
+        network(true);
+
+        expect(await fromPopup({ type: 'setup.act', action: { kind: 'local' } })).toEqual({
+            local: 'ok',
+        });
+        // Tencil Cloud's overlay comes off, and the page loads as a click with a daemon
+        // does it: the daemon's overlay, with Tencil Cloud a switch away.
+        expect(chromeWorld.injected).toEqual(['MAIN unload', ...BOTH]);
+        expect(told().slice(0, 1)).toEqual([{ type: 'relay.close' }]);
+        expect(tabs()[7]).toMatchObject({ mode: 'local', origin: DEPLOYED, side: true });
+        expect(chromeWorld.badge).toEqual({
+            text: 'ON',
+            color: '#1a1a1a',
+            title: 'Tencil is on for this site. Click to turn it off.',
+        });
+        // The popup closes, and the next click is the daemon's: it turns Tencil off.
+        expect(chromeWorld.toPopup).toEqual([{ closed: true }]);
+        expect(chromeWorld.under[7]).toBe('');
+    });
+
+    it('keeps a site on this computer for the daemon once it moved there', async () => {
+        network(false);
+        await boot();
+        await click(`${LOCAL}/`);
+        network(true);
+
+        expect(await fromPopup({ type: 'setup.act', action: { kind: 'local' } })).toEqual({
+            local: 'ok',
+        });
+        expect(chromeWorld.local.stored.enabledOrigins).toEqual([LOCAL]);
+    });
+
+    it('says so when the daemon runs and its overlay cannot go into the page', async () => {
+        await setUp();
+        network(true);
+        // Nobody clicked in this tab, and the access to its site is gone.
+        chromeWorld.needsAccess = `${DEPLOYED}/*`;
+
+        expect(await fromPopup({ type: 'setup.act', action: { kind: 'local' } })).toEqual({
+            local: 'failed',
+        });
+        // Nothing came off the page: Tencil Cloud is still on there.
+        expect(tabs()[7]).toMatchObject({ mode: 'cloud', origin: DEPLOYED });
+    });
+
+    it('has nothing to move beside a daemon: the page is on this computer already', async () => {
+        network(true);
+        await boot();
+        await click(`${LOCAL}/`);
+        chromeWorld.injected.length = 0;
+        chromeWorld.relay = () => ({ view: picker, seq: 1, setup: true });
+
+        expect(await fromPopup({ type: 'setup.hello' })).toMatchObject({ beside: true });
+        expect(await fromPopup({ type: 'setup.act', action: { kind: 'local' } })).toEqual({
+            local: 'ok',
+        });
+        expect(chromeWorld.injected).toEqual([]);
+        expect(tabs()[7]).toMatchObject({ mode: 'local', side: true });
     });
 
     it('tells the relay when the worker that held a sign-in is gone', async () => {

@@ -862,7 +862,7 @@ test("signs in, links and turns off in Chrome's own popup", async ({
     // As wide as it is made, and as tall as what is in it.
     const signIn = await real.size();
     expect(signIn.width).toBe(400);
-    expect(signIn.height).toBeLessThan(300);
+    expect(signIn.height).toBeLessThan(400);
     await real.screenshot(testInfo.outputPath('popup-sign-in-light.png'));
     await real.screenshot(testInfo.outputPath('popup-sign-in-dark.png'), 'dark');
 

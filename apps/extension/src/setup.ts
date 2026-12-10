@@ -1,5 +1,5 @@
 import type { Shown } from './content.ts';
-import { createSetup, type PopupAction, type Setup } from './setup-view.ts';
+import { createSetup, type LocalAnswer, type PopupAction, type Setup } from './setup-view.ts';
 
 /**
  * `setup.js`: the popup under the toolbar button, for one tab (`setup.html?tab=<id>`). The
@@ -11,8 +11,13 @@ import { createSetup, type PopupAction, type Setup } from './setup-view.ts';
 /** What the popup asks the service worker. */
 export type PopupRequest = { type: 'setup.hello' } | { type: 'setup.act'; action: PopupAction };
 
-/** `closed`: this popup has no tab to set up (anymore). */
-export type PopupHello = { closed: true } | ({ closed?: false; origin: string } & Shown);
+/**
+ * `closed`: this popup has no tab to set up (anymore). `beside`: the daemon's overlay is
+ * on the page, with Tencil Cloud as its switch.
+ */
+export type PopupHello =
+    | { closed: true }
+    | ({ closed?: false; origin: string; beside: boolean } & Shown);
 
 /** What the service worker sends the popup: what the relay shows now, or that the tab is gone. */
 export type PopupUpdate = Shown | { closed: true };
@@ -40,6 +45,14 @@ async function act(action: PopupAction): Promise<void> {
     if (action.kind === 'sign-in' && !answer) {
         await ask({ type: 'setup.act', action: { kind: 'sign-in-lost' } });
     }
+}
+
+/** "Use this computer instead": what the service worker made of it. */
+async function useLocal(): Promise<LocalAnswer> {
+    const answer = (await ask({ type: 'setup.act', action: { kind: 'local' } })) as
+        | { local?: LocalAnswer }
+        | undefined;
+    return answer?.local ?? 'failed';
 }
 
 let setup: Setup | undefined;
@@ -85,9 +98,12 @@ async function hello(): Promise<void> {
     if (!setup) {
         const host = new URL(answer.origin).host;
         document.title = `Tencil Cloud: ${host}`;
-        setup = createSetup(document.body, { origin: answer.origin, host }, action => {
-            void act(action);
-        });
+        setup = createSetup(
+            document.body,
+            { origin: answer.origin, host, beside: answer.beside },
+            action => void act(action),
+            useLocal,
+        );
     }
     const shown = early && early.seq > answer.seq ? early : answer;
     early = undefined;

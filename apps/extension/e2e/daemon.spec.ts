@@ -8,6 +8,9 @@ import {
     OPEN_SITE,
     popup,
     popups,
+    RealPopup,
+    realPopups,
+    startDaemon,
     test,
     untouched,
 } from './browser.ts';
@@ -224,4 +227,72 @@ test('gives a linked deployed site both, and starts it on Tencil Cloud', async (
     await pick(page, 'Storefront');
     await runOn(page, 'This computer').click();
     await expect(status).toHaveAttribute('aria-label', /Site not allowed yet/);
+});
+
+test.describe('with a daemon that is started later', () => {
+    test.use({ daemon: 'later' });
+
+    test('offers this computer in the popup, and moves there once the daemon runs', async ({
+        page,
+        worker,
+        context,
+    }, testInfo) => {
+        test.setTimeout(90_000);
+        await page.goto(DEV_SITE);
+        // No daemon yet: the click turns Tencil Cloud on, and its popup asks to sign in.
+        await clickTencil(worker, page);
+        const real = await RealPopup.find(context);
+        await expect.poll(() => real.text()).toContain('Sign in to Tencil Cloud');
+        expect(await real.text()).toContain(
+            'Or change the files on this computer, with your own coding agent.',
+        );
+        await real.screenshot(testInfo.outputPath('popup-choice-light.png'));
+        await real.screenshot(testInfo.outputPath('popup-choice-dark.png'), 'dark');
+
+        // Nothing runs on this computer: the popup says how to start it, and Tencil Cloud
+        // stays on meanwhile.
+        await real.press('Use this computer instead');
+        await expect.poll(() => real.text()).toContain("Tencil isn't running on this computer");
+        expect(await real.text()).toContain('npx tencil');
+        await real.screenshot(testInfo.outputPath('popup-local-light.png'));
+        await real.screenshot(testInfo.outputPath('popup-local-dark.png'), 'dark');
+        expect((await badge(worker, page)).title).toMatch(/^Tencil Cloud /);
+        await expect(overlay(page)).toHaveCount(1);
+
+        // Back is the sign-in again, and the choice with it.
+        await real.press('Back');
+        await expect.poll(() => real.text()).toContain('Sign in to Tencil Cloud');
+        await real.press('Use this computer instead');
+        await expect.poll(() => real.text()).toContain("Tencil isn't running on this computer");
+
+        const daemon = await startDaemon();
+        try {
+            await real.press('Try again');
+            // The daemon's overlay took the page, the popup closed, and the toolbar button
+            // is the daemon's: no popup waits under it, the next click turns Tencil off.
+            await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+            await expect.poll(() => realPopups(context)).toHaveLength(0);
+            await expect
+                .poll(async () => await badge(worker, page))
+                .toMatchObject({ text: 'ON', title: ON });
+            await expect
+                .poll(() =>
+                    worker.evaluate(async url => {
+                        const tabId = (await chrome.tabs.query({})).find(
+                            tab => tab.url === url,
+                        )?.id;
+                        return chrome.action.getPopup({ tabId });
+                    }, page.url()),
+                )
+                .toBe('');
+            await expect(overlay(page)).toHaveCount(1);
+
+            // Tencil Cloud is a switch away, and the comment box starts on this computer.
+            await pick(page);
+            await expect(runOn(page, 'This computer')).toHaveAttribute('aria-pressed', 'true');
+            await expect(runOn(page, 'Tencil Cloud')).toHaveAttribute('aria-pressed', 'false');
+        } finally {
+            await daemon.close();
+        }
+    });
 });

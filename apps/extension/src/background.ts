@@ -14,6 +14,7 @@ import {
 } from './page.ts';
 import type { SetupAction } from './relay.ts';
 import type { PopupHello, PopupRequest, PopupUpdate } from './setup.ts';
+import type { LocalAnswer } from './setup-view.ts';
 
 const DAEMON_URL = 'http://localhost:4747';
 const ENABLED_KEY = 'enabledOrigins';
@@ -282,6 +283,32 @@ async function loadLocal(
     }
     if (side && (await withoutSwitch(tabId, origin, clicked))) return;
     await show(tabId, 'on');
+}
+
+/**
+ * "Use this computer instead", in the popup of a tab where Tencil Cloud alone is on: the
+ * user has, or just started, a daemon. Tencil Cloud's overlay comes off and the page is
+ * loaded as a click with a daemon does it, with Tencil Cloud a switch away. Nothing that
+ * is kept about the site for Tencil Cloud is forgotten.
+ */
+async function toDaemon(tabId: number, record: TabRecord): Promise<LocalAnswer> {
+    // Beside a daemon the page is on this computer already.
+    if (record.mode !== 'cloud') return 'ok';
+    if (!(await daemonRunning())) return 'no-daemon';
+    const { origin } = record;
+    try {
+        await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: unload });
+        await toRelay(tabId, { type: 'relay.close' });
+        await leaveTab(tabId);
+        if (!(await origins(CLOUD_KEY)).includes(origin)) await rememberLocal(origin);
+        await loadLocal(tabId, origin, true);
+        return 'ok';
+    } catch (error) {
+        console.warn('Tencil could not load into this page', error);
+        // Tencil Cloud's overlay may be gone by now: the badge says what is left.
+        if (!(await tabOf(tabId))) await show(tabId, 'off');
+        return 'failed';
+    }
 }
 
 /**
@@ -689,7 +716,11 @@ async function answerPopup(
         }
         if (!shown) return { closed: true } satisfies PopupHello;
         // The site is the tab's, as the browser gave it when Tencil was turned on there.
-        return { origin: record.origin, ...shown } satisfies PopupHello;
+        return {
+            origin: record.origin,
+            beside: record.side === true,
+            ...shown,
+        } satisfies PopupHello;
     }
     const action = message.type === 'setup.act' ? message.action : undefined;
     if (!action) return undefined;
@@ -716,6 +747,9 @@ async function answerPopup(
             // The worker that held the sign-in was stopped. This one knows nothing of it.
             await tell({ kind: 'signed-in', ok: false });
             break;
+        case 'local':
+            // The service worker's own, like turning off: the relay is not asked.
+            return { local: await toDaemon(tabId, record) };
         case 'sign-out': {
             await signOut();
             // Every tab Tencil Cloud is on in, not this popup's alone, and those it is on
