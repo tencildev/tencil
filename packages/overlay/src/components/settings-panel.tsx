@@ -29,7 +29,14 @@ import {
 import { setTheme, type Theme, theme } from '../lib/theme.ts';
 import { AboutSection, updateAvailable } from './about-section.tsx';
 import { AgentIcon } from './agent-icons.tsx';
-import { CameraIcon, CloseIcon, LayersIcon, RulerIcon, TencilLogo } from './icons.tsx';
+import {
+    CameraIcon,
+    CloseIcon,
+    ExternalIcon,
+    LayersIcon,
+    RulerIcon,
+    TencilLogo,
+} from './icons.tsx';
 import { ProjectOverview } from './project-overview.tsx';
 import { ShortcutsPage } from './shortcuts-page.tsx';
 
@@ -37,6 +44,8 @@ interface Page {
     id: SettingsSection;
     label: string;
 }
+
+const CLOUD_URL = 'https://cloud.tencil.dev';
 
 const AGENT_PAGE: Page = { id: 'agent', label: 'Agent' };
 
@@ -120,14 +129,23 @@ export function SettingsPanel() {
                         current={current.id}
                         onSelect={select}
                     />
-                    {tencilPages.length > 0 && (
-                        <NavGroup
-                            title="Tencil"
-                            pages={tencilPages}
-                            current={current.id}
-                            onSelect={select}
-                        />
-                    )}
+                    <NavGroup
+                        title="Tencil"
+                        pages={tencilPages}
+                        current={current.id}
+                        onSelect={select}
+                    >
+                        <a
+                            class="settings-nav-item"
+                            href={CLOUD_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="Cloud (opens in a new tab)"
+                        >
+                            <span class="settings-nav-label">Cloud</span>
+                            <ExternalIcon />
+                        </a>
+                    </NavGroup>
                 </nav>
                 <div class="settings-page">
                     <header class="settings-header">
@@ -163,12 +181,15 @@ function NavGroup({
     pages,
     current,
     onSelect,
+    children,
 }: {
     /** Left out where the first page already names the group. */
     title?: string;
     pages: Page[];
     current: SettingsSection;
     onSelect: (id: SettingsSection) => void;
+    /** Links after the pages. */
+    children?: ComponentChildren;
 }) {
     return (
         <div class="settings-nav-group">
@@ -192,6 +213,7 @@ function NavGroup({
                     </button>
                 );
             })}
+            {children}
         </div>
     );
 }

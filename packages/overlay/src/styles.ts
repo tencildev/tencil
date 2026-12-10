@@ -878,6 +878,8 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .dark .settings-nav-item.active,
 .dark .segmented .active,
 .dark .settings-segmented label.active { background: var(--n-200); box-shadow: none; }
+a.settings-nav-item { text-decoration: none; }
+.settings-nav-item svg { flex: none; width: 12px; height: 12px; color: var(--n-500); }
 .settings-nav-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); }
 .settings-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .settings-body { overflow-y: auto; }
