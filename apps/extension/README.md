@@ -80,7 +80,7 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   is used only when its sign-in addresses are on the Tencil Cloud this build was made for
   and every address in it is `https` (or `http` on this computer).
 - The sign-in in the popup offers the other way too: "Use this computer instead". With
-  no daemon the popup says how to start one (`npx tencil` in the project's folder) and
+  no daemon the popup says how to start one (`npx tencil setup`, in any folder) and
   Tencil Cloud stays on. Once one runs, "Try again" takes Tencil Cloud's overlay off and
   loads the page as a click with a daemon does: the daemon's overlay, with Tencil Cloud
   in the comment box's switch. What is remembered about the site stays as it was. The

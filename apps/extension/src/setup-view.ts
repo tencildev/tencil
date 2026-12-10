@@ -348,12 +348,14 @@ export function createSetup(
                 }
                 return [
                     el('h1', 'title', "Tencil isn't running on this computer"),
-                    el('p', 'text', "Start it in your project's folder, then try again:"),
-                    el('pre', 'command', 'npx tencil'),
+                    el('p', 'text', 'Start it in a terminal, then try again:'),
+                    // The machine's part alone: `npx tencil` would also add Tencil to the
+                    // code of whatever folder it runs in, which the extension is there to spare.
+                    el('pre', 'command', 'npx tencil setup'),
                     el(
                         'p',
                         'muted',
-                        'The first time, it sets up this computer. Changes then go to the files here, with your own coding agent.',
+                        'It sets up this computer once and starts Tencil. Changes then go to the files here, with your own coding agent.',
                     ),
                     el('div', 'actions', again, back),
                 ];

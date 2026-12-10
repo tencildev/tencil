@@ -253,7 +253,7 @@ test.describe('with a daemon that is started later', () => {
         // stays on meanwhile.
         await real.press('Use this computer instead');
         await expect.poll(() => real.text()).toContain("Tencil isn't running on this computer");
-        expect(await real.text()).toContain('npx tencil');
+        expect(await real.text()).toContain('npx tencil setup');
         await real.screenshot(testInfo.outputPath('popup-local-light.png'));
         await real.screenshot(testInfo.outputPath('popup-local-dark.png'), 'dark');
         expect((await badge(worker, page)).title).toMatch(/^Tencil Cloud /);
