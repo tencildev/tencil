@@ -3,7 +3,10 @@ import { itemImages } from './item-images.ts';
 import type { CodexTurn, ThreadItem, ThreadItemEntry, TurnError } from './protocol.ts';
 import { finishedDetail, itemLabel, itemStatus, reasoningLabel } from './tool-steps.ts';
 
-export type RunStatus = { status: Exclude<ThreadStatus, 'starting' | 'draft'>; detail?: string };
+export type RunStatus = {
+    status: Exclude<ThreadStatus, 'starting' | 'draft' | 'discussion'>;
+    detail?: string;
+};
 
 export interface TrackerUpdate {
     messages: ProviderMessage[];

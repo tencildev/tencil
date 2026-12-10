@@ -4,6 +4,7 @@
     "tasks": {
         "build": {
             "dependsOn": ["^build"],
+            "env": ["TENCIL_CLOUD_URL"],
             "outputs": ["dist/**"]
         },
         "typecheck": {

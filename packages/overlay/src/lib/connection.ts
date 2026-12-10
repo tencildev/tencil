@@ -2,6 +2,7 @@ import { batch, computed, signal } from '@preact/signals';
 import type {
     BuildInfo,
     ClientMessageInput,
+    Member,
     Preferences,
     ProjectSettings,
     ProjectSource,
@@ -16,6 +17,7 @@ import type {
     Viewer,
 } from '@tencildev/protocol';
 import { forgetToken, relaySetup, signInRequired, storedToken, viewer } from './cloud-auth.ts';
+import { type CommentScope, commentsOn, members } from './comments.ts';
 import { newId } from './id.ts';
 import { postRelay } from './relay.ts';
 import { RelaySocket } from './relay-socket.ts';
@@ -83,13 +85,18 @@ export type RunSide = 'local' | 'cloud';
 /**
  * Tencil Cloud next to the daemon, through the extension's relay. `idle`: not asked for
  * yet. `setup`: the extension's window needs the user. `open`: it serves this page.
+ * `gone`: the extension was updated, and only a refresh of the page brings it back.
  */
 export interface CloudSide {
-    state: 'idle' | 'connecting' | 'setup' | 'open' | 'closed';
+    state: 'idle' | 'connecting' | 'setup' | 'open' | 'closed' | 'gone';
     /** The repository and branch this site is linked to there. */
     link: { repo: string; branch: string } | null;
     provider: ProviderInfo | null;
     viewer: Viewer | null;
+    /** Its pins are conversations: without `@tencil` a message is a comment. */
+    comments: boolean;
+    /** Who can be mentioned on its pins. */
+    members: Member[];
 }
 
 /**
@@ -101,6 +108,11 @@ export const cloudSide = signal<CloudSide | null>(null);
 export const runOn = signal<RunSide>('local');
 /** The pins Tencil Cloud sent, or that were sent to it. Every other pin is the daemon's. */
 const cloudThreads = signal<ReadonlySet<string>>(new Set());
+
+/** What the page shows once the extension was updated under it. */
+export const REFRESH = 'Tencil was updated. Refresh this page.';
+/** The same, on a page where the extension's relay is the only connection. */
+export const relayGone = signal(false);
 
 /** Why a comment can't go to Tencil Cloud right now, if it can't. */
 export const cloudBlocked = computed(() => {
@@ -114,7 +126,11 @@ export const cloudBlocked = computed(() => {
             return 'Set up Tencil Cloud to comment from here';
         case 'closed':
             return "Can't reach Tencil Cloud";
+        case 'gone':
+            return REFRESH;
     }
+    // With comments, talking takes neither write access nor the agent; handing over does.
+    if (side.comments) return null;
     if (side.viewer?.access === 'read') {
         return 'View only: you need write access to the repository to pin';
     }
@@ -127,6 +143,15 @@ export const cloudBlocked = computed(() => {
 /** The pin is Tencil Cloud's, on a page that has the daemon too. */
 export function isCloudThread(id: string): boolean {
     return cloudThreads.value.has(id);
+}
+
+/** The comments of the side a pin is on, or a new one goes to. */
+export function commentScope(side: RunSide): CommentScope {
+    const cloud = cloudSide.value;
+    if (side === 'cloud' && cloud) {
+        return { on: cloud.comments, members: cloud.members, viewer: cloud.viewer };
+    }
+    return { on: commentsOn.value, members: members.value, viewer: viewer.value };
 }
 
 /** What the connection uses of a socket: the browser's, or the one the relay holds. */
@@ -179,7 +204,9 @@ export function connect(url: string, build?: BuildInfo, root?: string): void {
     // try again as soon as the developer is back, rather than on the next retry.
     const comeBack = () => {
         if (document.visibilityState === 'hidden') return;
-        if (originBlocked.value || bridgeState.value === 'closed') reconnect();
+        if (originBlocked.value || (bridgeState.value === 'closed' && !relayGone.value)) {
+            reconnect();
+        }
         if (cloudSide.value?.state === 'closed') openCloudSide();
     };
     window.addEventListener('focus', comeBack);
@@ -356,6 +383,7 @@ function open(): void {
     ws.addEventListener('open', () => {
         // The relay can be back before our own retry: that one isn't needed then.
         if (relay) clearTimeout(retryTimer);
+        relayGone.value = false;
         retry = 500;
         ws.send(
             JSON.stringify({
@@ -390,6 +418,13 @@ function open(): void {
         ws.addEventListener('setup', event => {
             setUp((event as MessageEvent<boolean>).data);
         });
+        ws.addEventListener('gone', () => {
+            clearTimeout(retryTimer);
+            batch(() => {
+                relayGone.value = true;
+                bridgeState.value = 'closed';
+            });
+        });
     }
 }
 
@@ -414,6 +449,8 @@ function handle(message: ServerMessage): void {
                 signInRequired.value = null;
                 relaySetup.value = false;
                 viewer.value = message.viewer ?? null;
+                commentsOn.value = message.comments ?? false;
+                members.value = message.members ?? [];
                 projectChoices.value = null;
                 // Sent again right after, when this page is a linked site.
                 siteLink.value = null;
@@ -548,7 +585,14 @@ function offerCloud(): void {
     // site was linked while no daemon ran, and is one the daemon may not even know.
     const known = marker.known === true;
     batch(() => {
-        cloudSide.value = { state: 'idle', link: null, provider: null, viewer: null };
+        cloudSide.value = {
+            state: 'idle',
+            link: null,
+            provider: null,
+            viewer: null,
+            comments: false,
+            members: [],
+        };
         runOn.value = known && storedRunOn() !== 'local' ? 'cloud' : 'local';
     });
     if (known) openCloudSide();
@@ -614,7 +658,9 @@ export function openCloudSide(): void {
         clearTimeout(cloudRetryTimer);
         cloudRetry = 500;
         // The relay can be back on its own after a close: connecting again until its `ready`.
-        if (cloudSide.value?.state === 'closed') setCloud({ state: 'connecting' });
+        if (cloudSide.value?.state === 'closed' || cloudSide.value?.state === 'gone') {
+            setCloud({ state: 'connecting' });
+        }
     });
     ws.addEventListener('message', event => {
         heard();
@@ -625,6 +671,11 @@ export function openCloudSide(): void {
         }
     });
     ws.addEventListener('close', closed);
+    ws.addEventListener('gone', () => {
+        heard();
+        clearTimeout(cloudRetryTimer);
+        setCloud({ state: 'gone' });
+    });
     ws.addEventListener('setup', event => {
         heard();
         setUpCloud((event as MessageEvent<boolean>).data);
@@ -661,6 +712,8 @@ function handleCloud(message: ServerMessage): void {
                     state: 'open',
                     provider: message.provider,
                     viewer: message.viewer ?? null,
+                    comments: message.comments ?? false,
+                    members: message.members ?? [],
                 });
                 replaceThreads('cloud', message.threads);
             });

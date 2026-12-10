@@ -1,11 +1,25 @@
 import type { Delivery, MessageImage, Thread, ThreadMessage } from '@tencildev/protocol';
+import { mentionsAgent, samePerson } from '@tencildev/protocol/mentions';
 import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pinBlocked } from '../lib/cloud-auth.ts';
 import {
+    agentBusy,
+    COMMENT_PLACEHOLDER,
+    type CommentScope,
+    declinedHandOffs,
+    declineHandOff,
+    handOffSuggestion,
+    handOffText,
+    isOwn,
+    mentionParts,
+    mentionTitle,
+} from '../lib/comments.ts';
+import {
     bridgeState,
     cloudBlocked,
     cloudSide,
+    commentScope,
     images,
     isCloudThread,
     providerLabel,
@@ -16,6 +30,7 @@ import {
     threadModelsKey,
     threads,
 } from '../lib/connection.ts';
+import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
 import {
@@ -27,12 +42,15 @@ import {
     viewedImage,
 } from '../lib/state.ts';
 import { Activity, Shimmer } from './activity.tsx';
+import { Avatar } from './avatar.tsx';
+import { CommentMenu, type CommentMenuAt } from './comment-menu.tsx';
 import {
     CheckIcon,
     CloseIcon,
     CloudIcon,
     CodeIcon,
     ExternalIcon,
+    LinkIcon,
     TrashIcon,
     UndoIcon,
 } from './icons.tsx';
@@ -100,6 +118,9 @@ export function ThreadPanel() {
 /** The messages, what the agent is doing, and the reply box with its model. */
 function Conversation({ thread }: { thread: Thread }) {
     const [menu, setMenu] = useState(false);
+    /** The comment that was right-clicked, and the one being rewritten. */
+    const [commentMenu, setCommentMenu] = useState<CommentMenuAt | null>(null);
+    const [editing, setEditing] = useState<string | null>(null);
     const providerThreadId = thread.provider.threadId;
     const connected = bridgeState.value === 'open';
     // Tencil Cloud's pin on a page with a daemon: it runs on a model of Tencil Cloud's own.
@@ -113,10 +134,33 @@ function Conversation({ thread }: { thread: Thread }) {
             : undefined;
     // Whether a reply can go out is its own side's to say: the daemon's, or Tencil Cloud's.
     const blocked = cloud ? cloudBlocked.value : pinBlocked.value;
+    const scope = commentScope(cloud ? 'cloud' : 'local');
+    // With comments, people can always talk on a pin; `@tencil` brings the agent in.
+    const canReply = scope.on || providerThreadId !== undefined;
     return (
         <>
-            <Messages thread={thread} />
+            <Messages
+                thread={thread}
+                scope={scope}
+                editing={editing}
+                onEditEnd={() => setEditing(null)}
+                onMenu={blocked === null ? setCommentMenu : undefined}
+            />
+            {commentMenu && (
+                <CommentMenu
+                    at={commentMenu}
+                    onEdit={() => setEditing(commentMenu.id)}
+                    onDelete={() => {
+                        const commentId = commentMenu.id;
+                        // The last message takes its pin along.
+                        if (thread.messages.length === 1) openThreadId.value = null;
+                        send({ type: 'comment.delete', threadId: thread.id, commentId });
+                    }}
+                    onClose={() => setCommentMenu(null)}
+                />
+            )}
             <RunStatus thread={thread} />
+            {blocked === null && !editing && <HandOffSuggestion thread={thread} scope={scope} />}
             {menu && models && (
                 <ModelMenu
                     choices={models}
@@ -130,9 +174,15 @@ function Conversation({ thread }: { thread: Thread }) {
             )}
             <PromptInput
                 placeholder={
-                    blocked ?? (thread.provider.threadId ? 'Reply…' : 'Waiting for the agent…')
+                    blocked ??
+                    (scope.on
+                        ? COMMENT_PLACEHOLDER
+                        : canReply
+                          ? 'Reply…'
+                          : 'Waiting for the agent…')
                 }
-                disabled={!thread.provider.threadId || blocked !== null}
+                scope={scope}
+                disabled={!canReply || blocked !== null}
                 onSubmit={text => {
                     send({ type: 'thread.reply', threadId: thread.id, text });
                 }}
@@ -150,6 +200,34 @@ function Conversation({ thread }: { thread: Thread }) {
                 )}
             </PromptInput>
         </>
+    );
+}
+
+/** Under the viewer's own comment: whether the agent should do it, for who didn't tag it. */
+function HandOffSuggestion({ thread, scope }: { thread: Thread; scope: CommentScope }) {
+    const comment = handOffSuggestion(thread, scope);
+    if (!comment || declinedHandOffs.value.includes(comment.id)) return null;
+    return (
+        <div key={comment.id} class="status-line hand-off">
+            <span>Hand this to Tencil?</span>
+            <button
+                type="button"
+                class="stop hand-off-yes"
+                onClick={() =>
+                    send({
+                        type: 'thread.reply',
+                        threadId: thread.id,
+                        text: handOffText(comment.text),
+                        replaces: comment.id,
+                    })
+                }
+            >
+                Yes
+            </button>
+            <button type="button" class="stop" onClick={() => declineHandOff(comment.id)}>
+                No
+            </button>
+        </div>
     );
 }
 
@@ -201,6 +279,30 @@ function QueuedComment({ thread }: { thread: Thread }) {
 }
 
 /**
+ * Copies the pin's link, which opens this pin on its page. Says so in a word: a check
+ * would be the Resolve button's, right next to it.
+ */
+function CopyLinkButton({ link }: { link: string }) {
+    const [copied, setCopied] = useState(false);
+    return (
+        <button
+            type="button"
+            class={`icon-button${copied ? ' icon-button-said' : ''}`}
+            title={copied ? undefined : 'Copy link to this pin'}
+            aria-label={copied ? 'Copied' : 'Copy link to this pin'}
+            onClick={() => {
+                void navigator.clipboard?.writeText(link).then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1_500);
+                });
+            }}
+        >
+            {copied ? 'Copied' : <LinkIcon />}
+        </button>
+    );
+}
+
+/**
  * Says a pin is Tencil Cloud's, where pins can be the daemon's too: its change is made using
  * a pull request, not in the files on this computer.
  */
@@ -247,6 +349,9 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                 <SideTag threadId={thread.id} />
             </div>
             <div class="thread-tools">
+                {thread.pageUrl && thread.status !== 'draft' && (
+                    <CopyLinkButton link={pinLink(thread.pageUrl, thread.id)} />
+                )}
                 {thread.provider.url && (
                     <a
                         class="icon-button"
@@ -302,7 +407,19 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     );
 }
 
-function Messages({ thread }: { thread: Thread }) {
+function Messages({
+    thread,
+    scope,
+    editing,
+    onEditEnd,
+    onMenu,
+}: {
+    thread: Thread;
+    scope: CommentScope;
+    editing: string | null;
+    onEditEnd: () => void;
+    onMenu?: (at: CommentMenuAt) => void;
+}) {
     const ref = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     /** Follow new output until the user scrolls up to read. */
@@ -313,7 +430,7 @@ function Messages({ thread }: { thread: Thread }) {
 
     // Sending a reply brings the conversation back to the bottom.
     useLayoutEffect(() => {
-        if (last?.role === 'user') following.current = true;
+        if (last?.role === 'user' || last?.role === 'comment') following.current = true;
     }, [last?.id]);
 
     // Open at the latest message and stay there while answers stream, render and animate in.
@@ -345,9 +462,24 @@ function Messages({ thread }: { thread: Thread }) {
         >
             <div ref={listRef} class="messages-list">
                 {thread.messages.map((message, index) =>
-                    message.role === 'user' ? (
+                    message.role === 'user' || message.role === 'comment' ? (
                         <Fragment key={message.id}>
-                            <div class="message message-user">{message.text}</div>
+                            <PersonMessage
+                                threadId={thread.id}
+                                editing={message.id === editing}
+                                onEditEnd={onEditEnd}
+                                onMenu={onMenu}
+                                scope={scope}
+                                message={message}
+                                // One name over consecutive messages by the same person, and
+                                // again after the turn's tool calls.
+                                showAuthor={
+                                    index - 1 === lastAsk ||
+                                    !sameAuthor(thread.messages[index - 1], message)
+                                }
+                                // The hand-off glows like a working pin until the agent is done.
+                                working={index === lastAsk && agentBusy(thread)}
+                            />
                             {/* The turn's tool calls sit between the ask and the answer. */}
                             {index === lastAsk && <Activity thread={thread} rows={4} />}
                         </Fragment>
@@ -363,6 +495,134 @@ function Messages({ thread }: { thread: Thread }) {
             </div>
         </div>
     );
+}
+
+/**
+ * What a person wrote: to the agent (`user`, a blue bubble) or to the team (`comment`,
+ * a neutral one), under their name when known. The viewer's own are on the right.
+ */
+function PersonMessage({
+    threadId,
+    scope,
+    message,
+    showAuthor,
+    working = false,
+    editing,
+    onEditEnd,
+    onMenu,
+}: {
+    threadId: string;
+    editing: boolean;
+    onEditEnd: () => void;
+    /** Where the viewer's own comments can be edited and deleted. */
+    onMenu?: (at: CommentMenuAt) => void;
+    scope: CommentScope;
+    message: ThreadMessage;
+    showAuthor: boolean;
+    working?: boolean;
+}) {
+    const { author } = message;
+    const own = isOwn(message, scope);
+    // What went to the agent stays as it read it.
+    const changeable = onMenu && scope.on && own && message.role === 'comment';
+    const bubble =
+        editing && changeable ? (
+            <EditComment threadId={threadId} scope={scope} comment={message} onDone={onEditEnd} />
+        ) : (
+            <div
+                class={`message message-${message.role}${working ? ' message-working' : ''}`}
+                {...(changeable && {
+                    tabIndex: 0,
+                    title: 'Right-click to edit or delete',
+                    onContextMenu: (event: MouseEvent) => {
+                        event.preventDefault();
+                        onMenu({ id: message.id, x: event.clientX, y: event.clientY });
+                    },
+                })}
+            >
+                <MessageText text={message.text} scope={scope} />
+                {message.edited && <span class="message-edited">edited</span>}
+            </div>
+        );
+    if (!author) return bubble;
+    return (
+        <div
+            class={`message-group${own ? ' message-group-own' : ''}${showAuthor ? '' : ' message-group-continued'}`}
+        >
+            {showAuthor && (
+                <div class="message-author">
+                    <Avatar name={author.name} avatarUrl={author.avatarUrl} />
+                    <span class="message-author-name">{author.name}</span>
+                </div>
+            )}
+            {bubble}
+        </div>
+    );
+}
+
+/** Rewriting a comment in its own place: Enter saves, Escape leaves it as it was. */
+function EditComment({
+    threadId,
+    scope,
+    comment,
+    onDone,
+}: {
+    threadId: string;
+    scope: CommentScope;
+    comment: ThreadMessage;
+    onDone: () => void;
+}) {
+    return (
+        <div class="message-edit">
+            <PromptInput
+                autoFocus
+                initialText={comment.text}
+                placeholder="Edit your comment"
+                scope={scope}
+                onSubmit={text => {
+                    if (text !== comment.text) {
+                        send(
+                            // Tagging the agent hands the comment over, as "Yes" does.
+                            mentionsAgent(text)
+                                ? { type: 'thread.reply', threadId, text, replaces: comment.id }
+                                : { type: 'comment.edit', threadId, commentId: comment.id, text },
+                        );
+                    }
+                    onDone();
+                }}
+                onCancel={onDone}
+            />
+            <p class="hint">Enter to save, Esc to cancel</p>
+        </div>
+    );
+}
+
+/** Plain text, with `@tencil` and members' handles marked when comments are on. */
+function MessageText({ text, scope }: { text: string; scope: CommentScope }) {
+    if (!scope.on) return <>{text}</>;
+    const handles = new Set(scope.members.map(member => member.handle.toLowerCase()));
+    return (
+        <>
+            {mentionParts(text, handles).map((part, index) =>
+                part.mention ? (
+                    <span
+                        key={index}
+                        class={`mention mention-${part.mention}`}
+                        title={mentionTitle(part.text, part.mention, scope.members)}
+                    >
+                        {part.text}
+                    </span>
+                ) : (
+                    part.text
+                ),
+            )}
+        </>
+    );
+}
+
+function sameAuthor(previous: ThreadMessage | undefined, message: ThreadMessage): boolean {
+    if (!previous?.author || !message.author) return false;
+    return samePerson(previous.author, message.author);
 }
 
 /** Only messages that were streaming when they mounted animate; history renders still. */

@@ -2022,6 +2022,16 @@ describe('what the popup asks', () => {
         expect(told()).toEqual([{ type: 'relay.act', action: { kind: 'signed-out' } }]);
     });
 
+    it('opens Tencil Cloud in a tab, and leaves the sign-in as it is', async () => {
+        await setUp();
+        const tokens = chromeWorld.local.stored.tencilCloud;
+        await fromPopup({ type: 'setup.act', action: { kind: 'cloud' } });
+
+        expect(chromeWorld.opened).toEqual([CLOUD]);
+        expect(chromeWorld.local.stored.tencilCloud).toEqual(tokens);
+        expect(told()).toEqual([]);
+    });
+
     it('signs every tab out: their relays hold sockets opened with the old token', async () => {
         await setUp();
         await click('https://blog.example/', 8);
