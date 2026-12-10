@@ -397,7 +397,7 @@ export function createSetup(
                 ];
             }
             case 'repository': {
-                const title = el('h1', 'title', 'Which repository is this site?');
+                const title = el('h1', 'title', 'Project repository');
                 const notice = view.notice && el('p', 'notice', view.notice);
                 const note = view.note && el('p', 'muted', view.note);
                 const install = () => act({ kind: 'install' });

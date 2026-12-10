@@ -119,7 +119,7 @@ test("signs in and links a site in a popup of the extension's, out of the page's
     });
 
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
-    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+    await expect(setup.getByRole('heading')).toHaveText('Project repository');
     await expect(row(setup, 'acme/secret-plans')).toBeVisible();
     await expect(setup.locator('.muted').last()).toContainText('This page runs on your computer.');
     expect(cloud.authorizations).toBe(1);
@@ -497,7 +497,7 @@ test('says so when the sign-in window is closed', async ({ page, worker, cloud, 
     await expect(setup.locator('.error')).toHaveText('Sign-in did not finish. Try again.');
     cloud.loggedIn = true;
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
-    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+    await expect(setup.getByRole('heading')).toHaveText('Project repository');
 });
 
 test('offers the sign-in again in a popup that was closed while it waited', async ({
@@ -558,7 +558,7 @@ test('says so when the service worker is stopped while the sign-in window is ope
     await stale.close();
     cloud.loggedIn = true;
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
-    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+    await expect(setup.getByRole('heading')).toHaveText('Project repository');
 });
 
 test('opens the popup again from the toolbar button and from the overlay', async ({
@@ -625,7 +625,7 @@ test('stays on, with its popup, when a single-page app changes its address', asy
     await expect(overlay(page)).toHaveCount(1);
     // What is done in the popup still reaches the relay of that page.
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
-    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+    await expect(setup.getByRole('heading')).toHaveText('Project repository');
 });
 
 test('closes the popup with its tab, and when the tab goes elsewhere', async ({
@@ -723,7 +723,7 @@ test('loads a linked deployed site again on its own, until it is turned off', as
     await clickTencil(worker, page);
     const setup = await popup(context);
     await expect(setup.locator('.site')).toHaveText(`This site: ${DEPLOYED_SITE}`);
-    await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
+    await expect(setup.getByRole('heading')).toHaveText('Project repository');
 
     await setup.getByRole('button', { name: 'Turn off Tencil for this site' }).click();
     await expect(overlay(page)).toHaveCount(0);
@@ -872,7 +872,7 @@ test("signs in, links and turns off in Chrome's own popup", async ({
     await expect.poll(() => cloud.authorizations).toBe(1);
     await expect.poll(() => realPopups(context)).toHaveLength(1);
     real = await RealPopup.find(context);
-    await expect.poll(() => real.text()).toContain('Which repository is this site?');
+    await expect.poll(() => real.text()).toContain('Project repository');
     // A list longer than the popup scrolls inside it: the popup never outgrows Chrome's.
     expect((await real.size()).height).toBeLessThanOrEqual(600);
     await real.screenshot(testInfo.outputPath('popup-repository-light.png'));
