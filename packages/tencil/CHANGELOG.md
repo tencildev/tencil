@@ -1,5 +1,29 @@
 # tencil
 
+## 0.19.0
+
+### Minor Changes
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`a601012`](https://github.com/tencildev/tencil/commit/a6010124dd16b4d4273d494249700501666eada1) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The "This computer" / "Tencil Cloud" switch is now two small icons in the comment box's toolbar, instead of a row of its own. With "This computer" picked, the machine picker sits right beside it and opens as a menu of its own over the page, so the comment box keeps its size.
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`258a61a`](https://github.com/tencildev/tencil/commit/258a61a85263bce7bd21386c10eb657f7a476e35) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The Tencil browser extension works without a daemon: on a page where none runs, it loads its bundled overlay and reaches Tencil Cloud. You sign in with GitHub in a popup under the extension's toolbar button, say once which repository and branch the site is built from, confirm the link, and changes are made using pull requests. On such a site a click on the toolbar button opens that popup, with the link, your account and "Turn off Tencil for this site". The sign-in in that popup also offers "Use this computer instead": it says how to start Tencil on your computer, and moves the page there once it runs. The token stays in the extension and the popup is out of the page's reach, so a site never learns your repositories and can't click for you. Tencil Cloud works on `https` pages and on sites on your computer. A linked site that isn't on your computer loads Tencil again by itself once you allow the extension on it in Chrome. With a daemon running, the extension does what it did before.
+  
+  The extension asks for more than the published one: `identity` (the sign-in window), access to `https://cloud.tencil.dev`, and, only when you allow a linked site in Chrome, access to that `https` site. Access to cloud.tencil.dev is new for people who have the extension, so Chrome turns it off after this update until they accept.
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`d583110`](https://github.com/tencildev/tencil/commit/d5831108e159165d32434efc31317edad97dcfaf) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The overlay can reach Tencil Cloud through the Tencil browser extension, on a page that was not built for Tencil Cloud and has no daemon. The extension holds the connection and the sign-in, so the page never sees the token: the overlay passes its messages to the extension instead of opening a socket. While the extension needs you (to sign in, or to say which repository and branch the site is built from), the toolbar says so and opens the extension's setup window. Settings shows what the site is linked to, with Change, and Sign out opens that window too. Through the extension, Settings has no Instructions page: a site can't leave instructions for later runs. The comment box has no machine picker there either: Tencil Cloud runs on machines of its own. Pages with a daemon or a Tencil Cloud build work as before.
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`6ee09ca`](https://github.com/tencildev/tencil/commit/6ee09cabb520c6e7f5e3667fb410c4b49aaa6185) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - With the Tencil browser extension on a page that has a daemon, the comment box has a switch: "This computer" or "Tencil Cloud". One comment changes the files on your machine, the next one is made using a pull request. The pins of both show in one list, the ones Tencil Cloud runs with a cloud icon, and a reply goes where its pin runs. Nothing goes to Tencil Cloud until you pick it; after that the site remembers it, and the switch stays where you left it. With the switch on "Tencil Cloud" the toolbar says how Tencil Cloud is doing, and Settings shows what the site is linked to there, with Change. Batches, the thread, model and machine pickers stay the daemon's. Without the extension, or with an extension from before this, nothing changes.
+
+- [#72](https://github.com/tencildev/tencil/pull/72) [`b7938ce`](https://github.com/tencildev/tencil/commit/b7938ce9dfd687667fe4376c1aae60c6b737c051) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - The camera button in the comment box, which attaches a screenshot of the element, is now a setting and off by default: turn it on under Settings, Tools, "Screenshot". It is saved per project, like Batch mode and the ruler. A bridge from before the setting leaves it out, and the button stays off there too.
+
+### Patch Changes
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`0b5f972`](https://github.com/tencildev/tencil/commit/0b5f97240f6418b92fdfd7af1430343fafc7f48b) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A long reason why a run didn't start (such as no credits left, with where to get them) no longer runs into the line below it in the thread.
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`a688f76`](https://github.com/tencildev/tencil/commit/a688f761621021ef8f3be7d7c63cd5df8d84bb12) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The overlay keeps its styles on a page whose Content-Security-Policy refuses inline styles (such as `style-src 'self'`) and passes no nonce. Before, the overlay was on the page without any style there.
+
+- [#73](https://github.com/tencildev/tencil/pull/73) [`b16fc4f`](https://github.com/tencildev/tencil/commit/b16fc4f75898f950b872e777a88f5554bbb887c8) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The Update button in the overlay's settings names the step it's on: "Installing…", "Waiting…" while running threads finish, then "Restarting…". Before, it said "Updating…" the whole time.
+
 ## 0.18.0
 
 ### Minor Changes

@@ -1,5 +1,23 @@
 # @tencildev/bridge
 
+## 0.9.0
+
+### Minor Changes
+
+- [#72](https://github.com/tencildev/tencil/pull/72) [`b7938ce`](https://github.com/tencildev/tencil/commit/b7938ce9dfd687667fe4376c1aae60c6b737c051) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - The camera button in the comment box, which attaches a screenshot of the element, is now a setting and off by default: turn it on under Settings, Tools, "Screenshot". It is saved per project, like Batch mode and the ruler. A bridge from before the setting leaves it out, and the button stays off there too.
+
+### Patch Changes
+
+- [#68](https://github.com/tencildev/tencil/pull/68) [`c2f24a5`](https://github.com/tencildev/tencil/commit/c2f24a53bec0aa1c79d7c9db2b89012b88447c73) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Add the messages Tencil Cloud uses on a page without a build, where the
+  browser extension loads the overlay: `branch.select` from the client,
+  `branch.choices` and `site.linked` from the host. `project.unknown` can carry
+  `install`, `reason` and `previous`, `project.choices` can carry `install`, and
+  `error` can carry a `code` (`SiteErrorCode`). All of it is optional, so the
+  protocol version stays 1. The bridge refuses `branch.select`, like
+  `project.choices`; a host that links sites handles it first.
+- Updated dependencies [[`b7938ce`](https://github.com/tencildev/tencil/commit/b7938ce9dfd687667fe4376c1aae60c6b737c051), [`c2f24a5`](https://github.com/tencildev/tencil/commit/c2f24a53bec0aa1c79d7c9db2b89012b88447c73)]:
+  - @tencildev/protocol@0.12.0
+
 ## 0.8.0
 
 ### Minor Changes
