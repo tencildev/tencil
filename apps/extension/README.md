@@ -76,7 +76,9 @@ With a daemon, Tencil Cloud is a switch away:
   `tencil:cloud` event on the window next to the mark), so the overlay that is there puts
   Tencil Cloud in its switch. The next click takes the relay and the mark away again and
   leaves that overlay where it is. An overlay that does not answer the mark (an older
-  daemon's, or a preview built for Tencil Cloud) is left alone, as before.
+  daemon's, or a preview built for Tencil Cloud) is left alone, as before. A new mark
+  beside a switch that is there means a new relay, as after the extension was updated
+  under the page: the overlay starts over with it.
 
 Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-view.ts`,
 `src/auth.ts`):
@@ -107,7 +109,7 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   from the one before brings you back by itself: the site's tab comes to the front, the
   popup opens on the new list, and the tab GitHub was in closes while it is still on that
   page. With nothing new you stay where you are, and "Refresh" in the popup still works.
-  Nothing comes to the front once you are in a third tab.
+  Nothing comes to the front once you are in a third tab, another window or another app.
 - Cloud mode works on `https` pages and on sites on this computer (`localhost`,
   `127.0.0.1`, `*.localhost`, `[::1]`). On any other `http` page whoever sits on the network
   could be the page, so it shows `!`, as without Tencil Cloud.

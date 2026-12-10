@@ -548,8 +548,10 @@ export function createRelay(host: RelayHost): Relay {
             .join('\n');
 
     function askRepositories(): void {
+        // Not sent, as while a socket is being replaced: the next return asks again.
+        if (!toRunner({ type: 'project.choices' })) return;
         installOpened = false;
-        if (toRunner({ type: 'project.choices' })) awaiting = true;
+        awaiting = true;
     }
 
     /**
@@ -612,6 +614,10 @@ export function createRelay(host: RelayHost): Relay {
                 afterInstall();
                 return true;
             case 'project.choices':
+                // A pick waits for its answer: this list was asked for before it (after
+                // the install link), and would take the pick's own answer away.
+                if (view?.step === 'repository' && view.busy !== undefined) return true;
+                if (view?.step === 'confirm' && view.busy) return true;
                 // On a linked site the picker is a change the user asked for. Not asked
                 // for, or called off by closing the popup: nothing to show.
                 if (link && !awaiting) return true;

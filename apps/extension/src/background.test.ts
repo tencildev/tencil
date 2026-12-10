@@ -186,6 +186,7 @@ function fakeChrome() {
             },
         },
         windows: {
+            get: async (windowId: number) => ({ id: windowId, focused: world.focused }),
             update: async (_windowId: number, { focused }: { focused?: boolean }) => {
                 if (focused) world.focused = true;
             },
@@ -501,6 +502,25 @@ describe('a click with a daemon running', () => {
             7: { mode: 'local', origin: LOCAL, documentId: 'document-2', side: true, own: true },
         });
         expect(chromeWorld.injected).not.toContain('MAIN unload');
+    });
+
+    it('still takes an overlay off that it loaded itself, in a tab it lost track of', async () => {
+        network(true);
+        // As after the extension was updated under the page: the overlay is there, marked
+        // as the extension's, and nothing is kept about the tab.
+        chromeWorld.own = true;
+        chromeWorld.loaded = true;
+        chromeWorld.local.stored.enabledOrigins = [LOCAL];
+        await boot();
+        await pageLoaded(`${LOCAL}/`);
+
+        expect(tabs()).toEqual({
+            7: { mode: 'local', origin: LOCAL, documentId: DOCUMENT, side: true },
+        });
+
+        await click(`${LOCAL}/`);
+        expect(chromeWorld.injected.at(-1)).toBe('MAIN unload');
+        expect(tabs()).toEqual({});
     });
 
     describe('when an overlay of the page comes up while it loads', () => {
@@ -2273,13 +2293,10 @@ describe('the install link', () => {
     it('comes back to the site with the popup open, and closes the tab GitHub was in', async () => {
         await toGitHub();
         chromeWorld.pages[41] = `${CLOUD}/github/callback?code=abc&state=def`;
-        // The other tab, in a window that lost the focus to GitHub's.
-        chromeWorld.focused = false;
 
         expect(await ask({ type: 'cloud.installed' })).toEqual({ ok: true });
 
         expect(chromeWorld.front).toBe(7);
-        expect(chromeWorld.focused).toBe(true);
         expect(chromeWorld.closed).toEqual([41]);
         expect(chromeWorld.open).toHaveLength(1);
         expect(tabs()[7]?.installTab).toBeUndefined();
@@ -2313,6 +2330,20 @@ describe('the install link', () => {
         expect(chromeWorld.open).toEqual([]);
         // That was the news of this install link: it is not said again later.
         expect(tabs()[7]?.installTab).toBeUndefined();
+    });
+
+    it('nor while the browser does not have the focus: the user is in another app', async () => {
+        await toGitHub();
+        chromeWorld.pages[41] = `${CLOUD}/github/callback?code=abc&state=def`;
+        // The tab GitHub was in is still the one in front of its window.
+        chromeWorld.focused = false;
+
+        await ask({ type: 'cloud.installed' });
+
+        expect(chromeWorld.front).toBe(41);
+        expect(chromeWorld.focused).toBe(false);
+        expect(chromeWorld.closed).toEqual([]);
+        expect(chromeWorld.open).toEqual([]);
     });
 
     it("comes back to a site with Tencil built in, beside the daemon's overlay", async () => {

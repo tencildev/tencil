@@ -1508,6 +1508,41 @@ describe('linking the site', () => {
             expect(site.sent()).toEqual([asks, { type: 'project.select', root: 'acme/shop' }]);
         });
 
+        it("keeps a pick's answer when a list asked for before it comes in between", async () => {
+            const site = await picker();
+            site.receive(ready);
+            site.receive(linked);
+            // A linked site: the picker is a change, and the install link was pressed in it.
+            site.relay.act({ kind: 'open' });
+            site.relay.act({ kind: 'change' });
+            site.receive({ type: 'project.choices', choices: same, install: unknown.install });
+            site.relay.act({ kind: 'install' });
+            site.relay.act({ kind: 'installed' });
+
+            // The pick goes out while that list is still on its way.
+            site.receive({ type: 'project.choices', choices: same, install: unknown.install });
+            await vi.advanceTimersByTimeAsync(2500);
+            site.relay.act({ kind: 'repository', root: 'acme/shop' });
+            site.receive({ type: 'project.choices', choices: same, install: unknown.install });
+            expect(site.view()).toMatchObject({ step: 'repository', busy: 'acme/shop' });
+
+            site.receive(branches);
+            expect(site.view()).toMatchObject({ step: 'branch', repo: 'acme/shop' });
+        });
+
+        it('asks on the next return when nothing could be sent', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'install' });
+            // The socket is gone for a moment, as while a token is replaced.
+            site.wire().events.close(1006);
+            site.relay.act({ kind: 'installed' });
+
+            await site.open();
+            site.receive(unknown);
+            site.relay.visible();
+            expect(site.sent()).toEqual([asks]);
+        });
+
         it('says so too when the user came back by themselves', async () => {
             const site = await picker();
             site.relay.act({ kind: 'install' });

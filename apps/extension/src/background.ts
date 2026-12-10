@@ -272,7 +272,18 @@ async function besideOwn(
     side: { documentId?: string } | null,
 ): Promise<void> {
     if (side && (await offersSwitch(tabId))) {
-        const record: TabRecord = { mode: 'local', origin, ...side, side: true, own: true };
+        // One that was loaded from here, in a tab that was lost track of since (the
+        // extension was updated under it), is not the page's: a click still takes it off.
+        const [ours] = await chrome.scripting
+            .executeScript({ target: { tabId }, world: 'MAIN', func: isLoaded })
+            .catch(() => []);
+        const record: TabRecord = {
+            mode: 'local',
+            origin,
+            ...side,
+            side: true,
+            ...(!ours?.result && { own: true }),
+        };
         await inTurn(() => setTab(tabId, record));
         return show(tabId, 'on');
     }
@@ -491,6 +502,13 @@ async function installLanded(tabId: number, url: string | undefined): Promise<vo
     await toRelay(Number(site[0]), { type: 'relay.act', action: { kind: 'installed' } });
 }
 
+/** The tab the user is looking at: the one in front, in the window that has the focus. */
+async function inFront(tab: chrome.tabs.Tab | undefined): Promise<boolean> {
+    if (!tab?.active) return false;
+    const window = await chrome.windows.get(tab.windowId).catch(() => undefined);
+    return window?.focused === true;
+}
+
 /**
  * The repositories of a site changed after its popup sent the user to GitHub: back to the
  * site, with the popup open on the new list, and nothing to press. The tab GitHub was in
@@ -508,9 +526,9 @@ async function backFromInstall(tabId: number): Promise<void> {
     if (installTab === undefined) return;
     const site = await chrome.tabs.get(tabId).catch(() => undefined);
     const left = await chrome.tabs.get(installTab).catch(() => undefined);
-    // The user went on to something else meanwhile: nothing is pulled to the front, and
-    // the list waits under the toolbar button.
-    if (!site || (!site.active && !left?.active)) return;
+    // The user went on to something else meanwhile, another window or another app
+    // included: nothing is pulled to the front, and the list waits under the toolbar button.
+    if (!site || !((await inFront(site)) || (await inFront(left)))) return;
     await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
     await chrome.windows.update(site.windowId, { focused: true }).catch(() => undefined);
     if (isInstalledPage(left?.url)) await chrome.tabs.remove(installTab).catch(() => undefined);

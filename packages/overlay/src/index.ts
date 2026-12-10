@@ -1,7 +1,7 @@
 import type { BuildInfo } from '@tencildev/protocol';
 import { h, render } from 'preact';
 import { App } from './components/app.tsx';
-import { closeCloudSide, connect, disconnect, isRelay } from './lib/connection.ts';
+import { connect, disconnect, isRelay, leaveCloudSide } from './lib/connection.ts';
 import { installPicker } from './lib/element-picker.ts';
 import { keepHostPlaced } from './lib/host-placement.ts';
 import { isolateEvents } from './lib/isolate-events.ts';
@@ -118,7 +118,7 @@ function mount(bridgeUrl: string, build: BuildInfo | undefined, root: string | u
             // The relay stays on the page: a retry from here would have it connect again.
             if (isRelay()) disconnect();
             // So would Tencil Cloud's socket next to the daemon's, which is the relay's too.
-            else closeCloudSide();
+            else leaveCloudSide();
             unplace();
             uninstall();
             unisolate();
