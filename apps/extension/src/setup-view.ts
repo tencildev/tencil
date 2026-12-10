@@ -171,6 +171,8 @@ export type PopupAction =
     | { kind: 'sign-in-lost' }
     /** "Use this computer instead": the daemon's overlay, where a daemon runs. */
     | { kind: 'local' }
+    /** Open Tencil Cloud in a tab: where the user signs out of an account that can't be used here. */
+    | { kind: 'cloud' }
     | { kind: 'off' };
 
 /**
@@ -375,6 +377,9 @@ export function createSetup(
                     el('h1', 'title', 'Sign in to Tencil Cloud'),
                     el('p', view.state === 'failed' ? 'error' : 'text', text),
                     view.state !== 'waiting' && signIn,
+                    // Why it failed can be the account that is signed in there.
+                    view.state === 'failed' &&
+                        button('link', 'Open Tencil Cloud', () => act({ kind: 'cloud' })),
                     // The other choice, for whoever has the code on this computer. Beside
                     // a daemon it is on already.
                     view.state !== 'waiting' &&
