@@ -179,6 +179,8 @@ kbd {
 .pin-waiting { --pin: #e69a10; }
 .pin-error { --pin: #e5484d; }
 .pin-resolved { --pin: #7b7d7a; }
+/* People are talking, the agent isn't on it: neutral until someone tags @tencil. */
+.pin-discussion { --pin: hsl(220 7% 34%); }
 .pin-resolved .pin-body { opacity: 0.8; }
 .pin-draft .pin-body { background: white; border-color: var(--accent); color: var(--accent); }
 /* Queued for a batch: not sent yet, so outlined rather than filled. */
@@ -384,6 +386,7 @@ kbd {
 .thread-dot-waiting { background: var(--warn); }
 .thread-dot-error { background: var(--error); }
 .thread-dot-idle { background: var(--done); }
+.thread-dot-discussion { background: var(--n-600); }
 
 /* Provider thread rows, after T3 Code's sidebar. */
 .inbox-item.provider-item {
@@ -420,6 +423,7 @@ kbd {
 }
 
 .prompt-input {
+  position: relative;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--n-200);
@@ -444,8 +448,42 @@ kbd {
   color: var(--n-950); font: inherit; letter-spacing: inherit; line-height: 1.5rem;
   white-space: pre-wrap; word-break: break-word;
 }
+/* Mentions are colored in a copy of the text laid out exactly under the textarea. */
+.prompt-field { display: grid; position: relative; }
+/* Above .prompt-input textarea, whose all: unset would drop the textarea out of the shared cell. */
+.prompt-input .prompt-field > * { grid-area: 1 / 1; }
+.prompt-highlight {
+  min-height: 20px; max-height: 200px; overflow: hidden;
+  color: var(--n-950); font: inherit; letter-spacing: inherit; line-height: 1.5rem;
+  white-space: pre-wrap; word-break: break-word; pointer-events: none;
+}
+/* Same weight and no padding, so the copy wraps exactly like the textarea above it. */
+.prompt-highlight mark { background: none; color: var(--primary); font-weight: inherit; }
+.prompt-highlight .mention-agent { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); padding: 0; }
+.prompt-input textarea.has-mentions { color: transparent; caret-color: var(--n-950); position: relative; }
+.prompt-input textarea.has-mentions::selection { color: var(--n-950); background: var(--accent-soft); }
+.mention-tip {
+  position: absolute; z-index: 2; transform: translateY(calc(-100% - 6px));
+  padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none;
+  background: var(--n-950); color: var(--n-50); font-size: 12px; line-height: 16px;
+}
 .prompt-input textarea::placeholder { color: var(--n-500); }
 .prompt-input textarea:disabled { opacity: 0.6; }
+.prompt-hint { padding: 0; }
+/* The @ popup floats over what's above the box, like the composer's menus but anchored. */
+.mention-menu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 1;
+  box-shadow: var(--shadow); transform-origin: bottom left;
+}
+.avatar {
+  width: 18px; height: 18px; border-radius: 999px; flex: none;
+  object-fit: cover; background: var(--n-200);
+}
+.avatar-initials {
+  display: grid; place-items: center;
+  color: var(--n-700); font-size: 8px; font-weight: 600; letter-spacing: 0;
+}
+.avatar-agent { display: grid; place-items: center; background: none; }
 .prompt-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .prompt-extras { display: flex; gap: 4px; min-width: 0; }
 /* Only the model picker gives up room when the toolbar is full: icons and Send keep theirs. */
@@ -489,6 +527,7 @@ kbd {
   display: grid; place-items: center; color: var(--n-600);
   text-decoration: none;
 }
+.icon-button.icon-button-said { width: auto; padding: 0 6px; font-size: 12px; white-space: nowrap; }
 
 .messages { overflow-y: auto; padding: 16px 2px; min-height: 40px; }
 .messages-list { display: flex; flex-direction: column; gap: 1.25rem; }
@@ -542,6 +581,69 @@ kbd {
   color: #fff; background: rgba(0, 0, 0, 0.4);
 }
 .image-viewer-close:hover { background: rgba(0, 0, 0, 0.6); }
+/* People on the pin: a name over their messages; the viewer's own on the right, everyone else's on the left. */
+.message-group { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.message-group-own { align-items: flex-end; }
+.message-group .message { align-self: auto; border-top-left-radius: 0.375rem; }
+.message-group-own .message { border-top-left-radius: 1.125rem; border-top-right-radius: 0.375rem; }
+/* The next message by the same person sits under the last one, as close as under the name. */
+.message-group-continued { margin-top: calc(6px - 1.25rem); }
+.message-author {
+  display: flex; align-items: center; gap: 6px; padding: 0 4px;
+  color: var(--n-600); font-size: 12px; font-weight: 500;
+}
+.message-author-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.message-comment {
+  align-self: flex-start; max-width: 85%;
+  background: var(--surface); color: var(--n-950);
+  box-shadow: 0 0 0 1px var(--n-200);
+  padding: 0.625rem 0.875rem; border-radius: 1.125rem;
+  line-height: 1.5rem; white-space: pre-wrap;
+  transition: opacity 350ms var(--ease-text), transform 350ms var(--ease-text), filter 350ms var(--ease-text);
+  @starting-style { opacity: 0; transform: translateY(8px); filter: blur(4px); }
+}
+/*
+ * The message that handed the pin to the agent, while it works: the working pin's
+ * light travels round the bubble, a bright head with a long tail and a soft glow.
+ */
+.message-working {
+  position: relative; isolation: isolate;
+  --bubble: var(--user-bg); background: transparent; box-shadow: none;
+}
+.message-comment.message-working { --bubble: var(--surface); }
+.message-working::before, .message-working::after {
+  content: ""; position: absolute; inset: -1.5px; z-index: -1;
+  border-radius: inherit; pointer-events: none;
+  animation: rim-travel 2.4s linear infinite;
+}
+/* The bubble's own fill moves here, over the glow, with the edge round it. */
+.message-working::before {
+  border: 1.5px solid transparent;
+  background: linear-gradient(var(--bubble), var(--bubble)) padding-box,
+    conic-gradient(from var(--tencil-rim), #8fbcff 0deg, var(--accent) 30deg,
+      color-mix(in oklab, var(--accent), transparent 75%) 110deg 300deg, var(--accent) 340deg, #8fbcff 360deg) border-box;
+}
+.message-working::after {
+  inset: -2px; z-index: -2;
+  background: conic-gradient(from var(--tencil-rim), var(--accent) 0deg,
+    color-mix(in oklab, var(--accent), transparent 40%) 40deg, transparent 120deg 300deg, var(--accent) 360deg);
+  filter: blur(8px); opacity: 0.45;
+}
+.message-comment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.message-edited { margin-left: 8px; color: var(--n-500); font-size: 11px; }
+.message-edit { align-self: stretch; }
+.message-edit .hint { margin: 6px 4px 0; color: var(--n-600); }
+/* Where a comment was right-clicked: Edit and Delete. */
+.target-menu.comment-menu {
+  position: fixed; z-index: 2; width: 96px; padding: 3px; border-radius: 9px; overflow: visible;
+  box-shadow: var(--shadow), 0 0 0 1px var(--n-200); transform-origin: top left;
+}
+.comment-menu .target-option { gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: pointer; outline: none; }
+.comment-menu .target-option-icon svg { width: 13px; height: 13px; }
+.comment-menu .target-option:hover, .comment-menu .target-option:focus-visible { background: var(--n-100); }
+.comment-menu .comment-menu-delete, .comment-menu .comment-menu-delete .target-option-icon { color: var(--error); }
+.mention { font-weight: 500; color: var(--primary); }
+.mention-agent { background: var(--accent-soft); border-radius: 5px; padding: 0 3px; }
 
 /* Markdown, after the Eyes assistant: quiet weight, generous leading. */
 .md { font-size: 13px; }
@@ -586,6 +688,12 @@ kbd {
 .status-line .delivery-commit { margin-left: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .delivery-live { color: var(--n-950); }
 .delivery-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "Hand this to Tencil?" under your own comment. */
+.hand-off { height: auto; gap: 6px; }
+.hand-off span { margin-right: auto; }
+.hand-off .stop { margin-left: 0; padding: 3px 11px; }
+.hand-off .stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hand-off .hand-off-yes { background: var(--accent); color: #fff; font-weight: 500; box-shadow: none; }
 .live-dot {
   width: 6px; height: 6px; border-radius: 999px; background: var(--live); flex: none;
   animation: live 1.6s ease-in-out infinite;
@@ -733,6 +841,9 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .inbox-item.active { background: var(--n-100); }
 .inbox-item-body { display: grid; gap: 2px; min-width: 0; }
 .inbox-item-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox-item-title-chip { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.inbox-item-title-chip .chip { flex: none; max-width: 50%; }
+.inbox-item-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inbox-item-meta { color: var(--n-600); font-size: 12px; }
 .inbox-item-preview { color: var(--n-600); font-size: 12px; line-height: 1.25rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .empty { color: var(--n-500); padding: 24px 10px; text-align: center; margin: 0; }
@@ -748,7 +859,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 }
 .settings-panel {
   position: fixed; left: 50%; top: 50%; translate: -50% -50%;
-  width: min(640px, calc(100vw - 32px)); height: min(440px, calc(100vh - 32px));
+  width: min(640px, calc(100vw - 32px)); height: min(480px, calc(100vh - 32px));
   display: grid; grid-template-columns: 176px 1fr; overflow: hidden; pointer-events: auto;
   background: var(--n-50); border-radius: var(--radius); box-shadow: var(--shadow);
   transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
@@ -777,6 +888,12 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .dark .settings-nav-item.active,
 .dark .segmented .active,
 .dark .settings-segmented label.active { background: var(--n-200); box-shadow: none; }
+a.settings-nav-item { text-decoration: none; }
+.settings-nav-item svg { flex: none; width: 12px; height: 12px; color: var(--n-500); }
+.settings-nav-item.settings-profile { justify-content: flex-start; margin-top: auto; padding: 6px 8px; }
+.settings-profile .avatar { width: 24px; height: 24px; font-size: 10px; }
+.settings-profile-text { display: grid; min-width: 0; line-height: 1.25; }
+.settings-profile-login { color: var(--n-500); font-size: 11px; }
 .settings-nav-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); }
 .settings-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .settings-body { overflow-y: auto; }
@@ -863,6 +980,8 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
   .settings-nav-project { max-width: 160px; }
   .settings-title, .settings-nav-title { display: none; }
   .settings-nav-group { display: flex; }
+  .settings-nav-item.settings-profile { margin-top: 0; }
+  .settings-profile-login { display: none; }
 }
 .settings-section { display: grid; gap: 6px; padding: 14px 16px 16px; }
 .settings-section + .settings-section { border-top: 1px solid var(--line); }
@@ -878,7 +997,9 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .settings-textarea:focus { outline: none; box-shadow: 0 0 0 1px var(--n-400), 0 0 0 4px var(--n-100); }
 .settings-switch-row { grid-template-columns: 1fr auto; align-items: center; gap: 16px; cursor: pointer; }
 .settings-switch-text { display: grid; gap: 2px; }
-.settings-account { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-account { display: flex; align-items: center; gap: 12px; }
+.settings-account .settings-switch-text { flex: 1; min-width: 0; }
+.settings-account .avatar { width: 36px; height: 36px; font-size: 13px; }
 .settings-help svg { display: inline; width: 12px; height: 12px; vertical-align: -2px; }
 .settings-switch {
   appearance: none; position: relative; flex: none; margin: 0;
@@ -1147,7 +1268,8 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 
 /* Reduced motion keeps fades (they aid comprehension) but drops movement. */
 @media (prefers-reduced-motion: reduce) {
-  .popover, .inbox, .toast, .toolbar-hint, .settings-panel, .message-user, .pin-body,
+  .message-working::before, .message-working::after { animation: none; }
+  .popover, .inbox, .toast, .toolbar-hint, .settings-panel, .message-user, .message-comment, .pin-body,
   .image-viewer,
   .tool, .icon-button, .toggle, .stop, .send, .segmented button, .inbox-item {
     transition-property: opacity, background-color, color;

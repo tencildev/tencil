@@ -1,5 +1,5 @@
 import { isLoopbackHost, postRelay, readRelay } from '@tencildev/overlay/relay';
-import { type CloudRequest, createRelay, type SetupView } from './relay.ts';
+import { type CloudRequest, createRelay, lostComment, type SetupView } from './relay.ts';
 
 /**
  * `relay.js`: the relay on a real page. It runs in the extension's own world of the
@@ -71,14 +71,22 @@ if (installed?.alive()) {
     });
     window.__tencilRelayInstalled = { alive, on: () => relay.on() };
 
+    const gone = (): void => {
+        window.removeEventListener('pointerdown', pressed, true);
+        window.removeEventListener('keydown', pressed, true);
+        relay.close();
+        postRelay('down', { kind: 'gone' });
+    };
     const listen = (event: MessageEvent): void => {
         const message = readRelay(event, 'up');
         if (!message) return;
-        // This relay can't reach its extension anymore. It leaves, and the next click on
-        // the toolbar button brings the new one.
+        // This relay can't reach its extension anymore. It says so and leaves: a refresh,
+        // or the next click on the toolbar button, brings the new one.
         if (!alive()) {
             window.removeEventListener('message', listen);
-            relay.close();
+            const lost = lostComment(message);
+            if (lost) postRelay('down', lost);
+            gone();
             return;
         }
         relay.up(message);
@@ -88,7 +96,10 @@ if (installed?.alive()) {
     // event is still on its way down, and from before the overlay is on the page: the
     // overlay stops presses on its own buttons right there, for the listeners after it.
     const pressed = (event: Event): void => {
-        if (event.isTrusted) relay.input();
+        if (!event.isTrusted) return;
+        // Said before a comment is written, rather than when it can't be sent anymore.
+        if (alive()) relay.input();
+        else gone();
     };
     window.addEventListener('pointerdown', pressed, true);
     window.addEventListener('keydown', pressed, true);

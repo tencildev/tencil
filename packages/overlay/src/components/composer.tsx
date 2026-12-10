@@ -6,10 +6,13 @@ import type {
     ProviderThreadSummary,
     Thread,
 } from '@tencildev/protocol';
+import { mentionsAgent } from '@tencildev/protocol/mentions';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { COMMENT_PLACEHOLDER } from '../lib/comments.ts';
 import {
     cloudBlocked,
     cloudSide,
+    commentScope,
     openCloudSide,
     provider,
     providerMachines,
@@ -130,6 +133,8 @@ export function Composer() {
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
     // Models are this machine's; another machine runs its project's default.
     const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
+    const scope = commentScope(cloud ? 'cloud' : 'local');
+    const comments = scope.on;
     const models = cloud
         ? undefined
         : existing
@@ -176,21 +181,35 @@ export function Composer() {
             );
             if (!ok) return;
             const now = new Date().toISOString();
+            // As the bridge does: without `@tencil`, a new pin is a discussion among people.
+            const discussion = comments && !batching && !existing && !mentionsAgent(prompt);
+            const author = scope.viewer && {
+                name: scope.viewer.name,
+                login: scope.viewer.login,
+                avatarUrl: scope.viewer.avatarUrl,
+            };
             const optimistic: Thread = {
                 id,
                 title: prompt,
                 pageUrl: location.href,
                 anchor,
                 context,
-                status: batching ? 'draft' : existing ? 'working' : 'starting',
+                status: batching
+                    ? 'draft'
+                    : existing
+                      ? 'working'
+                      : discussion
+                        ? 'discussion'
+                        : 'starting',
                 resolved: false,
                 messages: [
                     {
                         id: `local:${id}`,
-                        role: 'user',
+                        role: discussion ? 'comment' : 'user',
                         text: prompt,
                         streaming: false,
                         createdAt: now,
+                        ...(author && { author }),
                     },
                 ],
                 provider: {
@@ -283,21 +302,24 @@ export function Composer() {
                 />
             )}
             <PromptInput
+                scope={scope}
                 placeholder={
                     cloud
-                        ? (blocked ?? 'What should change here?')
+                        ? (blocked ?? (comments ? COMMENT_PLACEHOLDER : 'What should change here?'))
                         : batching
                           ? 'Add a comment to the batch…'
-                          : !ready
+                          : !ready && !comments
                             ? 'Waiting for the agent connection…'
                             : existing
                               ? 'Continue the thread with this element…'
-                              : 'What should change here?'
+                              : comments
+                                ? COMMENT_PLACEHOLDER
+                                : 'What should change here?'
                 }
                 autoFocus
                 busy={busy}
-                // Queued comments don't need the agent until the batch is sent.
-                disabled={!ready && !batching}
+                // Queued comments and discussions don't need the agent until it's tagged.
+                disabled={cloud ? blocked !== null : !ready && !batching && !comments}
                 onSubmit={submit}
                 onCancel={() => {
                     draft.value = null;

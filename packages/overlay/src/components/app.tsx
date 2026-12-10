@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { lastError, threads } from '../lib/connection.ts';
+import { PENDING_OPEN_KEY } from '../lib/pin-link.ts';
 import { labels } from '../lib/shortcuts.ts';
 import {
     dockHidden,
@@ -13,7 +14,7 @@ import { dark } from '../lib/theme.ts';
 import { Composer } from './composer.tsx';
 import { Highlight } from './highlight.tsx';
 import { ImageViewer } from './image-viewer.tsx';
-import { Inbox, PENDING_OPEN_KEY, revealAnchor } from './inbox.tsx';
+import { Inbox, revealAnchor } from './inbox.tsx';
 import { MeasureGuides } from './measure-guides.tsx';
 import { PinPeek } from './pin-peek.tsx';
 import { Pins } from './pins.tsx';
@@ -83,7 +84,7 @@ function HiddenNotice() {
     );
 }
 
-/** Opens the pin the inbox navigated to once threads have loaded. */
+/** Opens the pin the inbox navigated to, or a pin link points at, once threads have loaded. */
 function usePendingOpen() {
     const loaded = threads.value;
     useEffect(() => {

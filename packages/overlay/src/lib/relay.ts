@@ -49,6 +49,11 @@ export type RelayDown =
     /** The socket closed: the overlay asks for a new one (`open`) after its usual wait. */
     | { kind: 'close'; code: number }
     /**
+     * The extension was updated or reloaded under this page: this relay can't reach it
+     * anymore. Only a refresh brings Tencil Cloud back, so there is nothing to retry.
+     */
+    | { kind: 'gone' }
+    /**
      * Tencil Cloud waits for the user in the extension's window before it serves this
      * page, or (`false`) it's done. Never for what: whether someone is signed in is none
      * of the page's business.

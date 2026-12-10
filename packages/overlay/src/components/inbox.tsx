@@ -10,6 +10,7 @@ import {
     send,
     threads,
 } from '../lib/connection.ts';
+import { PENDING_OPEN_KEY } from '../lib/pin-link.ts';
 import { labels } from '../lib/shortcuts.ts';
 import {
     currentPage,
@@ -20,12 +21,11 @@ import {
     sortedThreads,
 } from '../lib/state.ts';
 import { AgentIcon } from './agent-icons.tsx';
-import { CheckIcon, CloseIcon } from './icons.tsx';
+import { CheckIcon, CloseIcon, CodeIcon } from './icons.tsx';
 import { pinNumbers, pinVariant } from './pins.tsx';
 import { SideTag } from './thread-panel.tsx';
 
 /** Survives the full reload when jumping to a pin on another page. */
-export const PENDING_OPEN_KEY = 'tencil:open';
 
 type Scope = 'page' | 'all' | 'provider';
 
@@ -215,9 +215,13 @@ export function ProjectIcon({ project }: { project: ProviderProject }) {
 function InboxItem({ thread }: { thread: Thread }) {
     const pinned = Boolean(thread.anchor && thread.pageUrl);
     const samePage = !pinned || pageKey(thread.pageUrl!) === currentPage.value;
+    // The agent's latest answer, or the latest comment when people talk on the pin.
     const last = [...thread.messages]
         .reverse()
-        .find(message => message.role === 'assistant' && message.text.trim());
+        .find(
+            message =>
+                (message.role === 'assistant' && message.text.trim()) || message.role === 'comment',
+        );
     const open = () => {
         if (!samePage) {
             sessionStorage.setItem(PENDING_OPEN_KEY, thread.id);
@@ -241,14 +245,19 @@ function InboxItem({ thread }: { thread: Thread }) {
                 <span class={`thread-dot thread-dot-${thread.status}`} />
             )}
             <span class="inbox-item-body">
-                <span class="inbox-item-title">{thread.title}</span>
+                <ThreadTitle thread={thread} />
                 <span class="inbox-item-meta">
                     <SideTag threadId={thread.id} />
                     {!pinned && <span>Not pinned · </span>}
                     {pinned && !samePage && <span>{new URL(thread.pageUrl!).pathname} · </span>}
                     {statusLabel(thread)} · {timeAgo(thread.updatedAt)}
                 </span>
-                {last && <span class="inbox-item-preview">{last.text.slice(0, 140)}</span>}
+                {last && (
+                    <span class="inbox-item-preview">
+                        {last.role === 'comment' && last.author ? `${last.author.name}: ` : ''}
+                        {last.text.slice(0, 140)}
+                    </span>
+                )}
             </span>
         </button>
     );
@@ -278,6 +287,8 @@ function statusLabel(thread: Thread): string {
             return 'Needs input';
         case 'error':
             return 'Error';
+        case 'discussion':
+            return 'Discussion';
         default:
             return 'Done';
     }
@@ -302,4 +313,26 @@ export function timeAgo(iso: string): string {
     if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
     if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
     return `${Math.floor(seconds / 86_400)}d ago`;
+}
+
+/**
+ * A pin's title is `<element>: what they said` (the bridge's `titleFor`); the
+ * element shows as the chip the pin's header uses, the rest as text.
+ */
+function ThreadTitle({ thread }: { thread: Thread }) {
+    const context = thread.context;
+    const element = context ? (context.components[0]?.name ?? `<${context.tagName}>`) : undefined;
+    const prefix = `${element}: `;
+    if (!element || !thread.title.startsWith(prefix)) {
+        return <span class="inbox-item-title">{thread.title}</span>;
+    }
+    return (
+        <span class="inbox-item-title inbox-item-title-chip">
+            <span class="chip" title={context?.selector}>
+                <CodeIcon />
+                {element}
+            </span>
+            <span class="inbox-item-title-text">{thread.title.slice(prefix.length)}</span>
+        </span>
+    );
 }
