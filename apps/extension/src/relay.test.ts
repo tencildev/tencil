@@ -1511,6 +1511,41 @@ describe('asking for the window', () => {
         expect(site.asks('cloud.window')).toEqual([]);
         expect(site.sent()).toEqual([]);
     });
+
+    it('shows a linked site what it is linked to when the popup opens on a click', async () => {
+        const site = start();
+        await site.open();
+        site.receive(ready);
+        site.receive(linked);
+        site.down.length = 0;
+        // The toolbar button, which no page can press: no click on the page is needed.
+        site.page.active = false;
+        site.relay.act({ kind: 'open' });
+        await site.settle();
+
+        expect(site.view()).toMatchObject({ step: 'account', repo: 'acme/shop', branch: 'main' });
+        expect(site.pending()).toBe(false);
+        // The popup is open already: nobody is asked for it, and the page hears nothing.
+        expect(site.asks('cloud.window')).toEqual([]);
+        expect(site.down).toEqual([]);
+
+        site.relay.act({ kind: 'close' });
+        expect(site.view()).toBeNull();
+    });
+
+    it('leaves what waits to be shown as it is when the popup opens', async () => {
+        const site = start();
+        await site.open();
+        // Not a word from Tencil Cloud yet: nothing to show, and nothing made up.
+        site.relay.act({ kind: 'open' });
+        expect(site.view()).toBeNull();
+
+        site.receive(unknown);
+        const picker = site.view();
+        site.relay.act({ kind: 'open' });
+        expect(site.view()).toEqual(picker);
+        expect(site.sent()).toEqual([]);
+    });
 });
 
 describe('changing the link', () => {

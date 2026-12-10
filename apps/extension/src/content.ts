@@ -5,7 +5,7 @@ import { type CloudRequest, createRelay, type SetupView } from './relay.ts';
  * `relay.js`: the relay on a real page. It runs in the extension's own world of the
  * page, where the page's scripts can't reach it and the page's `connect-src` doesn't
  * apply to its socket. It puts nothing in the page's document: what the user has to see
- * or decide is drawn in a window of the extension's own. It stays for the life of the
+ * or decide is drawn in a popup of the extension's own. It stays for the life of the
  * page: the service worker turns it off and on, never the page.
  */
 
@@ -16,7 +16,7 @@ declare global {
     }
 }
 
-/** What the window shows, numbered so one that was overtaken on the way is never drawn. */
+/** What the popup shows, numbered so one that was overtaken on the way is never drawn. */
 export interface Shown {
     view: SetupView | null;
     seq: number;
@@ -96,7 +96,8 @@ if (installed?.alive()) {
         if (document.visibilityState === 'visible') relay.visible();
     });
     chrome.runtime.onMessage.addListener((message: RelayRequest, sender, respond) => {
-        // Only the service worker: a tab's own pages, the setup window included, go through it.
+        // Only the service worker: nothing in a tab reaches another tab's relay, and the
+        // popup asks the service worker.
         if (sender.id !== chrome.runtime.id || sender.tab) return;
         switch (message?.type) {
             case 'relay.view':

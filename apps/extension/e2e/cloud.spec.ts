@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Page, Worker } from '@playwright/test';
 import {
     asPageScript,
     badge,
@@ -7,23 +7,27 @@ import {
     expect,
     LOCAL_SITE,
     PLAIN_SITE,
-    setupWindow,
-    setupWindows,
+    popup,
+    popups,
+    RealPopup,
+    realPopups,
     test,
     untouched,
 } from './browser.ts';
 
 /**
  * The built extension in a real Chromium, on a page without Tencil, against a fake
- * Tencil Cloud. Signing in and picking happen in the setup window: a page of the
- * extension's own, which Playwright drives like any other page and the site can't reach.
+ * Tencil Cloud. Signing in and picking happen in the popup under the toolbar button: a
+ * page of the extension's own, which the site can't reach. Playwright has no page for
+ * Chrome's own popup, so most tests wait for it to open and then drive a stand-in for it
+ * (`popup`). The tests at the end drive Chrome's own.
  */
 const overlay = (page: Page) => page.locator('tencil-overlay');
 const status = (page: Page) => overlay(page).locator('.status-button');
 const linked = (page: Page) => overlay(page).locator('.status-dot.status-ok');
 const row = (setup: Page, name: string) =>
     setup.locator('.row').filter({ has: setup.locator('.name', { hasText: name }) });
-const ON = 'Tencil Cloud is on for this site. Click to turn it off.';
+const ON = 'Tencil Cloud is on for this site. Click to change it or turn it off.';
 const SETUP = 'Tencil Cloud needs you to set up this site. Click to continue.';
 
 /** Everything a script of the page can read: its messages, its storage and its DOM. */
@@ -52,6 +56,13 @@ const pageHeard = (page: Page) =>
             ),
     );
 
+/** The popup under the toolbar button of the tab `page` is in, as the extension put it there. */
+const underButton = (worker: Worker, page: Page) =>
+    worker.evaluate(async url => {
+        const tabId = (await chrome.tabs.query({})).find(tab => tab.url === url)?.id;
+        return chrome.action.getPopup({ tabId });
+    }, page.url());
+
 /** A relay message as a script of the page would post it, with no click behind it. */
 const forge = (page: Page, message: object) =>
     asPageScript(
@@ -66,17 +77,17 @@ async function link(
     repo: string,
     branch: string,
 ): Promise<void> {
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await row(setup, repo).click();
     await row(setup, branch).click();
     await setup.getByRole('button', { name: 'Link', exact: true }).click();
     await expect(linked(page)).toBeVisible();
-    // The note that it worked goes away by itself, and the window with it.
-    await expect.poll(() => setupWindows(context).length, { timeout: 8000 }).toBe(0);
+    // The note that it worked goes away by itself, and the popup with it.
+    await expect.poll(() => popups(context), { timeout: 8000 }).toBe(0);
 }
 
-test("signs in and links a site in a window of the extension's, out of the page's reach", async ({
+test("signs in and links a site in a popup of the extension's, out of the page's reach", async ({
     page,
     worker,
     cloud,
@@ -85,10 +96,10 @@ test("signs in and links a site in a window of the extension's, out of the page'
     await page.goto(`${LOCAL_SITE}/cart?session=secret-in-the-address`);
     await clickTencil(worker, page);
 
-    // No token yet: Tencil Cloud asks to sign in. The click opens the window for it.
-    const setup = await setupWindow(context);
+    // No token yet: Tencil Cloud asks to sign in. The click opens the popup for it.
+    const setup = await popup(context);
     expect(setup.url()).toMatch(/^chrome-extension:\/\//);
-    await expect(setup.locator('.site')).toHaveText(`This window is for ${LOCAL_SITE}`);
+    await expect(setup.locator('.site')).toHaveText(`This site: ${LOCAL_SITE}`);
     await expect(setup.getByRole('heading')).toHaveText('Sign in to Tencil Cloud');
     await expect(setup.locator('.text')).toHaveText(
         'Sign in with GitHub to change this site with Tencil Cloud.',
@@ -141,8 +152,8 @@ test("signs in and links a site in a window of the extension's, out of the page'
     );
     await expect(linked(page)).toBeVisible();
     expect(cloud.links.get(LOCAL_SITE)).toEqual({ repo: 'acme/storefront', branch: 'preview' });
-    // The note goes away by itself, and the window with it.
-    await expect.poll(() => setupWindows(context).length, { timeout: 8000 }).toBe(0);
+    // The note goes away by itself, and the popup with it.
+    await expect.poll(() => popups(context), { timeout: 8000 }).toBe(0);
     expect((await badge(worker, page)).title).toBe(ON);
 
     // The socket carried the page's origin and the extension's token, through the
@@ -241,7 +252,7 @@ test('takes one comment that was held up after a press in the overlay', async ({
     expect(cloud.received).toEqual([reply]);
 });
 
-test('lets a page open one window now and then, and never sign out or see a repository', async ({
+test('lets a page open one popup now and then, and never sign out or see a repository', async ({
     page,
     worker,
     cloud,
@@ -253,25 +264,40 @@ test('lets a page open one window now and then, and never sign out or see a repo
     const tokens = () => worker.evaluate(() => chrome.storage.local.get('tencilCloud'));
     const signedIn = await tokens();
 
-    // A script alone gets nothing: no window, and neither of the messages that used to
+    // A script alone gets nothing: no popup, and neither of the messages that used to
     // sign the user out and close the relay.
     await untouched(page);
     for (const kind of ['window', 'change-link', 'sign-out', 'close']) await forge(page, { kind });
     await page.waitForTimeout(700);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
     expect(await tokens()).toEqual(signedIn);
     expect(cloud.sockets()).toBe(1);
 
+    // The popup's own address is no use to a page either: the extension serves that page
+    // to itself alone, so no script reads it or says which tab it is for.
+    const address = await underButton(worker, page);
+    expect(address).toContain('/setup.html?tab=');
+    expect(
+        await page.evaluate(
+            url =>
+                fetch(url).then(
+                    () => 'read',
+                    () => 'refused',
+                ),
+            address,
+        ),
+    ).toBe('refused');
+
     // Right after a real click a page can press the overlay's buttons itself. Twenty
-    // times over, that is one window.
+    // times over, that is one popup.
     await page.getByRole('heading', { name: 'Storefront' }).click();
     for (let i = 0; i < 20; i++) await forge(page, { kind: 'change-link' });
     for (let i = 0; i < 20; i++) await forge(page, { kind: 'window' });
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await expect(row(setup, 'acme/secret-plans')).toBeVisible();
     await page.waitForTimeout(700);
-    expect(setupWindows(context)).toHaveLength(1);
-    // What that window lists stays in it.
+    expect(await popups(context)).toBe(1);
+    // What that popup lists stays in it.
     expect(await pageKnows(page)).not.toContain('secret-plans');
     // The site is still linked while the user looks at the list.
     await expect(linked(page)).toBeVisible();
@@ -282,7 +308,7 @@ test('lets a page open one window now and then, and never sign out or see a repo
     for (let i = 0; i < 20; i++) await forge(page, { kind: 'window' });
     await forge(page, { kind: 'sign-out' });
     await page.waitForTimeout(1000);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
     expect(await tokens()).toEqual(signedIn);
     expect(cloud.links.get(LOCAL_SITE)).toEqual({ repo: 'acme/storefront', branch: 'preview' });
 });
@@ -308,7 +334,7 @@ test('comes back with a new token when Tencil Cloud refuses the old one', async 
     expect(cloud.hellos.at(-1)?.message.token).toBe('access-2');
     await expect(linked(page)).toBeVisible();
     await expect(status(page)).not.toHaveAttribute('aria-label', /unreachable/);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
 });
 
 test('says so when a comment comes while it gets a new token, and sends nothing', async ({
@@ -355,7 +381,7 @@ test('says so when the repository has no branches, and offers another one', asyn
     cloud.branches = [];
     await page.goto(`${LOCAL_SITE}/cart`);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await row(setup, 'acme/storefront').click();
 
@@ -377,7 +403,7 @@ test('keeps the label on the Link button while Tencil Cloud links the site', asy
     cloud.linkDelay = 1500;
     await page.goto(`${LOCAL_SITE}/cart`);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await row(setup, 'acme/storefront').click();
     await row(setup, 'preview').click();
@@ -393,7 +419,7 @@ test('keeps the label on the Link button while Tencil Cloud links the site', asy
     await expect(linked(page)).toBeVisible();
 });
 
-test('signs out in the window only, and asks to sign in again', async ({
+test('signs out in the popup only, and asks to sign in again', async ({
     page,
     worker,
     cloud,
@@ -403,11 +429,11 @@ test('signs out in the window only, and asks to sign in again', async ({
     await clickTencil(worker, page);
     await link(page, context, 'acme/storefront', 'preview');
 
-    // "Sign out…" in the overlay's settings opens the window. It signs nobody out.
+    // "Sign out…" in the overlay's settings opens the popup. It signs nobody out.
     await overlay(page).getByRole('button', { name: 'Settings' }).click();
     await overlay(page).getByRole('button', { name: 'Account' }).click();
     await overlay(page).getByRole('button', { name: 'Sign out…' }).click();
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await expect(setup.getByRole('heading')).toHaveText('Linked to acme/storefront on preview.');
     await expect(setup.getByText('Signed in to Tencil Cloud as @ada')).toBeVisible();
     expect(await worker.evaluate(() => chrome.storage.local.get('tencilCloud'))).not.toEqual({});
@@ -427,7 +453,7 @@ test('signs out in the window only, and asks to sign in again', async ({
     expect(cloud.hellos.at(-1)?.message.token).toBe('access-2');
 });
 
-test('signs every tab out, not only the one the window is for', async ({
+test('signs every tab out, not only the one the popup is for', async ({
     page,
     worker,
     cloud,
@@ -447,7 +473,7 @@ test('signs every tab out, not only the one the window is for', async ({
     await overlay(page).getByRole('button', { name: 'Settings' }).click();
     await overlay(page).getByRole('button', { name: 'Account' }).click();
     await overlay(page).getByRole('button', { name: 'Sign out…' }).click();
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await setup.getByRole('button', { name: 'Sign out' }).click();
 
     // Nothing goes out with the old token anymore, from either tab.
@@ -461,7 +487,7 @@ test('says so when the sign-in window is closed', async ({ page, worker, cloud, 
     cloud.loggedIn = false;
     await page.goto(LOCAL_SITE);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
 
     const signIn = context.waitForEvent('page');
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
@@ -474,7 +500,7 @@ test('says so when the sign-in window is closed', async ({ page, worker, cloud, 
     await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
 });
 
-test('offers the sign-in again in a window that was closed while it waited', async ({
+test('offers the sign-in again in a popup that was closed while it waited', async ({
     page,
     worker,
     cloud,
@@ -483,17 +509,17 @@ test('offers the sign-in again in a window that was closed while it waited', asy
     cloud.loggedIn = false;
     await page.goto(LOCAL_SITE);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     const signIn = context.waitForEvent('page');
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await expect(setup.locator('.text')).toHaveText('Finish signing in in the window that opened.');
     const stale = await signIn;
 
-    // The user closes the setup window, not the sign-in, and asks for it again.
+    // The user closes the popup, not the sign-in, and asks for it again.
     await setup.close();
-    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect.poll(() => popups(context)).toBe(0);
     await clickTencil(worker, page);
-    const again = await setupWindow(context);
+    const again = await popup(context);
 
     // Not "finish signing in" with nothing to press.
     await expect(again.getByRole('heading')).toHaveText('Sign in to Tencil Cloud');
@@ -513,7 +539,7 @@ test('says so when the service worker is stopped while the sign-in window is ope
     cloud.loggedIn = false;
     await page.goto(LOCAL_SITE);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     const signIn = context.waitForEvent('page');
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await expect(setup.locator('.text')).toHaveText('Finish signing in in the window that opened.');
@@ -525,7 +551,7 @@ test('says so when the service worker is stopped while the sign-in window is ope
     await session.send('ServiceWorker.enable');
     await session.send('ServiceWorker.stopAllWorkers');
 
-    // Not left waiting for good: the window says so.
+    // Not left waiting for good: the popup says so.
     await expect(setup.locator('.error')).toHaveText('Sign-in did not finish. Try again.');
     // Chrome takes one sign-in at a time, and the old window is still its. Once that is
     // closed, a new try signs in.
@@ -535,28 +561,24 @@ test('says so when the service worker is stopped while the sign-in window is ope
     await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
 });
 
-test('opens the window again from the toolbar button and from the overlay', async ({
+test('opens the popup again from the toolbar button and from the overlay', async ({
     page,
     worker,
     context,
 }) => {
     await page.goto(LOCAL_SITE);
     await clickTencil(worker, page);
-    const first = await setupWindow(context);
+    const first = await popup(context);
     await first.close();
-    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect.poll(() => popups(context)).toBe(0);
 
-    // The toolbar button says setup waits: a click is for that, not for turning Tencil off.
+    // The popup waits under the toolbar button: a click opens it, and turns nothing off.
     await clickTencil(worker, page);
-    const second = await setupWindow(context);
+    const second = await popup(context);
     await expect(second.getByRole('heading')).toHaveText('Sign in to Tencil Cloud');
-    // Again brings it forward. There is one window per tab.
-    await clickTencil(worker, page);
-    await page.waitForTimeout(500);
-    expect(setupWindows(context)).toHaveLength(1);
     await expect(overlay(page)).toHaveCount(1);
     await second.close();
-    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect.poll(() => popups(context)).toBe(0);
 
     // The status card opens where the hint is: the hint steps aside, and comes back.
     const hint = overlay(page).locator('.toolbar-hint');
@@ -570,23 +592,25 @@ test('opens the window again from the toolbar button and from the overlay', asyn
 
     // "Open" in the overlay's toolbar: a real click on the page.
     await overlay(page).getByRole('button', { name: 'Open' }).click();
-    const third = await setupWindow(context);
+    const third = await popup(context);
 
-    // The window turns Tencil off for the site too.
+    // The popup turns Tencil off for the site too.
     await third.getByRole('button', { name: 'Turn off Tencil for this site' }).click();
     await expect(overlay(page)).toHaveCount(0);
-    await expect.poll(() => setupWindows(context).length).toBe(0);
-    expect((await badge(worker, page)).title).toBe('Turn on Tencil for this site');
+    await expect.poll(() => popups(context)).toBe(0);
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe('Turn on Tencil for this site');
 });
 
-test('stays on, with its window, when a single-page app changes its address', async ({
+test('stays on, with its popup, when a single-page app changes its address', async ({
     page,
     worker,
     context,
 }) => {
     await page.goto(`${LOCAL_SITE}/cart`);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
 
     // No new page: the address changes under the one that is there. Chrome reports a
     // load all the same.
@@ -596,38 +620,40 @@ test('stays on, with its window, when a single-page app changes its address', as
     });
     await page.waitForTimeout(1000);
 
-    expect(setupWindows(context)).toHaveLength(1);
+    expect(await popups(context)).toBe(1);
     expect((await badge(worker, page)).title).toBe(SETUP);
     await expect(overlay(page)).toHaveCount(1);
-    // What is done in the window still reaches the relay of that page.
+    // What is done in the popup still reaches the relay of that page.
     await setup.getByRole('button', { name: 'Sign in with GitHub' }).click();
     await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
 });
 
-test('closes the window with its tab, and when the tab goes elsewhere', async ({
+test('closes the popup with its tab, and when the tab goes elsewhere', async ({
     page,
     worker,
     context,
 }) => {
     await page.goto(LOCAL_SITE);
     await clickTencil(worker, page);
-    await setupWindow(context);
+    await popup(context);
     // Another page of the same site is another page: Tencil is not on there.
     await page.goto(`${LOCAL_SITE}/checkout`);
-    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect.poll(() => popups(context)).toBe(0);
     await expect(overlay(page)).toHaveCount(0);
-    expect((await badge(worker, page)).title).toBe('Turn on Tencil for this site');
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe('Turn on Tencil for this site');
 
     await clickTencil(worker, page);
-    await setupWindow(context);
+    await popup(context);
     await page.goto(`http://127.0.0.1:${new URL(LOCAL_SITE).port}/`);
-    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect.poll(() => popups(context)).toBe(0);
 
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
+    const setup = await popup(context);
     await expect(setup.locator('.site')).toContainText('http://127.0.0.1:');
     await page.close();
-    await expect.poll(() => setupWindows(context).length).toBe(0);
+    await expect.poll(() => popups(context)).toBe(0);
 });
 
 test('turns off from the extension, whatever the page does', async ({
@@ -647,10 +673,16 @@ test('turns off from the extension, whatever the page does', async ({
         delete (window as unknown as Record<string, unknown>).__TENCIL_RELAY__;
         window.addEventListener('message', event => event.stopImmediatePropagation(), true);
     });
+    // On a linked site the click opens the popup: what it is linked to, and the way off.
     await clickTencil(worker, page);
+    const setup = await popup(context);
+    await expect(setup.getByRole('heading')).toHaveText('Linked to acme/storefront on preview.');
+    await setup.getByRole('button', { name: 'Turn off Tencil for this site' }).click();
 
     await expect.poll(() => cloud.sockets()).toBe(0);
-    expect((await badge(worker, page)).title).toBe('Turn on Tencil for this site');
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe('Turn on Tencil for this site');
     // Off is off: the page can't ask the relay for a socket anymore.
     const hellos = cloud.hellos.length;
     await page.evaluate(() =>
@@ -674,29 +706,31 @@ test('loads a linked deployed site again on its own, until it is turned off', as
     const stored = () => worker.evaluate(() => chrome.storage.local.get('cloudOrigins'));
     await expect.poll(stored).toEqual({ cloudOrigins: [DEPLOYED_SITE] });
 
-    // No click this time, and no window: the site is linked.
+    // No click this time, and no popup: the site is linked.
     await page.reload();
     await expect(linked(page)).toBeVisible();
     expect((await badge(worker, page)).title).toBe(ON);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
 
-    // The link is gone the next time. A page load never opens a window by itself: the
+    // The link is gone the next time. A page load never opens the popup by itself: the
     // toolbar button says setup waits, and the click opens it.
     cloud.links.clear();
     await page.reload();
     await expect(status(page)).toHaveAttribute('aria-label', /Set up Tencil Cloud/);
     await expect.poll(async () => (await badge(worker, page)).title).toBe(SETUP);
     await page.waitForTimeout(700);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
     await clickTencil(worker, page);
-    const setup = await setupWindow(context);
-    await expect(setup.locator('.site')).toHaveText(`This window is for ${DEPLOYED_SITE}`);
+    const setup = await popup(context);
+    await expect(setup.locator('.site')).toHaveText(`This site: ${DEPLOYED_SITE}`);
     await expect(setup.getByRole('heading')).toHaveText('Which repository is this site?');
 
     await setup.getByRole('button', { name: 'Turn off Tencil for this site' }).click();
     await expect(overlay(page)).toHaveCount(0);
     await expect.poll(stored).toEqual({ cloudOrigins: [] });
-    expect((await badge(worker, page)).title).toBe('Turn on Tencil for this site');
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe('Turn on Tencil for this site');
     await page.reload();
     await page.waitForTimeout(500);
     await expect(overlay(page)).toHaveCount(0);
@@ -735,7 +769,7 @@ test('leaves a page that has Tencil already alone, and never takes its overlay a
     }
     await expect(overlay(page)).toHaveCount(0);
     expect(cloud.hellos).toHaveLength(0);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
 });
 
 test('leaves a deployed site on plain http alone, like a site without Tencil Cloud', async ({
@@ -756,7 +790,7 @@ test('leaves a deployed site on plain http alone, like a site without Tencil Clo
         });
     await expect(overlay(page)).toHaveCount(0);
     expect(cloud.hellos).toHaveLength(0);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
 });
 
 test('stays as it was while Tencil Cloud does not take the extension', async ({
@@ -777,7 +811,7 @@ test('stays as it was while Tencil Cloud does not take the extension', async ({
             color: 'rgb(217, 48, 37)',
         });
     await expect(overlay(page)).toHaveCount(0);
-    expect(setupWindows(context)).toHaveLength(0);
+    expect(await popups(context)).toBe(0);
 });
 
 test('asks for an update when Tencil Cloud speaks a newer protocol', async ({
@@ -805,4 +839,149 @@ test('asks for an update when Tencil Cloud speaks a newer protocol', async ({
     await expect
         .poll(() => worker.evaluate(() => chrome.storage.local.get('enabledOrigins')))
         .toEqual({ enabledOrigins: [LOCAL_SITE] });
+});
+
+test("signs in, links and turns off in Chrome's own popup", async ({
+    page,
+    worker,
+    cloud,
+    context,
+}, testInfo) => {
+    await page.goto(LOCAL_SITE);
+    expect(await underButton(worker, page)).toBe('');
+    await clickTencil(worker, page);
+
+    // The click that turned Tencil Cloud on opened it, under the toolbar button: a page
+    // of the extension's that is no tab, for this tab.
+    let real = await RealPopup.find(context);
+    await expect.poll(() => real.text()).toContain('Sign in to Tencil Cloud');
+    expect(await real.text()).toContain(`This site: ${LOCAL_SITE}`);
+    expect(await underButton(worker, page)).toMatch(
+        /^chrome-extension:\/\/.+\/setup\.html\?tab=\d+$/,
+    );
+    // As wide as it is made, and as tall as what is in it.
+    const signIn = await real.size();
+    expect(signIn.width).toBe(400);
+    expect(signIn.height).toBeLessThan(400);
+    await real.screenshot(testInfo.outputPath('popup-sign-in-light.png'));
+    await real.screenshot(testInfo.outputPath('popup-sign-in-dark.png'), 'dark');
+
+    // Chrome closes a popup that loses the focus to the sign-in's window, and the
+    // extension opens it again. Here it may also have stayed: whichever is open now.
+    await real.press('Sign in with GitHub');
+    await expect.poll(() => cloud.authorizations).toBe(1);
+    await expect.poll(() => realPopups(context)).toHaveLength(1);
+    real = await RealPopup.find(context);
+    await expect.poll(() => real.text()).toContain('Which repository is this site?');
+    // A list longer than the popup scrolls inside it: the popup never outgrows Chrome's.
+    expect((await real.size()).height).toBeLessThanOrEqual(600);
+    await real.screenshot(testInfo.outputPath('popup-repository-light.png'));
+    await real.screenshot(testInfo.outputPath('popup-repository-dark.png'), 'dark');
+
+    await real.press('acme/storefront');
+    await expect.poll(() => real.text()).toContain('Which branch is this site built from?');
+    await real.screenshot(testInfo.outputPath('popup-branch-light.png'));
+    await real.press('preview');
+    await expect
+        .poll(() => real.text())
+        .toContain(`Link ${LOCAL_SITE} to acme/storefront on preview?`);
+    await real.screenshot(testInfo.outputPath('popup-confirm-light.png'));
+    await real.press('Link');
+    await expect(linked(page)).toBeVisible();
+    expect(cloud.links.get(LOCAL_SITE)).toEqual({ repo: 'acme/storefront', branch: 'preview' });
+    // The note that it worked goes away by itself, and the popup with it.
+    await expect.poll(() => realPopups(context), { timeout: 8000 }).toHaveLength(0);
+    expect((await badge(worker, page)).title).toBe(ON);
+
+    // On a linked site the click opens the popup again: what it is linked to, the
+    // account, and the way off. It turns nothing off by itself.
+    await clickTencil(worker, page);
+    real = await RealPopup.find(context);
+    await expect.poll(() => real.text()).toContain('Linked to acme/storefront on preview.');
+    expect(await real.text()).toContain('Signed in to Tencil Cloud as @ada');
+    await expect(linked(page)).toBeVisible();
+    await real.screenshot(testInfo.outputPath('popup-account-light.png'));
+    await real.screenshot(testInfo.outputPath('popup-account-dark.png'), 'dark');
+
+    await real.press('Turn off Tencil for this site');
+    await expect(overlay(page)).toHaveCount(0);
+    await expect.poll(() => cloud.sockets()).toBe(0);
+    await expect.poll(() => realPopups(context)).toHaveLength(0);
+    // The next click is a plain one again: it turns Tencil on.
+    await expect.poll(() => underButton(worker, page)).toBe('');
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe('Turn on Tencil for this site');
+});
+
+test("tells the relay when Chrome's own popup is closed, and keeps none under a tab that left", async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    cloud.loggedIn = false;
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    let real = await RealPopup.find(context);
+    const signIn = context.waitForEvent('page');
+    await real.press('Sign in with GitHub');
+    const stale = await signIn;
+    await expect.poll(() => realPopups(context)).toHaveLength(1);
+    real = await RealPopup.find(context);
+    await expect.poll(() => real.text()).toContain('Finish signing in in the window that opened.');
+
+    // Closed while the sign-in waits: the next one offers the sign-in again.
+    await real.close();
+    await expect.poll(() => realPopups(context)).toHaveLength(0);
+    await clickTencil(worker, page);
+    real = await RealPopup.find(context);
+    await expect.poll(() => real.text()).toContain('Sign in with GitHub');
+    expect(await real.text()).not.toContain('Finish signing in');
+    await stale.close();
+
+    // Another page: Tencil is off there, the popup is gone, and none waits under the button.
+    await page.goto(`${LOCAL_SITE}/checkout`);
+    await expect.poll(() => realPopups(context)).toHaveLength(0);
+    await expect.poll(() => underButton(worker, page)).toBe('');
+    await expect
+        .poll(async () => (await badge(worker, page)).title)
+        .toBe('Turn on Tencil for this site');
+});
+
+test("scrolls a long list inside Chrome's own popup, with the way off in view", async ({
+    page,
+    worker,
+    cloud,
+    context,
+}, testInfo) => {
+    cloud.repositories = Array.from({ length: 60 }, (_, index) => `acme/repository-${index + 1}`);
+    await page.goto(LOCAL_SITE);
+    await clickTencil(worker, page);
+    let real = await RealPopup.find(context);
+    await real.press('Sign in with GitHub');
+    await expect.poll(() => realPopups(context)).toHaveLength(1);
+    real = await RealPopup.find(context);
+    await expect.poll(() => real.text()).toContain('acme/repository-60');
+
+    // As tall as Chrome lets a popup be, which is less than 600 in a small browser window,
+    // and no taller: the page itself never scrolls, so it never gets a scrollbar's width.
+    await expect
+        .poll(() =>
+            real.evaluate(`(() => {
+                const list = document.querySelector('.list');
+                const foot = document.querySelector('.foot').getBoundingClientRect();
+                return {
+                    width: innerWidth,
+                    // It takes the room there is: a list squeezed into the sign-in's
+                    // popup would pass for one that scrolls too.
+                    fits: innerHeight > 400 && innerHeight <= 600,
+                    page: document.documentElement.scrollHeight <= innerHeight,
+                    list: list.scrollHeight > list.clientHeight,
+                    foot: foot.top >= 0 && foot.bottom <= innerHeight,
+                };
+            })()`),
+        )
+        .toEqual({ width: 400, fits: true, page: true, list: true, foot: true });
+    await real.screenshot(testInfo.outputPath('popup-long-list-light.png'));
 });

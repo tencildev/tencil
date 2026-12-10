@@ -10,7 +10,7 @@ import type { ClientMessage, InstallLink, ServerMessage, SiteErrorCode } from '@
  * branches, whether anyone is signed in), and only messages a page may send go up.
  *
  * It draws nothing. Signing in, picking the repository and branch, confirming the link
- * and signing out happen in a window of the extension's own (`setup.ts`), which no page
+ * and signing out happen in a popup of the extension's own (`setup.ts`), which no page
  * can see, cover or click: the relay says what that window shows, and hears what the
  * user did there, through the service worker.
  *
@@ -19,7 +19,7 @@ import type { ClientMessage, InstallLink, ServerMessage, SiteErrorCode } from '@
  * until the overlay asks for one, and on a site that never used Tencil Cloud only right
  * after a press on the page.
  *
- * Plain logic: the socket, the service worker, the page and the window come in as `host`.
+ * Plain logic: the socket, the service worker, the page and the popup come in as `host`.
  */
 
 /**
@@ -108,7 +108,7 @@ export const NO_GESTURE =
 export const NOT_SENT =
     "Tencil Cloud wasn't connected just now, so this comment was not sent. Send it again.";
 
-/** What the window shows. Titles and button labels are the window's; the rest is decided here. */
+/** What the popup shows. Titles and button labels are the popup's; the rest is decided here. */
 export type SetupView =
     /** `error`: why the sign-in failed, where Tencil Cloud said so. */
     | { step: 'sign-in'; text?: string; state?: 'waiting' | 'failed'; error?: string }
@@ -150,7 +150,7 @@ export type SetupView =
     | { step: 'account'; repo: string; branch: string; login?: string; note?: string };
 
 /**
- * What the user did in the window, as the service worker passes it on. Signing in and
+ * What the user did in the popup, as the service worker passes it on. Signing in and
  * out are the service worker's to do: the relay only hears how they went.
  */
 export type SetupAction =
@@ -165,7 +165,9 @@ export type SetupAction =
     | { kind: 'back' }
     | { kind: 'retry' }
     | { kind: 'change' }
-    /** The window was closed. */
+    /** The popup was opened, and nothing waited to be shown in it. */
+    | { kind: 'open' }
+    /** The popup was closed. */
     | { kind: 'close' };
 
 /** What the relay asks or tells the service worker. An answer that never comes is `undefined`. */
@@ -175,7 +177,7 @@ export type CloudRequest =
     | { type: 'cloud.token'; force?: boolean }
     | { type: 'cloud.open'; url: string }
     | { type: 'cloud.linked'; origin: string }
-    /** The overlay asked for the window. The service worker decides whether it opens. */
+    /** The overlay asked for the popup. The service worker decides whether it opens. */
     | { type: 'cloud.window' };
 
 export interface Wire {
@@ -196,7 +198,7 @@ export interface RelayHost {
     /** Posts to the overlay. The page reads along. */
     down(message: RelayDown): void;
     /**
-     * What the window shows, or (null) nothing: it closes. `pending` says Tencil Cloud
+     * What the popup shows, or (null) nothing: it closes. `pending` says Tencil Cloud
      * waits for the user before it serves this page, which the toolbar button shows.
      */
     show(view: SetupView | null, pending: boolean): void;
@@ -217,7 +219,7 @@ export interface RelayHost {
 export interface Relay {
     /** A message from the page. Anything may be in it. */
     up(message: RelayUp): void;
-    /** From the window, through the service worker. */
+    /** From the popup, through the service worker. */
     act(action: SetupAction): void;
     /**
      * The user pressed a key or a button on the page: a trusted event, heard in the
@@ -342,7 +344,7 @@ export function createRelay(host: RelayHost): Relay {
     const note = (): string | undefined => (host.page.loopback ? LOOPBACK_NOTE : undefined);
 
     /**
-     * Shows `next` in the window. While the site has no link, the overlay hears that
+     * Shows `next` in the popup. While the site has no link, the overlay hears that
      * setup is going on: once per socket it knows of, never for which step, so a page
      * can't count its way to whether the user had to sign in.
      */
@@ -428,7 +430,7 @@ export function createRelay(host: RelayHost): Relay {
                 }
                 // Tencil Cloud keeps no socket for someone it doesn't know: one that was only
                 // told to sign in is closed after a few seconds. Nothing is lost by it. The
-                // sign-in is the window's, and the socket that follows it is opened here.
+                // sign-in is the popup's, and the socket that follows it is opened here.
                 if (view?.step === 'sign-in') return;
                 closed(code);
             },
@@ -453,7 +455,7 @@ export function createRelay(host: RelayHost): Relay {
         if (!view && reached) return;
         // What Tencil Cloud said before it closed stays up.
         if (view?.step === 'error') return;
-        // For the window, if it is open. Whether Tencil Cloud answers is the socket's to say.
+        // For the popup, if it is open. Whether Tencil Cloud answers is the socket's to say.
         show({ step: 'error', text: UNREACHABLE, action: 'reconnect' }, false);
     }
 
@@ -501,7 +503,7 @@ export function createRelay(host: RelayHost): Relay {
         show(repositories);
     }
 
-    /** Something Tencil Cloud said about linking the site: the window's, never the page's. */
+    /** Something Tencil Cloud said about linking the site: the popup's, never the page's. */
     function refused(message: Failure): void {
         picked = false;
         const text = String(message.message);
@@ -521,7 +523,7 @@ export function createRelay(host: RelayHost): Relay {
     }
 
     /**
-     * Signing in and picking are the window's. True when `message` was about those, and
+     * Signing in and picking are the popup's. True when `message` was about those, and
      * so isn't the overlay's to see.
      */
     function setUp(message: ServerMessage): boolean {
@@ -541,7 +543,7 @@ export function createRelay(host: RelayHost): Relay {
                 return true;
             case 'project.choices':
                 // On a linked site the picker is a change the user asked for. Not asked
-                // for, or called off by closing the window: nothing to show.
+                // for, or called off by closing the popup: nothing to show.
                 if (link && !awaiting) return true;
                 awaiting = false;
                 showRepositories(message);
@@ -814,7 +816,7 @@ export function createRelay(host: RelayHost): Relay {
                     return;
                 }
                 case 'branch':
-                    // Nothing is sent yet: the window asks once more, naming the site.
+                    // Nothing is sent yet: the popup asks once more, naming the site.
                     if (view?.step !== 'branch') return;
                     if (typeof action.name !== 'string' || !action.name) return;
                     show({ step: 'confirm', repo: view.repo, branch: action.name, note: note() });
@@ -853,13 +855,18 @@ export function createRelay(host: RelayHost): Relay {
                         picked = lastPick.type === 'branch.select';
                     }
                     return;
+                case 'open':
+                    // A linked site: what it is linked to, where the link is changed
+                    // and the user signs out. Anything else has its own view already.
+                    if (!view && link) show({ step: 'account', ...link, login, note: note() });
+                    return;
                 case 'close':
-                    // The sign-in can be asked for again when the window comes back. Said
+                    // The sign-in can be asked for again when the popup comes back. Said
                     // like any other change: that window draws what was last shown.
                     if (view?.step === 'sign-in' && view.state === 'waiting') {
                         show({ ...view, state: undefined });
                     }
-                    // A linked site keeps its link: closing the window calls the change off.
+                    // A linked site keeps its link: closing the popup calls the change off.
                     if (!link) return;
                     awaiting = false;
                     if (view) finish();
