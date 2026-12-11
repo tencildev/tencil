@@ -355,6 +355,60 @@ test('cancels comment mode with Escape without touching the page', async ({ page
     await expect(overlay(page).locator('.tool-active')).toHaveCount(0);
 });
 
+test('keeps the shortcuts on after a click on a button in a thread', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-write']);
+    await openPlayground(page);
+    const pin = overlay(page).locator('.pin .pin-body').first();
+    const thread = overlay(page).locator('.thread');
+    const commenting = overlay(page).locator('.tool-active', { hasText: 'Comment' });
+
+    // A letter typed in the reply box is the reply's, not a shortcut.
+    await pin.click();
+    const reply = thread.locator('textarea');
+    await reply.click();
+    await page.keyboard.type('cc');
+    await expect(reply).toHaveValue('cc');
+    await expect(commenting).toHaveCount(0);
+    await reply.fill('');
+
+    // The button keeps focus after its click: C starts a comment from there.
+    const copy = thread.locator('.thread-tools .icon-button').first();
+    await expect(copy).toHaveAttribute('title', 'Copy link to this pin');
+    await copy.click();
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(commenting).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+
+    // Escape closes the thread from there too, as its Close button says.
+    await pin.click();
+    await copy.click();
+    await page.keyboard.press('Escape');
+    await expect(thread).toHaveCount(0);
+
+    // An open menu keeps its keys: neither one closes the thread around it.
+    await pin.click();
+    const model = thread.locator('.model-toggle');
+    await model.press('Enter');
+    await expect(thread.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('c');
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+    await expect(thread).toBeVisible();
+    await model.press('Enter');
+    await thread.getByTitle('Close (Esc)').click();
+
+    // A row of the pins list keeps focus the same way once it opened its thread.
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    const row = overlay(page).locator('.inbox-item').first();
+    await row.click();
+    await expect(thread).toBeVisible();
+    await expect(row).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(commenting).toBeVisible();
+});
+
 test('comments on a disabled button, which gets no click', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');
