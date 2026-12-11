@@ -11,6 +11,7 @@ import {
     markRelay,
     tookCloud,
     unload,
+    unmarkCloud,
 } from './page.ts';
 import type { SetupAction } from './relay.ts';
 import type { PopupHello, PopupRequest, PopupUpdate } from './setup.ts';
@@ -102,6 +103,14 @@ interface TabRecord {
     clickedAt?: number;
     /** When the page last got the popup opened. */
     askedAt?: number;
+    /**
+     * The overlay beside the relay is the page's own (a site with Tencil built in), not
+     * one that was loaded from here: turning Tencil off takes Tencil Cloud away from it,
+     * and never the overlay.
+     */
+    own?: true;
+    /** The tab the popup's install link opened on GitHub, until its repositories are here. */
+    installTab?: number;
 }
 
 async function origins(key: string, area = chrome.storage.local): Promise<string[]> {
@@ -242,6 +251,52 @@ async function loadSide(tabId: number, origin: string): Promise<{ documentId?: s
     }
 }
 
+/** Whether the overlay on the page took the relay's mark: it offers the switch. */
+async function offersSwitch(tabId: number): Promise<boolean> {
+    const [took] = await chrome.scripting
+        .executeScript({ target: { tabId }, world: 'MAIN', func: tookCloud })
+        .catch(() => []);
+    return took?.result === true;
+}
+
+/**
+ * The page had Tencil already, its own: a site with Tencil built in, or a preview built
+ * for Tencil Cloud. No overlay goes in, and the page's is never taken off. On it is, and
+ * the badge says so. Where that overlay took the relay (`side`), it has Tencil Cloud in
+ * its switch, and the tab is kept for that alone (`own`). Anywhere else the relay goes
+ * again and the tab is not kept: there is nothing here for a click to turn off.
+ */
+async function besideOwn(
+    tabId: number,
+    origin: string,
+    side: { documentId?: string } | null,
+): Promise<void> {
+    if (side && (await offersSwitch(tabId))) {
+        // One that was loaded from here, in a tab that was lost track of since (the
+        // extension was updated under it), is not the page's: a click still takes it off.
+        const [ours] = await chrome.scripting
+            .executeScript({ target: { tabId }, world: 'MAIN', func: isLoaded })
+            .catch(() => []);
+        const record: TabRecord = {
+            mode: 'local',
+            origin,
+            ...side,
+            side: true,
+            ...(!ours?.result && { own: true }),
+        };
+        await inTurn(() => setTab(tabId, record));
+        return show(tabId, 'on');
+    }
+    if (side) {
+        await toRelay(tabId, { type: 'relay.close' });
+        await chrome.scripting
+            .executeScript({ target: { tabId }, world: 'MAIN', func: unmarkCloud })
+            .catch(() => undefined);
+    }
+    await leaveTab(tabId);
+    await show(tabId, 'on');
+}
+
 /**
  * The daemon's overlay, with the relay beside it where Tencil Cloud can work (`beside`).
  * `clicked`: the user asked for it just now, which a Tencil Cloud that takes over hears.
@@ -253,15 +308,10 @@ async function loadLocal(
     beside = true,
 ): Promise<void> {
     const target = { tabId };
-    // The page had Tencil already, its own. On it is, and the badge says so, but the tab is
-    // not kept: as ours, the next click would take the page's own overlay away. Nothing
-    // goes in either, the relay included.
     const [own] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: hasOverlay });
-    if (own?.result) {
-        await leaveTab(tabId);
-        return show(tabId, 'on');
-    }
+    // The relay goes in all the same: an overlay that is there hears of it (`markCloud`).
     const side = beside && takesCloud(origin) ? await loadSide(tabId, origin) : null;
+    if (own?.result) return besideOwn(tabId, origin, side);
     const record: TabRecord = { mode: 'local', origin, ...(side && { ...side, side: true }) };
     await inTurn(() => setTab(tabId, record));
     const [loaded] = await chrome.scripting.executeScript({
@@ -275,12 +325,8 @@ async function loadLocal(
     if (loaded?.result === 'blocked') {
         await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['overlay.js'] });
     }
-    // An overlay of the page's own that came up meanwhile: as above, and the relay goes.
-    if (loaded?.result === 'present') {
-        if (side) await toRelay(tabId, { type: 'relay.close' });
-        await leaveTab(tabId);
-        return show(tabId, 'on');
-    }
+    // An overlay of the page's own that came up meanwhile: as above.
+    if (loaded?.result === 'present') return besideOwn(tabId, origin, side);
     if (side && (await withoutSwitch(tabId, origin, clicked))) return;
     await show(tabId, 'on');
 }
@@ -320,10 +366,7 @@ async function toDaemon(tabId: number, record: TabRecord): Promise<LocalAnswer> 
  */
 async function withoutSwitch(tabId: number, origin: string, clicked: boolean): Promise<boolean> {
     const target = { tabId };
-    const [took] = await chrome.scripting
-        .executeScript({ target, world: 'MAIN', func: tookCloud })
-        .catch(() => []);
-    if (took?.result === true) return false;
+    if (await offersSwitch(tabId)) return false;
     await toRelay(tabId, { type: 'relay.close' });
     await inTurn(() => setTab(tabId, { mode: 'local', origin }));
     if (!(await origins(CLOUD_KEY)).includes(origin)) return false;
@@ -423,12 +466,73 @@ async function rememberCloud(tabId: number | undefined, origin: string): Promise
     await chrome.permissions.addHostAccessRequest({ tabId, pattern });
 }
 
-/** Only GitHub (to install the App) and Tencil Cloud itself open from the popup. */
-async function openTab(url: unknown): Promise<boolean> {
+/**
+ * Only GitHub (to install the App) and Tencil Cloud itself open from the popup. `github`:
+ * the tab that went to GitHub.
+ */
+async function openTab(url: unknown): Promise<{ ok: boolean; github?: number }> {
     const origin = typeof url === 'string' ? originOf(url) : undefined;
-    if (origin !== 'https://github.com' && origin !== originOf(CLOUD_URL)) return false;
-    await chrome.tabs.create({ url: url as string });
-    return true;
+    if (origin !== 'https://github.com' && origin !== originOf(CLOUD_URL)) return { ok: false };
+    const tab = await chrome.tabs.create({ url: url as string });
+    return { ok: true, ...(origin === 'https://github.com' && { github: tab?.id }) };
+}
+
+/** Where GitHub sends the user once the App is installed, or what it reaches was changed. */
+const INSTALLED_PATHS = ['/github/callback', '/github/installed'];
+
+function isInstalledPage(url: string | undefined): boolean {
+    try {
+        const { origin, pathname } = new URL(url ?? '');
+        return origin === originOf(CLOUD_URL) && INSTALLED_PATHS.includes(pathname);
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * A tab finished loading the page GitHub sends the user back to. If the popup's install
+ * link opened that tab, the relay of the site it was opened from asks for its repositories
+ * again, and says so when there is news (`cloud.installed`). Chrome tells the address of a
+ * tab on Tencil Cloud's own host, which is all that is read: never the page.
+ */
+async function installLanded(tabId: number, url: string | undefined): Promise<void> {
+    if (!isInstalledPage(url)) return;
+    const site = Object.entries(await tabs()).find(([, record]) => record.installTab === tabId);
+    if (!site) return;
+    await toRelay(Number(site[0]), { type: 'relay.act', action: { kind: 'installed' } });
+}
+
+/** The tab the user is looking at: the one in front, in the window that has the focus. */
+async function inFront(tab: chrome.tabs.Tab | undefined): Promise<boolean> {
+    if (!tab?.active) return false;
+    const window = await chrome.windows.get(tab.windowId).catch(() => undefined);
+    return window?.focused === true;
+}
+
+/**
+ * The repositories of a site changed after its popup sent the user to GitHub: back to the
+ * site, with the popup open on the new list, and nothing to press. The tab GitHub was in
+ * closes while it still shows the page that only says to go back. Once per install link:
+ * without one, a relay's word moves no tab. Only while the user is still in one of the
+ * two tabs: the news can come long after they left for something else.
+ */
+async function backFromInstall(tabId: number): Promise<void> {
+    const installTab = await inTurn(async () => {
+        const record = await tabOf(tabId);
+        if (!hasRelay(record) || record.installTab === undefined) return undefined;
+        await setTab(tabId, { ...record, installTab: undefined });
+        return record.installTab;
+    });
+    if (installTab === undefined) return;
+    const site = await chrome.tabs.get(tabId).catch(() => undefined);
+    const left = await chrome.tabs.get(installTab).catch(() => undefined);
+    // The user went on to something else meanwhile, another window or another app
+    // included: nothing is pulled to the front, and the list waits under the toolbar button.
+    if (!site || !((await inFront(site)) || (await inFront(left)))) return;
+    await chrome.tabs.update(tabId, { active: true }).catch(() => undefined);
+    await chrome.windows.update(site.windowId, { focused: true }).catch(() => undefined);
+    if (isInstalledPage(left?.url)) await chrome.tabs.remove(installTab).catch(() => undefined);
+    if ((await openPopup(tabId, true)) === 'unfocused') void openPopupSoon(tabId);
 }
 
 /** To the relay in a tab's own page. A tab without one answers nothing. */
@@ -585,8 +689,13 @@ async function turnOff(tabId: number, origin: string): Promise<void> {
     // The overlay first, while a script still goes into the page: a tab nobody clicked the
     // toolbar button in is reached only through the access `forgetCloud` hands back. Where
     // none goes in anymore, the relay tells the overlay that is left that its socket closed.
+    // An overlay of the page's own stays where it is: only the relay's mark goes.
     await chrome.scripting
-        .executeScript({ target: { tabId }, world: 'MAIN', func: unload })
+        .executeScript({
+            target: { tabId },
+            world: 'MAIN',
+            func: record?.own ? unmarkCloud : unload,
+        })
         .catch(() => undefined);
     if (record?.mode !== 'local' || record.side) await toRelay(tabId, { type: 'relay.close' });
     await setOrigin(ENABLED_KEY, origin, false);
@@ -662,8 +771,20 @@ async function answerRelay(
         }
         case 'cloud.token':
             return accessToken(message.force === true);
-        case 'cloud.open':
-            return { ok: await openTab(message.url) };
+        case 'cloud.open': {
+            const { ok, github } = await openTab(message.url);
+            // To GitHub, for the App: the tab is kept, to come back from by itself.
+            if (github !== undefined && (await isCurrent(tabId, sender))) {
+                await inTurn(async () => {
+                    const current = await tabOf(tabId);
+                    if (hasRelay(current)) await setTab(tabId, { ...current, installTab: github });
+                });
+            }
+            return { ok };
+        }
+        case 'cloud.installed':
+            if (await isCurrent(tabId, sender)) await backFromInstall(tabId);
+            return { ok: true };
         case 'cloud.linked':
             // The page the relay runs in, not whatever origin it names.
             if (message.origin === originOf(sender.url ?? '')) {
@@ -830,6 +951,7 @@ chrome.action.onClicked.addListener(async tab => {
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     if (change.status !== 'loading' && change.status !== 'complete') return;
+    if (change.status === 'complete') await installLanded(tabId, tab.url).catch(() => undefined);
     const record = await tabOf(tabId);
     // Tencil Cloud stays on while the tab stays in the page it went into, whatever that
     // page does to its address. With a daemon it is as it always was.

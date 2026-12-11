@@ -452,7 +452,11 @@ export function createSetup(
             }
             case 'install':
                 return [
-                    el('p', 'text', 'Finish on GitHub, then come back here.'),
+                    el(
+                        'p',
+                        'text',
+                        'Finish on GitHub. Your repositories show up here when that is done.',
+                    ),
                     button('primary', 'Refresh', () => act({ kind: 'refresh' })),
                 ];
             case 'branch': {
