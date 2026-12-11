@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import type {
+    Anchor,
     ElementContext,
     ImageAttachment,
     ProviderMachine,
@@ -37,7 +38,7 @@ import { newId } from '../lib/id.ts';
 import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
-import { popoverPosition, resolveAnchor } from '../lib/position.ts';
+import { anchorElement, type Point, popoverPosition, resolveAnchor } from '../lib/position.ts';
 import { postRelay } from '../lib/relay.ts';
 import { captureElement } from '../lib/screenshot.ts';
 import {
@@ -88,6 +89,8 @@ export function Composer() {
     const [threadModel, setThreadModel] = useState<string | null>(null);
     // A new pick is a new composer: it starts beside its pin again.
     const drag = usePopoverDrag(pending?.anchor ?? null);
+    /** Where this pick last pointed, for while its element is off the page. */
+    const lastPoint = useRef<{ anchor: Anchor; point: Point } | null>(null);
 
     const providerReady = provider.value?.state === 'ready';
     const providerId = provider.value?.id;
@@ -122,7 +125,12 @@ export function Composer() {
     });
 
     if (!pending) return null;
-    const point = resolveAnchor(pending.anchor, pending.element);
+    const pointed = resolveAnchor(pending.anchor, pending.element);
+    if (pointed) lastPoint.current = { anchor: pending.anchor, point: pointed };
+    // The page took the element away, or hid it: the box stays where it was. Closing it
+    // would throw away what is typed in it.
+    const point =
+        pointed ?? (lastPoint.current?.anchor === pending.anchor ? lastPoint.current.point : null);
     if (!point) return null;
     const size = { width: WIDTH, height };
     const { left, top, origin } = drag.place(popoverPosition(point, size), size);
@@ -158,9 +166,13 @@ export function Composer() {
         try {
             const context = withSpacing(await pending.context, pending);
             const attachments: ImageAttachment[] = [];
+            // The element as it is now; one that left the page, or is hidden, has nothing to show.
+            const element = resolveAnchor(pending.anchor, pending.element)
+                ? anchorElement(pending.anchor, pending.element)
+                : null;
             // Turned off in Settings meanwhile: nothing is attached.
-            if (withScreenshot && screenshotAvailable.value) {
-                const shot = await captureElement(pending.element, getHost());
+            if (withScreenshot && screenshotAvailable.value && element) {
+                const shot = await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
             const id = newId();

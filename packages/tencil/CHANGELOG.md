@@ -1,5 +1,11 @@
 # tencil
 
+## 0.20.1
+
+### Patch Changes
+
+- [#77](https://github.com/tencildev/tencil/pull/77) [`cc16e23`](https://github.com/tencildev/tencil/commit/cc16e23347509b68189977bc030c131faed86713) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A comment you are typing no longer disappears when the page draws the element under it again, as a list that updates by itself does. The comment box follows the new element, and stays where it was when the element is gone.
+
 ## 0.20.0
 
 ### Minor Changes

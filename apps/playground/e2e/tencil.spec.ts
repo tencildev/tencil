@@ -258,6 +258,95 @@ test('drags the toolbar to another corner', async ({ page }) => {
     await expect(overlay(page).locator('.toolbar-wrap')).toHaveClass(/dock-bottom-right/);
 });
 
+/** Long enough for the overlay to notice a change on the page and draw again. */
+async function nextFrames(page: Page) {
+    await page.evaluate(
+        () =>
+            new Promise<void>(resolve => {
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+            }),
+    );
+}
+
+test('keeps a comment being typed when the page builds its element again', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    const textarea = composer.locator('textarea');
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('Make this ');
+    const from = await settledBox(composer, 380);
+
+    // A list drawn from scratch on every update leaves a new node where the picked one was.
+    await page.getByRole('button', { name: 'Choose Pro' }).evaluate(button => {
+        button.replaceWith(button.cloneNode(true));
+    });
+    await nextFrames(page);
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('button green');
+    await expect(textarea).toHaveValue('Make this button green');
+    // Still beside the element, with its pin on the new node.
+    const after = (await composer.boundingBox())!;
+    expect(Math.abs(after.x - from.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - from.y)).toBeLessThan(2);
+    await expect(overlay(page).locator('.pin-draft .pin-body')).toBeVisible();
+
+    await textarea.press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-user')).toHaveText('Make this button green');
+    await expect(thread.locator('.chip')).toContainText('PricingCard');
+    await expect(overlay(page).locator('.pin.pin-done')).toHaveCount(1, { timeout: 10_000 });
+});
+
+test('keeps a comment being typed when its element leaves the page', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    const textarea = composer.locator('textarea');
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('Make this ');
+    const from = await settledBox(composer, 380);
+
+    await page.getByRole('button', { name: 'Choose Pro' }).evaluate(button => button.remove());
+    await nextFrames(page);
+    // Nothing to point at anymore: the box stays where it was, the pin goes.
+    await expect(overlay(page).locator('.pin-draft')).toHaveCount(0);
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('button green');
+    await expect(textarea).toHaveValue('Make this button green');
+    const after = (await composer.boundingBox())!;
+    expect(Math.abs(after.x - from.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - from.y)).toBeLessThan(2);
+
+    await textarea.press('Enter');
+    await expect(overlay(page).locator('.message-user')).toHaveText('Make this button green');
+});
+
+test('keeps the comment box off a neighbour that takes the place of its element', async ({
+    page,
+}) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Get started' }).click();
+    const composer = overlay(page).locator('.composer');
+    const textarea = composer.locator('textarea');
+    await expect(textarea).toBeFocused();
+    await textarea.pressSequentially('Make this ');
+    const from = await settledBox(composer, 380);
+
+    // The next button is now the first of its kind, where the selector looks.
+    await page.getByRole('button', { name: 'Get started' }).evaluate(button => button.remove());
+    await nextFrames(page);
+    await expect(overlay(page).locator('.pin-draft')).toHaveCount(0);
+    await expect(textarea).toBeFocused();
+    await expect(textarea).toHaveValue('Make this ');
+    const after = (await composer.boundingBox())!;
+    expect(Math.abs(after.x - from.x)).toBeLessThan(2);
+    expect(Math.abs(after.y - from.y)).toBeLessThan(2);
+});
+
 test('cancels comment mode with Escape without touching the page', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');
@@ -319,6 +408,60 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
     await openPlayground(page);
     await typeReply();
     expect(await taken()).toEqual({ count: 2 });
+});
+
+test('keeps the shortcuts on after a click on a button in a thread', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-write']);
+    await openPlayground(page);
+    const pin = overlay(page).locator('.pin .pin-body').first();
+    const thread = overlay(page).locator('.thread');
+    const commenting = overlay(page).locator('.tool-active', { hasText: 'Comment' });
+
+    // A letter typed in the reply box is the reply's, not a shortcut.
+    await pin.click();
+    const reply = thread.locator('textarea');
+    await reply.click();
+    await page.keyboard.type('cc');
+    await expect(reply).toHaveValue('cc');
+    await expect(commenting).toHaveCount(0);
+    await reply.fill('');
+
+    // The button keeps focus after its click: C starts a comment from there.
+    const copy = thread.locator('.thread-tools .icon-button').first();
+    await expect(copy).toHaveAttribute('title', 'Copy link to this pin');
+    await copy.click();
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(commenting).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+
+    // Escape closes the thread from there too, as its Close button says.
+    await pin.click();
+    await copy.click();
+    await page.keyboard.press('Escape');
+    await expect(thread).toHaveCount(0);
+
+    // An open menu keeps its keys: neither one closes the thread around it.
+    await pin.click();
+    const model = thread.locator('.model-toggle');
+    await model.press('Enter');
+    await expect(thread.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('c');
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+    await expect(thread).toBeVisible();
+    await model.press('Enter');
+    await thread.getByTitle('Close (Esc)').click();
+
+    // A row of the pins list keeps focus the same way once it opened its thread.
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    const row = overlay(page).locator('.inbox-item').first();
+    await row.click();
+    await expect(thread).toBeVisible();
+    await expect(row).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(commenting).toBeVisible();
 });
 
 test('comments on a disabled button, which gets no click', async ({ page }) => {
