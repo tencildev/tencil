@@ -91,7 +91,7 @@ export class Bridge {
     readonly #watches = new Map<string, () => void>();
     readonly #pendingBroadcast = new Map<string, ReturnType<typeof setTimeout>>();
     /**
-     * Screenshots of queued comments and of discussions, kept in memory until
+     * Images of queued comments and of discussions, kept in memory until
      * the batch is sent or the discussion is handed to the agent.
      */
     readonly #draftAttachments = new Map<string, ImageAttachment[]>();
@@ -174,6 +174,10 @@ export class Bridge {
                     const draft = this.#require(message.threadId);
                     if (draft.status !== 'draft')
                         throw new Error('Only queued comments can be edited');
+                    if (message.attachments?.length) {
+                        const own = this.#draftAttachments.get(draft.id) ?? [];
+                        this.#draftAttachments.set(draft.id, [...own, ...message.attachments]);
+                    }
                     const [first] = draft.messages;
                     this.#update(draft.id, thread => ({
                         ...thread,
@@ -355,7 +359,7 @@ export class Bridge {
                     prompt: message.prompt,
                     pageUrl: message.pageUrl,
                     context: message.context,
-                    hasScreenshot: message.attachments.length > 0,
+                    ...imageCounts(message.attachments),
                     instructions: this.#instructions(),
                 }),
                 attachments: message.attachments,
@@ -447,7 +451,12 @@ export class Bridge {
         const attachments: ImageAttachment[] = [];
         const comments = drafts.map(({ thread, number, context, pageUrl }) => {
             const own = this.#draftAttachments.get(thread.id) ?? [];
-            const screenshots = own.map((_, index) => attachments.length + index + 1);
+            const positions = (pasted: boolean) =>
+                own.flatMap((image, index) =>
+                    (image.pasted ?? false) === pasted ? [attachments.length + index + 1] : [],
+                );
+            const screenshots = positions(false);
+            const pastedImages = positions(true);
             attachments.push(...own);
             return {
                 number,
@@ -455,13 +464,14 @@ export class Bridge {
                 pageUrl,
                 context,
                 screenshots,
+                pastedImages,
             };
         });
         const text =
             drafts.length === 1
                 ? renderPrompt({
                       ...comments[0]!,
-                      hasScreenshot: attachments.length > 0,
+                      ...imageCounts(attachments),
                       instructions: this.#instructions(),
                   })
                 : renderBatchPrompt(comments, this.#instructions());
@@ -570,7 +580,7 @@ export class Bridge {
                     prompt: message.prompt,
                     pageUrl: message.pageUrl,
                     context: message.context,
-                    hasScreenshot: message.attachments.length > 0,
+                    ...imageCounts(message.attachments),
                     instructions: this.#instructions(),
                 }),
                 attachments: message.attachments,
@@ -770,7 +780,7 @@ export class Bridge {
                     prompt: message.text,
                     pageUrl,
                     context,
-                    hasScreenshot: attachments.length > 0,
+                    ...imageCounts(attachments),
                     discussion,
                     instructions: this.#instructions(),
                 }),
@@ -1242,4 +1252,9 @@ export function mergeStep(thread: Thread, step: ThreadStep): Thread {
         steps = steps.filter((_, i) => i !== (drop === -1 ? 0 : drop));
     }
     return { ...thread, steps };
+}
+
+function imageCounts(attachments: ImageAttachment[]) {
+    const pastedImages = attachments.filter(image => image.pasted).length;
+    return { hasScreenshot: attachments.length > pastedImages, pastedImages };
 }

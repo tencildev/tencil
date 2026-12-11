@@ -8,7 +8,7 @@ import type {
     Thread,
 } from '@tencildev/protocol';
 import { mentionsAgent } from '@tencildev/protocol/mentions';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { COMMENT_PLACEHOLDER } from '../lib/comments.ts';
 import {
     cloudBlocked,
@@ -55,6 +55,7 @@ import {
     screenshotAvailable,
     startPicking,
 } from '../lib/state.ts';
+import { useHeight } from '../lib/use-height.ts';
 import { AgentIcon } from './agent-icons.tsx';
 import {
     CameraIcon,
@@ -81,7 +82,7 @@ export function Composer() {
     layoutTick.value;
     const pending = draft.value;
     const ref = useRef<HTMLDivElement>(null);
-    const [height, setHeight] = useState(140);
+    const height = useHeight(ref, 140);
     const [withScreenshot, setWithScreenshot] = useState(false);
     const [busy, setBusy] = useState(false);
     const [menu, setMenu] = useState<'target' | 'model' | 'machine' | null>(null);
@@ -120,10 +121,6 @@ export function Composer() {
         }
     }, [existing?.id, pending, providerReady]);
 
-    useLayoutEffect(() => {
-        if (ref.current) setHeight(ref.current.offsetHeight);
-    });
-
     if (!pending) return null;
     const pointed = resolveAnchor(pending.anchor, pending.element);
     if (pointed) lastPoint.current = { anchor: pending.anchor, point: pointed };
@@ -161,7 +158,7 @@ export function Composer() {
             ? threadModel
             : null;
 
-    const submit = async (prompt: string) => {
+    const submit = async (prompt: string, images: ImageAttachment[]) => {
         setBusy(true);
         try {
             const context = withSpacing(await pending.context, pending);
@@ -175,6 +172,7 @@ export function Composer() {
                 const shot = await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
+            attachments.push(...images);
             const id = newId();
             const anchor = { ...pending.anchor, selector: context.selector };
             const runSide: RunSide = cloud ? 'cloud' : 'local';

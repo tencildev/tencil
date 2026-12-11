@@ -1,3 +1,4 @@
+import type { ImageAttachment } from '@tencildev/protocol';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { handOffBlocked } from '../lib/cloud-auth.ts';
@@ -10,9 +11,10 @@ import {
     type Suggestion,
     suggestionsFor,
 } from '../lib/comments.ts';
-import { commentScope } from '../lib/connection.ts';
+import { commentScope, lastError } from '../lib/connection.ts';
+import { imageFiles, MAX_IMAGES, type PastedImage, readImage } from '../lib/pasted-image.ts';
 import { Avatar } from './avatar.tsx';
-import { ArrowUpIcon, TencilLogo } from './icons.tsx';
+import { ArrowUpIcon, CloseIcon, TencilLogo } from './icons.tsx';
 
 interface Props {
     placeholder: string;
@@ -23,19 +25,22 @@ interface Props {
     autoFocus?: boolean;
     disabled?: boolean;
     busy?: boolean;
-    onSubmit: (text: string) => void | Promise<void>;
+    /** Off where the message can't carry images. */
+    pasteImages?: boolean;
+    onSubmit: (text: string, images: ImageAttachment[]) => void | Promise<void>;
     onCancel?: () => void;
     /** Extra controls rendered left of the send button. */
     children?: ComponentChildren;
 }
 
 /**
- * Enter sends, Shift+Enter adds a line, Escape cancels. With comments on,
+ * Enter sends, Shift+Enter adds a line, Escape cancels. Pasted images go along. With comments on,
  * `@` suggests the agent and the members to mention.
  */
 export function PromptInput({
     placeholder,
     scope = commentScope('local'),
+    pasteImages = true,
     initialText = '',
     autoFocus,
     disabled,
@@ -45,6 +50,9 @@ export function PromptInput({
     children,
 }: Props) {
     const [text, setText] = useState(initialText);
+    const [images, setImages] = useState<PastedImage[]>([]);
+    /** Pasted images still being read; sending waits for them. */
+    const [reading, setReading] = useState(0);
     const [caret, setCaret] = useState(initialText.length);
     const [active, setActive] = useState(0);
     /** The `@` whose popup Escape closed; it stays closed until another one. */
@@ -81,13 +89,32 @@ export function PromptInput({
     const highlighted = Math.min(active, suggestions.length - 1);
 
     const blocked = handOffBlocked(text, scope);
-    const canSend = text.trim().length > 0 && !disabled && !busy && !blocked;
+    const canSend = text.trim().length > 0 && !disabled && !busy && !blocked && reading === 0;
     const submit = async () => {
         if (!canSend) return;
         const value = text.trim();
-        await onSubmit(value);
+        await onSubmit(
+            value,
+            images.map(image => image.attachment),
+        );
         setText('');
+        setImages([]);
         setCaret(0);
+    };
+
+    const paste = async (files: File[]) => {
+        setReading(files.length);
+        const results = await Promise.allSettled(files.map(readImage));
+        const read = results.flatMap(result =>
+            result.status === 'fulfilled' ? [result.value] : [],
+        );
+        setReading(0);
+        setImages(current => [...current, ...read].slice(0, MAX_IMAGES));
+        if (images.length + read.length > MAX_IMAGES) {
+            showError(`You can paste up to ${MAX_IMAGES} images`);
+        } else if (read.length < files.length) {
+            showError("Couldn't read the pasted image");
+        }
     };
 
     const pick = (suggestion: Suggestion) => {
@@ -168,6 +195,27 @@ export function PromptInput({
                     ))}
                 </div>
             )}
+            {images.length > 0 && (
+                <div class="prompt-images">
+                    {images.map((image, index) => (
+                        <div key={index} class="prompt-image">
+                            <Thumbnail bitmap={image.bitmap} />
+                            <button
+                                type="button"
+                                class="prompt-image-remove"
+                                title="Remove image"
+                                aria-label={`Remove image ${index + 1}`}
+                                onClick={() => {
+                                    setImages(current => current.filter(other => other !== image));
+                                    ref.current?.focus({ preventScroll: true });
+                                }}
+                            >
+                                <CloseIcon />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
             <div class="prompt-field">
                 {hasMentions && (
                     <div ref={highlightRef} class="prompt-highlight" aria-hidden="true">
@@ -218,6 +266,14 @@ export function PromptInput({
                         // A new `@` (or the same one typed again) opens the popup again.
                         const typed = mentionQuery(textarea.value, textarea.selectionStart);
                         if (typed?.start !== dismissed) setDismissed(null);
+                    }}
+                    onPaste={event => {
+                        // The page may take pasted files too, e.g. for an upload.
+                        event.stopPropagation();
+                        const files = pasteImages ? imageFiles(event.clipboardData) : [];
+                        if (files.length === 0) return;
+                        event.preventDefault();
+                        if (reading === 0) void paste(files);
                     }}
                     onKeyUp={track}
                     onClick={track}
@@ -277,4 +333,37 @@ export function PromptInput({
             {blocked && <p class="hint prompt-hint">{blocked}</p>}
         </div>
     );
+}
+
+function showError(message: string): void {
+    lastError.value = { message, at: Date.now() };
+}
+
+const THUMBNAIL = 52;
+
+/** The middle of the image, cropped to a square. */
+function Thumbnail({ bitmap }: { bitmap: ImageBitmap }) {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useLayoutEffect(() => {
+        const canvas = ref.current;
+        const context = canvas?.getContext('2d');
+        if (!canvas || !context) return;
+        const size = Math.round(THUMBNAIL * (window.devicePixelRatio || 1));
+        canvas.width = size;
+        canvas.height = size;
+        const side = Math.min(bitmap.width, bitmap.height);
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(
+            bitmap,
+            (bitmap.width - side) / 2,
+            (bitmap.height - side) / 2,
+            side,
+            side,
+            0,
+            0,
+            size,
+            size,
+        );
+    }, [bitmap]);
+    return <canvas ref={ref} role="img" aria-label="Pasted image" />;
 }

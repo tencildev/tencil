@@ -88,5 +88,7 @@ export const ImageAttachment = z.object({
     name: z.string(),
     mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
     dataUrl: z.string().startsWith('data:image/').max(14_000_000),
+    /** Pasted by the user; otherwise it's a screenshot of the pinned element. */
+    pasted: z.boolean().optional(),
 });
 export type ImageAttachment = z.infer<typeof ImageAttachment>;
