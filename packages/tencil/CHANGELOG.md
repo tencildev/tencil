@@ -1,5 +1,15 @@
 # tencil
 
+## 0.20.2
+
+### Patch Changes
+
+- [#80](https://github.com/tencildev/tencil/pull/80) [`bcba026`](https://github.com/tencildev/tencil/commit/bcba0269bcb814cb01739379801e7dac2a6a7b90) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Shortcuts keep working after a click on a button in a thread or the pins list. The button kept the focus, so C no longer started a comment and Escape no longer closed the thread until you clicked the page.
+
+- [#81](https://github.com/tencildev/tencil/pull/81) [`9d14692`](https://github.com/tencildev/tencil/commit/9d14692d167f7a2df4bb635e161c05e6855078e6) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Typing in a comment or reply works on a page with keyboard shortcuts of its own. A page that uses a letter as a shortcut (C to comment, say) took that letter when you typed it in Tencil, so it never showed up. Keys typed in a field of the overlay are now the overlay's own.
+
+- [#78](https://github.com/tencildev/tencil/pull/78) [`8051b0e`](https://github.com/tencildev/tencil/commit/8051b0e92a89b118b4aa448dbe6c7391a6b794c2) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Open in T3 Code now opens the thread in the T3 Code desktop app instead of the browser, also for threads on a linked machine. Pins made before this update keep their browser link.
+
 ## 0.20.1
 
 ### Patch Changes
