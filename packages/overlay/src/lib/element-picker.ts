@@ -1,7 +1,7 @@
 import type { Anchor } from '@tencildev/protocol';
 import { captureArea } from './area.ts';
 import { threads } from './connection.ts';
-import { captureContext, quickLabel } from './element-context.ts';
+import { buildSelector, captureContext, quickLabel } from './element-context.ts';
 import { offsetsIn } from './position.ts';
 import { holding, matches, recording, shortcuts } from './shortcuts.ts';
 import {
@@ -98,8 +98,9 @@ export function installPicker(host: HTMLElement): () => void {
             element,
             label: quickLabel(element),
             anchor: {
-                // Filled in once context resolves; the live element reference drives layout until then.
-                selector: '',
+                // The live element drives layout; the selector finds the node a page left in
+                // its place when it built that part again.
+                selector: buildSelector(element),
                 ...offsets,
             },
             context: captureContext(element),
