@@ -71,6 +71,14 @@ With a daemon, Tencil Cloud is a switch away:
 - On a site remembered for Tencil Cloud the switch starts on "Tencil Cloud" until you
   move it: the daemon may not even know that site. Everywhere else it starts on "This
   computer", and stays where you left it.
+- A site with Tencil built in loads the daemon's overlay itself, before any click. The
+  click then loads no overlay: only the relay goes in, and the page is told (a
+  `tencil:cloud` event on the window next to the mark), so the overlay that is there puts
+  Tencil Cloud in its switch. The next click takes the relay and the mark away again and
+  leaves that overlay where it is. An overlay that does not answer the mark (an older
+  daemon's, or a preview built for Tencil Cloud) is left alone, as before. A new mark
+  beside a switch that is there means a new relay, as after the extension was updated
+  under the page: the overlay starts over with it.
 
 Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-view.ts`,
 `src/auth.ts`):
@@ -91,8 +99,17 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   the daemon, and the site is remembered, so it loads once the daemon runs.
 - A page that has Tencil already (a preview built for Tencil Cloud brings its own overlay)
   is left alone: nothing is loaded into it, and the badge shows `!`, as it did before.
-  With a daemon the badge shows `ON` there, as before. Either way a click never takes the
-  page's own overlay off.
+  With a daemon the badge shows `ON` there, as before, and the overlay of a site with
+  Tencil built in gets Tencil Cloud in its switch (see above). Either way a click never
+  takes the page's own overlay off.
+- "Missing a repository? Add it on GitHub" opens GitHub in a tab, which the extension
+  keeps for that site's tab. When that tab is back on Tencil Cloud (`/github/callback` or
+  `/github/installed`, read from the tab's address, never from the page), the relay asks
+  for the repositories again, up to three times a few seconds apart. A list that differs
+  from the one before brings you back by itself: the site's tab comes to the front, the
+  popup opens on the new list, and the tab GitHub was in closes while it is still on that
+  page. With nothing new you stay where you are, and "Refresh" in the popup still works.
+  Nothing comes to the front once you are in a third tab, another window or another app.
 - Cloud mode works on `https` pages and on sites on this computer (`localhost`,
   `127.0.0.1`, `*.localhost`, `[::1]`). On any other `http` page whoever sits on the network
   could be the page, so it shows `!`, as without Tencil Cloud.

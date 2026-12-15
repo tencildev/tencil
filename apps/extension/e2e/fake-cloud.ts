@@ -133,6 +133,13 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
             }
             return json(200, issue());
         }
+        // Where GitHub sends the user back to once the App is installed.
+        if (target.pathname === '/github/callback') {
+            response.writeHead(200, { 'content-type': 'text/html' });
+            return response.end(
+                '<!doctype html><title>GitHub App installed</title><h1>GitHub App installed</h1>',
+            );
+        }
         response.writeHead(404);
         response.end();
     });
@@ -273,13 +280,16 @@ export async function startFakeCloud(port: number): Promise<FakeCloud> {
  * A site that was never built for Tencil, behind a policy that lets it connect nowhere
  * and takes no inline styles. With `tls` it is served over `https`, as a deployed site is.
  * `open`: without that policy, as a dev server is, so the daemon's overlay can connect.
+ * Under `/built-in` the page loads the daemon's overlay itself, as a site with Tencil built
+ * in does.
  */
 export async function startSite(
     port: number,
     tls?: { key: Buffer; cert: Buffer },
     open = false,
 ): Promise<{ close(): Promise<void> }> {
-    const serve = (_request: IncomingMessage, response: ServerResponse) => {
+    const serve = (request: IncomingMessage, response: ServerResponse) => {
+        const builtIn = request.url?.startsWith('/built-in') ?? false;
         response.writeHead(200, {
             'content-type': 'text/html',
             ...(!open && { 'content-security-policy': "connect-src 'none'; style-src 'self'" }),
@@ -295,7 +305,7 @@ export async function startSite(
     <h1>Storefront</h1>
     <p>A page with no Tencil in it.</p>
     <button type="button">Add to cart</button>
-</main>`);
+</main>${builtIn ? '<script src="http://localhost:4747/tencil.js"></script>' : ''}`);
     };
     const server = tls ? createSecureServer(tls, serve) : createServer(serve);
     await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));

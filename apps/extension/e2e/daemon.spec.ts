@@ -183,6 +183,56 @@ test('has the pins of both again after a reload, and forgets Tencil Cloud when t
     expect(cloud.hellos).toHaveLength(before);
 });
 
+test('puts Tencil Cloud in the switch of a site with Tencil built in, and leaves its overlay alone', async ({
+    page,
+    worker,
+    cloud,
+    context,
+}) => {
+    test.setTimeout(90_000);
+    // The page loads the daemon's overlay itself: nobody clicked the extension yet.
+    await page.goto(`${DEV_SITE}/built-in`);
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    await pick(page);
+    await expect(composer(page).locator('textarea')).toBeVisible();
+    await expect(runOn(page, 'Tencil Cloud')).toHaveCount(0);
+
+    // The click puts the relay beside that overlay, which hears of it: the comment box
+    // that is open has the switch now.
+    await clickTencil(worker, page);
+    await expect(runOn(page, 'This computer')).toHaveAttribute('aria-pressed', 'true');
+    expect(await badge(worker, page)).toMatchObject({ text: 'ON', title: ON });
+    expect(cloud.hellos).toHaveLength(0);
+
+    await runOn(page, 'Tencil Cloud').click();
+    await link(context, 'acme/storefront', 'preview');
+    await expect(composer(page)).toContainText('PR into preview');
+    await comment(page, 'Make this button red');
+    await expect.poll(() => created(cloud)).toHaveLength(1);
+    await expect(overlay(page).locator('.thread .side-tag')).toHaveAccessibleName('Tencil Cloud');
+    await page.keyboard.press('Escape');
+
+    // The next click takes Tencil Cloud away again, with its pin. The overlay is the
+    // page's own: it stays, connected to its daemon.
+    await clickTencil(worker, page);
+    await expect.poll(async () => (await badge(worker, page)).text).toBe('');
+    await expect.poll(() => cloud.sockets()).toBe(0);
+    await expect(connected(page)).toBeVisible();
+    await expect(overlay(page).locator('.pin')).toHaveCount(0);
+    await pick(page, 'Storefront');
+    await expect(composer(page).locator('textarea')).toBeVisible();
+    await expect(runOn(page, 'Tencil Cloud')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // And a page load finds it again: the site is remembered, and known to Tencil Cloud.
+    await clickTencil(worker, page);
+    await expect.poll(async () => (await badge(worker, page)).text).toBe('ON');
+    await page.reload();
+    await expect(connected(page)).toBeVisible({ timeout: 15_000 });
+    await pick(page);
+    await expect(runOn(page, 'Tencil Cloud')).toBeVisible();
+});
+
 test('gives a linked deployed site both, and starts it on Tencil Cloud', async ({
     page,
     worker,
