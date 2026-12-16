@@ -73,7 +73,8 @@ export type ThreadMessage = z.infer<typeof ThreadMessage>;
  * commits and pushes it, the host redeploys the preview. The local daemon
  * never sets it; there the dev server reloads.
  * - `queued`: waiting for earlier runs on the same branch
- * - `pushed`: committed and pushed (to the branch's pull request, or a new one)
+ * - `pushed`: committed and pushed (to the branch's pull request, or a new one);
+ *   `detail` says why it isn't live yet, such as a host that never reports deploys
  * - `deploying` / `live` / `deploy-failed`: the preview of that commit
  * - `no-changes`: the agent changed nothing, so nothing was pushed
  * - `failed`: couldn't commit or push (e.g. a conflict); see `detail`

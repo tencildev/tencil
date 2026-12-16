@@ -720,10 +720,18 @@ export function DeliveryLine({ delivery }: { delivery: Delivery }) {
             );
         case 'pushed':
             return (
-                <div class="status-line delivery">
-                    <span>Pushed {commit}</span>
-                    {prLink}
-                </div>
+                <>
+                    <div class="status-line delivery">
+                        <span>Pushed {commit}</span>
+                        {prLink}
+                    </div>
+                    {/* Why it isn't live yet, such as a host that never reports deploys. */}
+                    {delivery.detail && (
+                        <div class="status-line delivery status-long delivery-note">
+                            {delivery.detail}
+                        </div>
+                    )}
+                </>
             );
         case 'deploying':
             return (
