@@ -111,6 +111,16 @@ function inline(text: string, cursor: WordCursor): ComponentChildren[] {
                 </a>
             );
         }
+        if (link) {
+            // Agents link files by local path, which the page can't open: show the
+            // label as code, with the path on hover.
+            cursor.index += countWords(link[1]!);
+            return (
+                <code key={index} title={link[2]}>
+                    {link[1]!.replace(/^`|`$/g, '')}
+                </code>
+            );
+        }
         return words(part, cursor);
     });
 }
