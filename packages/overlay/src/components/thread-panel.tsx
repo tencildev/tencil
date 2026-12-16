@@ -24,6 +24,7 @@ import {
     isCloudThread,
     providerLabel,
     providerMachines,
+    refreshProviderMachines,
     refreshThreadModels,
     requestImage,
     send,
@@ -137,6 +138,17 @@ function Conversation({ thread }: { thread: Thread }) {
     const scope = commentScope(cloud ? 'cloud' : 'local');
     // With comments, people can always talk on a pin; `@tencil` brings the agent in.
     const canReply = scope.on || providerThreadId !== undefined;
+    // T3 Code can't send images to another machine yet. A pin without a thread starts one
+    // on the machine picked for new threads. With comments on, people still see them.
+    const imagesReachAgent =
+        cloud ||
+        (providerThreadId
+            ? !onOtherMachine(thread.provider.id, providerThreadId)
+            : newThreadTakesImages(
+                  thread.provider.id,
+                  settings.value?.machine,
+                  providerMachines.value,
+              ));
     return (
         <>
             <Messages
@@ -183,8 +195,7 @@ function Conversation({ thread }: { thread: Thread }) {
                 }
                 scope={scope}
                 disabled={!canReply || blocked !== null}
-                // T3 Code can't send images to another machine yet.
-                pasteImages={!onOtherMachine(thread.provider.id, providerThreadId)}
+                pasteImages={scope.on || imagesReachAgent}
                 onSubmit={(text, attachments) => {
                     send({ type: 'thread.reply', threadId: thread.id, text, attachments });
                 }}
@@ -251,6 +262,11 @@ function modelChoices(
 function QueuedComment({ thread }: { thread: Thread }) {
     const comment = thread.messages[0]?.text ?? '';
     const count = queuedThreads.value.length;
+    // Whether the picked machine is this one decides if it can take images.
+    const picked = settings.value?.machine;
+    useEffect(() => {
+        if (picked && !providerMachines.value) refreshProviderMachines();
+    }, [picked]);
     return (
         <>
             <div class="status-line status-queued">
