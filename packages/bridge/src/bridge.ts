@@ -19,6 +19,7 @@ import {
     type ThreadStep,
     type UpdateStatus,
     type Viewer,
+    type Workspace,
 } from '@tencildev/protocol';
 import type { GlobalContextStore } from './global-context.ts';
 import { type ImageStore, MemoryImageStore } from './image-store.ts';
@@ -354,6 +355,7 @@ export class Bridge {
         this.#broadcastThread(thread, true);
 
         try {
+            const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
                 title: thread.title,
                 text: renderPrompt({
@@ -361,12 +363,12 @@ export class Bridge {
                     pageUrl: message.pageUrl,
                     context: message.context,
                     ...imageCounts(message.attachments),
-                    instructions: this.#instructions(),
+                    instructions: this.#instructions(workspace),
                 }),
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
-                workspace: this.#options.providers.workspaceFor(provider),
+                workspace,
             });
             this.#update(thread.id, current => ({
                 ...current,
@@ -469,14 +471,15 @@ export class Bridge {
                 pastedImages,
             };
         });
+        const workspace = this.#options.providers.workspaceFor(provider);
         const text =
             drafts.length === 1
                 ? renderPrompt({
                       ...comments[0]!,
                       ...imageCounts(attachments),
-                      instructions: this.#instructions(),
+                      instructions: this.#instructions(workspace),
                   })
-                : renderBatchPrompt(comments, this.#instructions());
+                : renderBatchPrompt(comments, this.#instructions(workspace));
         const now = new Date().toISOString();
         // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
         const echo = localMessage(stripContext(text), now);
@@ -499,7 +502,7 @@ export class Bridge {
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
-                workspace: this.#options.providers.workspaceFor(provider),
+                workspace,
             });
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
@@ -777,6 +780,7 @@ export class Bridge {
         }));
 
         try {
+            const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
                 title: thread.title,
                 text: renderPrompt({
@@ -785,12 +789,12 @@ export class Bridge {
                     context,
                     ...imageCounts(attachments),
                     discussion,
-                    instructions: this.#instructions(),
+                    instructions: this.#instructions(workspace),
                 }),
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
-                workspace: this.#options.providers.workspaceFor(provider),
+                workspace,
             });
             this.#draftAttachments.delete(thread.id);
             this.#update(thread.id, current => ({
@@ -1085,11 +1089,12 @@ export class Bridge {
         };
     }
 
-    /** What the user's settings say goes with every new pin. */
-    #instructions(): PinInstructions {
+    /** What the user's settings say goes with every new pin, and where a new thread works. */
+    #instructions(workspace: Workspace = 'checkout'): PinInstructions {
         return {
             global: this.#options.globalContext?.get(),
             project: this.#options.providers.context,
+            ...(workspace === 'worktree' && { checkout: this.#options.project.root }),
         };
     }
 

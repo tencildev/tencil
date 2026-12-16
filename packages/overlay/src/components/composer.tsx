@@ -534,7 +534,7 @@ const WORKSPACES: Record<
     },
     worktree: {
         label: 'New worktree',
-        detail: 'Its own branch, so threads never clash',
+        detail: 'Its own branch, from your last commit',
         Icon: WorktreeIcon,
     },
 };

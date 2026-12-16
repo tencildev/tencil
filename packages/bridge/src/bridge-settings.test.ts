@@ -187,6 +187,11 @@ describe('project settings', () => {
         });
         await bridge.handle(client, pin('b'));
         expect(fakes.get('t3code')?.created.at(-1)?.workspace).toBe('worktree');
+        // Paths in the context are the checkout's: the agent hears where it really works.
+        expect(fakes.get('t3code')?.created.at(-1)?.text).toContain(
+            'You work in a new Git worktree, on a branch of its own. The page is served from the checkout at /x,',
+        );
+        expect(fakes.get('t3code')?.created[0]?.text).not.toContain('worktree');
 
         // A batch is a new thread too.
         await bridge.handle(client, { ...pin('c'), draft: true });

@@ -305,8 +305,6 @@ kbd {
 .popover-dragging, .popover-dragging .popover-handle { cursor: grabbing; }
 /* One column as wide as the box: a full toolbar shrinks its pickers, never the box's edge. */
 .composer { padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-/* Over the dock while open: on a short or narrow window the dock would cover its last row. */
-.popover.composer { z-index: 1; }
 .composer-target { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 2px; }
 .composer-measure {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px;
