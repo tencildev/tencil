@@ -77,9 +77,16 @@ export function commentOnSelection(): boolean {
     if (pinBlocked.value) return false;
     const target = selectionTarget(getHost());
     if (!target) return false;
+    // Inside the window, even for a selection that starts above it or runs off its side.
+    const point = {
+        x: Math.max(PIN_EDGE, Math.min(target.point.x, window.innerWidth - PIN_EDGE * 2)),
+        y: Math.max(PIN_EDGE, Math.min(target.point.y, window.innerHeight - PIN_EDGE)),
+    };
+    // Picking closes the open thread too.
+    openThreadId.value = null;
     // The context reads the selection right away, so it can go: left, it would
     // pick this element again on every Comment.
-    openDraft(target.element, target.offsets);
+    openDraft(target.element, offsetsIn(target.element, point));
     window.getSelection()?.removeAllRanges();
     return true;
 }

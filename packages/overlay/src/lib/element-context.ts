@@ -10,8 +10,11 @@ export async function captureContext(element: Element): Promise<ElementContext> 
     const rect = element.getBoundingClientRect();
     // Read before the first await, while the layout and selection are what the user saw.
     const selected = window.getSelection();
-    const text = selected?.toString().trim();
-    const selection = text && element.contains(selected?.anchorNode ?? null) ? text : undefined;
+    // The first range: Firefox keeps one per Ctrl-selected piece.
+    const range = selected?.rangeCount ? selected.getRangeAt(0) : null;
+    const text = range?.toString().trim();
+    // Any selection touching the element, whichever way it was dragged.
+    const selection = text && range?.intersectsNode(element) ? text : undefined;
     const box = boxModel(element);
     return {
         tagName: element.tagName.toLowerCase(),

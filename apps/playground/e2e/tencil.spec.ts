@@ -573,11 +573,13 @@ test('comments on the selected text without picking', async ({ page }) => {
     await expect(commenting).toHaveCount(1);
     await page.keyboard.press('Escape');
 
-    // The shortcut takes the selection too, here a few words of the heading.
+    // The shortcut takes the selection too: the heading's last words, dragged
+    // backwards from the start of the paragraph below it.
     await page.evaluate(() => {
-        const text = document.querySelector('.hero h1')?.firstChild;
-        if (!text) throw new Error('No heading');
-        window.getSelection()?.setBaseAndExtent(text, 0, text, 4);
+        const heading = document.querySelector('.hero h1')?.firstChild;
+        const below = document.querySelector('.hero p')?.firstChild;
+        if (!heading || !below) throw new Error('No hero');
+        window.getSelection()?.setBaseAndExtent(below, 0, heading, 5);
     });
     await page.keyboard.press('c');
     await expect(overlay(page).locator('.composer .chip')).toContainText('Hero · h1');
@@ -591,7 +593,7 @@ test('comments on the selected text without picking', async ({ page }) => {
         .poll(() =>
             sent.map(text => JSON.parse(text)).find(message => message.type === 'thread.create'),
         )
-        .toMatchObject({ context: { tagName: 'h1', selection: 'Ship' } });
+        .toMatchObject({ context: { tagName: 'h1', selection: 'your product faster' } });
 });
 
 test('closes the thread once it is resolved', async ({ page }) => {
