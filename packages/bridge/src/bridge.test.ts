@@ -38,6 +38,16 @@ describe('prompt', () => {
         expect(stripContext(text)).toBe('Make it red');
     });
 
+    it('tells pasted images apart from the screenshot of the element', () => {
+        const base = { prompt: 'x', pageUrl: 'http://localhost:3000/', context };
+        const pasted = renderPrompt({ ...base, hasScreenshot: false, pastedImages: 1 });
+        expect(pasted).toContain('- The user attached an image to the comment.');
+        expect(pasted).not.toContain('screenshot of the element');
+        const both = renderPrompt({ ...base, hasScreenshot: true, pastedImages: 2 });
+        expect(both).toContain('- A screenshot of the element is attached.');
+        expect(both).toContain('also attached 2 images to the comment, after the screenshot');
+    });
+
     it('keeps page content from closing the context block', () => {
         const text = renderPrompt({
             prompt: 'Make it red',

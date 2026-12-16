@@ -207,7 +207,12 @@ describe('existing provider threads', () => {
         expect(store.get('a')?.status).toBe('draft');
         expect(provider.created).toEqual([]);
 
-        await bridge.handle(client, { type: 'thread.edit', threadId: 'a', prompt: 'Make it blue' });
+        await bridge.handle(client, {
+            type: 'thread.edit',
+            threadId: 'a',
+            prompt: 'Make it blue',
+            attachments: [{ name: 'b.png', mimeType: 'image/png', dataUrl: PNG, pasted: true }],
+        });
         expect(store.get('a')?.messages[0]?.text).toBe('Make it blue');
 
         await bridge.handle(client, {
@@ -220,8 +225,9 @@ describe('existing provider threads', () => {
         expect(provider.created).toHaveLength(1);
         const [batch] = provider.created;
         expect(stripContext(batch!.text)).toBe('#3 Make it blue\n\n#4 Make it bigger');
-        expect(batch!.attachments).toHaveLength(1);
-        expect(batch!.text).toContain('- Screenshot: attached image 1');
+        expect(batch!.attachments).toHaveLength(2);
+        expect(batch!.text).toContain('- Added by the user: attached image 1');
+        expect(batch!.text).toContain('- Screenshot: attached image 2');
         for (const id of ['a', 'b']) {
             expect(store.get(id)).toMatchObject({
                 status: 'working',
