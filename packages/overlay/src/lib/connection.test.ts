@@ -285,6 +285,11 @@ describe('lists of the provider on a page with a daemon', () => {
             machine: 'env-1',
             models: [{ id: 'claude/env-1' }],
         });
+
+        // Nor a late list of the provider picked before.
+        socket.server({ type: 'settings', settings: { ...ready.settings, provider: 't3code' } });
+        socket.server(models('env-1'));
+        expect(providerModels.value).toBeNull();
     });
 
     it('asks for nothing, and says nothing, while the daemon is away', () => {

@@ -545,8 +545,10 @@ function handle(message: ServerMessage): void {
                 threadModels.value = next;
                 return;
             }
-            // Another machine's list arrives late: one for the machine picked before is stale.
-            if ((message.machine ?? null) !== (settings.value?.machine ?? null)) return;
+            // Lists arrive out of order: one for the provider or machine picked before is stale.
+            const current = settings.value;
+            if (current && current.provider !== message.provider) return;
+            if ((message.machine ?? null) !== (current?.machine ?? null)) return;
             providerModels.value = {
                 provider: message.provider,
                 ...(message.machine ? { machine: message.machine } : {}),

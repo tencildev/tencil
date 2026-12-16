@@ -145,7 +145,7 @@ export function Composer() {
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
     // T3 Code can't send images to another machine yet, so none are offered there.
     const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
-    const images = !elsewhere;
+    const imagesAllowed = !elsewhere;
     const scope = commentScope(cloud ? 'cloud' : 'local');
     const comments = scope.on;
     const models = cloud
@@ -171,11 +171,12 @@ export function Composer() {
                 ? anchorElement(pending.anchor, pending.element)
                 : null;
             // Turned off in Settings meanwhile: nothing is attached.
-            if (withScreenshot && screenshotAvailable.value && images && element) {
+            if (withScreenshot && screenshotAvailable.value && imagesAllowed && element) {
                 const shot = await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
-            attachments.push(...images);
+            // Pasted before another machine was picked: they'd never arrive.
+            if (imagesAllowed) attachments.push(...images);
             const id = newId();
             const anchor = { ...pending.anchor, selector: context.selector };
             const runSide: RunSide = cloud ? 'cloud' : 'local';
@@ -333,7 +334,7 @@ export function Composer() {
                 }
                 autoFocus
                 busy={busy}
-                pasteImages={images}
+                pasteImages={imagesAllowed}
                 // Queued comments and discussions don't need the agent until it's tagged.
                 disabled={cloud ? blocked !== null : !ready && !batching && !comments}
                 onSubmit={submit}
@@ -389,7 +390,7 @@ export function Composer() {
                         </span>
                     )
                 )}
-                {screenshotAvailable.value && images && (
+                {screenshotAvailable.value && imagesAllowed && (
                     <button
                         type="button"
                         class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
