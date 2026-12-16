@@ -1,5 +1,29 @@
 # tencil
 
+## 0.21.0
+
+### Minor Changes
+
+- [#79](https://github.com/tencildev/tencil/pull/79) [`eff7d76`](https://github.com/tencildev/tencil/commit/eff7d76f0c0bd7f8e9562e606fea4b51ffb13fdf) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - On a site with Tencil built in, a click on the Tencil browser extension now puts "Tencil Cloud" in the comment box's switch, next to "This computer": the overlay that is on the page hears that the extension is there. Before, the switch only showed on pages where the extension loaded the overlay itself. The next click takes Tencil Cloud away again and leaves the page's own overlay as it is. This needs an extension from this release on; with an older one nothing changes.
+  
+  In the extension's popup, after "Missing a repository? Add it on GitHub", you no longer go back and press Refresh: once GitHub is done and your repositories changed, the extension brings you back to your site with the popup open on the new list, and closes the tab GitHub was in.
+
+- [#75](https://github.com/tencildev/tencil/pull/75) [`a3d58be`](https://github.com/tencildev/tencil/commit/a3d58bef92da5bc3d64f7e0e2bad63738f50a687) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Paste screenshots and other images into a comment or reply to send them along to the agent, up to three at a time.
+
+### Patch Changes
+
+- [#85](https://github.com/tencildev/tencil/pull/85) [`401045d`](https://github.com/tencildev/tencil/commit/401045d3a1a05c0868104678adee70df538a84c7) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - File links in an agent's reply, such as `[setup-steps-card.tsx](/path/to/setup-steps-card.tsx)`, no longer show as raw Markdown in the overlay. The file name shows as code, with the full path when you hover over it.
+
+## 0.20.2
+
+### Patch Changes
+
+- [#80](https://github.com/tencildev/tencil/pull/80) [`bcba026`](https://github.com/tencildev/tencil/commit/bcba0269bcb814cb01739379801e7dac2a6a7b90) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Shortcuts keep working after a click on a button in a thread or the pins list. The button kept the focus, so C no longer started a comment and Escape no longer closed the thread until you clicked the page.
+
+- [#81](https://github.com/tencildev/tencil/pull/81) [`9d14692`](https://github.com/tencildev/tencil/commit/9d14692d167f7a2df4bb635e161c05e6855078e6) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Typing in a comment or reply works on a page with keyboard shortcuts of its own. A page that uses a letter as a shortcut (C to comment, say) took that letter when you typed it in Tencil, so it never showed up. Keys typed in a field of the overlay are now the overlay's own.
+
+- [#78](https://github.com/tencildev/tencil/pull/78) [`8051b0e`](https://github.com/tencildev/tencil/commit/8051b0e92a89b118b4aa448dbe6c7391a6b794c2) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Open in T3 Code now opens the thread in the T3 Code desktop app instead of the browser, also for threads on a linked machine. Pins made before this update keep their browser link.
+
 ## 0.20.1
 
 ### Patch Changes

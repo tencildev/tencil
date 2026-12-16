@@ -36,6 +36,7 @@ function start(options: { loopback?: boolean } = {}) {
         'cloud.config': { runnerUrl: 'https://runner.example' },
         'cloud.token': { token: TOKEN },
         'cloud.open': { ok: true },
+        'cloud.installed': { ok: true },
         'cloud.linked': { ok: true },
         'cloud.window': { ok: true },
     };
@@ -1438,6 +1439,128 @@ describe('linking the site', () => {
         site.receive({ type: 'project.choices', choices: [] });
         site.relay.act({ kind: 'refresh' });
         expect(site.sent()).toEqual([{ type: 'project.choices' }, { type: 'project.choices' }]);
+    });
+
+    describe('after the install link', () => {
+        const more = [
+            { root: 'acme/shop', title: 'acme/shop' },
+            { root: 'acme/payroll', title: 'acme/payroll' },
+            { root: 'acme/docs', title: 'acme/docs' },
+        ];
+        const same = [
+            // In another order: still the same repositories.
+            { root: 'acme/payroll', title: 'acme/payroll' },
+            { root: 'acme/shop', title: 'acme/shop' },
+        ];
+        const asks = { type: 'project.choices' };
+
+        it('says that the repositories changed, once the service worker saw GitHub finish', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'install' });
+            site.relay.act({ kind: 'installed' });
+            expect(site.sent()).toEqual([asks]);
+
+            site.receive({ type: 'project.choices', choices: more });
+            expect(site.view()).toMatchObject({ step: 'repository', choices: more });
+            expect(site.asks('cloud.installed')).toHaveLength(1);
+
+            // Said once: a later list is no news about that install.
+            site.relay.act({ kind: 'refresh' });
+            site.receive({ type: 'project.choices', choices: [] });
+            expect(site.asks('cloud.installed')).toHaveLength(1);
+        });
+
+        it('asks GitHub a few times when it has nothing new to say yet', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'install' });
+            site.relay.act({ kind: 'installed' });
+
+            site.receive({ type: 'project.choices', choices: same });
+            expect(site.asks('cloud.installed')).toEqual([]);
+            await vi.advanceTimersByTimeAsync(2500);
+            expect(site.sent()).toEqual([asks, asks]);
+
+            site.receive({ type: 'project.choices', choices: same });
+            await vi.advanceTimersByTimeAsync(2500);
+            expect(site.sent()).toEqual([asks, asks, asks]);
+
+            // Three times, and then it is the user's to press Refresh.
+            site.receive({ type: 'project.choices', choices: same });
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(site.sent()).toEqual([asks, asks, asks]);
+            expect(site.asks('cloud.installed')).toEqual([]);
+
+            // The list that differs is still news, whenever it comes.
+            site.relay.act({ kind: 'refresh' });
+            site.receive({ type: 'project.choices', choices: more });
+            expect(site.asks('cloud.installed')).toHaveLength(1);
+        });
+
+        it('asks nothing again behind what the user does in the popup', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'install' });
+            site.relay.act({ kind: 'installed' });
+            site.receive({ type: 'project.choices', choices: same });
+
+            site.relay.act({ kind: 'repository', root: 'acme/shop' });
+            await vi.advanceTimersByTimeAsync(60_000);
+
+            expect(site.sent()).toEqual([asks, { type: 'project.select', root: 'acme/shop' }]);
+        });
+
+        it("keeps a pick's answer when a list asked for before it comes in between", async () => {
+            const site = await picker();
+            site.receive(ready);
+            site.receive(linked);
+            // A linked site: the picker is a change, and the install link was pressed in it.
+            site.relay.act({ kind: 'open' });
+            site.relay.act({ kind: 'change' });
+            site.receive({ type: 'project.choices', choices: same, install: unknown.install });
+            site.relay.act({ kind: 'install' });
+            site.relay.act({ kind: 'installed' });
+
+            // The pick goes out while that list is still on its way.
+            site.receive({ type: 'project.choices', choices: same, install: unknown.install });
+            await vi.advanceTimersByTimeAsync(2500);
+            site.relay.act({ kind: 'repository', root: 'acme/shop' });
+            site.receive({ type: 'project.choices', choices: same, install: unknown.install });
+            expect(site.view()).toMatchObject({ step: 'repository', busy: 'acme/shop' });
+
+            site.receive(branches);
+            expect(site.view()).toMatchObject({ step: 'branch', repo: 'acme/shop' });
+        });
+
+        it('asks on the next return when nothing could be sent', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'install' });
+            // The socket is gone for a moment, as while a token is replaced.
+            site.wire().events.close(1006);
+            site.relay.act({ kind: 'installed' });
+
+            await site.open();
+            site.receive(unknown);
+            site.relay.visible();
+            expect(site.sent()).toEqual([asks]);
+        });
+
+        it('says so too when the user came back by themselves', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'install' });
+            site.relay.visible();
+            site.receive({ type: 'project.choices', choices: more });
+
+            expect(site.asks('cloud.installed')).toHaveLength(1);
+        });
+
+        it('hears nothing about an install nobody started', async () => {
+            const site = await picker();
+            site.relay.act({ kind: 'installed' });
+            expect(site.sent()).toEqual([]);
+
+            site.relay.act({ kind: 'refresh' });
+            site.receive({ type: 'project.choices', choices: more });
+            expect(site.asks('cloud.installed')).toEqual([]);
+        });
     });
 
     it('keeps the setup when its window is closed: the site has no link yet', async () => {

@@ -12,6 +12,7 @@ import {
     isCloudThread,
     isRelay,
     lastError,
+    leaveCloudSide,
     openCloudSide,
     project,
     provider,
@@ -630,7 +631,7 @@ describe('connection through the extension relay', () => {
  * place to run a comment. The relay's side is played by the test, the daemon's by `DaemonSocket`.
  */
 class BothPage extends RelayPage {
-    __TENCIL_CLOUD__: { version: number; known?: boolean };
+    __TENCIL_CLOUD__: { version: number; known?: boolean; taken?: boolean };
 
     constructor(known = false) {
         super();
@@ -804,6 +805,91 @@ describe('Tencil Cloud next to the daemon', () => {
             sha: 'abc',
         });
         expect(preview.__TENCIL_CLOUD__).not.toHaveProperty('taken');
+    });
+
+    it('offers the switch when the mark comes after the overlay, on a site with Tencil built in', () => {
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('http://localhost:4747');
+        expect(cloudSide.value).toBeNull();
+
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(site.__TENCIL_CLOUD__).toMatchObject({ taken: true });
+        expect(cloudSide.value?.state).toBe('connecting');
+        expect(site.kinds()).toEqual(['open']);
+    });
+
+    it('takes the switch away, with the pins of Tencil Cloud, when the mark goes', () => {
+        both();
+        setRunOn('cloud');
+
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(cloudSide.value).toBeNull();
+        expect(runOn.value).toBe('local');
+        expect([...threads.value.keys()]).toEqual(['local-1']);
+    });
+
+    it('starts over on a new mark: the relay beside it is a new one too', () => {
+        both();
+        const asked = site.kinds().length;
+
+        // Said again about the mark it took: nothing is new.
+        site.dispatchEvent(new Event('tencil:cloud'));
+        expect(cloudSide.value?.state).toBe('open');
+        expect(site.kinds()).toHaveLength(asked);
+
+        // As after the extension was updated under the page: a new mark, from a new relay.
+        site.down({ kind: 'gone' });
+        expect(cloudSide.value?.state).toBe('gone');
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(site.__TENCIL_CLOUD__).toMatchObject({ taken: true });
+        expect(cloudSide.value?.state).toBe('connecting');
+        expect(site.kinds().slice(asked)).toEqual(['open']);
+        // The pins of Tencil Cloud come again with its `ready`.
+        expect([...threads.value.keys()]).toEqual(['local-1']);
+    });
+
+    it('hears no mark anymore once it was taken off a page with a daemon', () => {
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('http://localhost:4747');
+        // As `destroy` does there: the daemon's socket is left as it is.
+        leaveCloudSide();
+
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+
+        expect(cloudSide.value).toBeNull();
+        expect(site.__TENCIL_CLOUD__).not.toHaveProperty('taken');
+        expect(site.posted).toEqual([]);
+    });
+
+    it('never takes a late mark on a page with a build, or once the overlay left', () => {
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('https://cloud.test', {
+            projectKey: 'key',
+            repo: 'acme/storefront',
+            branch: 'main',
+            sha: 'abc',
+        });
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+        expect(cloudSide.value).toBeNull();
+        expect(site.__TENCIL_CLOUD__).not.toHaveProperty('taken');
+        disconnect();
+
+        visit(new BothPage());
+        Reflect.deleteProperty(site, '__TENCIL_CLOUD__');
+        connect('http://localhost:4747');
+        disconnect();
+        site.__TENCIL_CLOUD__ = { version: 1, known: true };
+        site.dispatchEvent(new Event('tencil:cloud'));
+        expect(cloudSide.value).toBeNull();
+        expect(site.__TENCIL_CLOUD__).not.toHaveProperty('taken');
     });
 
     it('remembers where the switch was left, per site', () => {

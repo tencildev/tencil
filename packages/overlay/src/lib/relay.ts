@@ -21,6 +21,9 @@ declare global {
          * Otherwise the relay opens a socket only right after a press on the page.
          * `taken`: set by the overlay once it offers the switch, so the extension can tell
          * an overlay from before the switch, which leaves the relay unused.
+         * On a page whose overlay was there first (a site with Tencil built in) the mark
+         * comes late, and it goes when the extension is turned off there: the extension
+         * then sends a `tencil:cloud` event on the window, and the overlay looks again.
          */
         __TENCIL_CLOUD__?: { version: 1; known?: boolean; taken?: boolean };
     }

@@ -116,7 +116,7 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
             text: 'Make the button blue',
             attachments: [],
         });
-        expect(created.url).toContain(created.providerThreadId);
+        expect(created.url).toBe(`t3code://threads/env-test/${created.providerThreadId}`);
 
         const { sink, messages, statuses } = recordingSink();
         provider.watch(created.providerThreadId, sink);
@@ -533,7 +533,7 @@ describe('T3 Code provider, linked machines', () => {
         const [remote] = server.remoteThreads.values();
         expect(remote).toMatchObject({ environmentId: 'env/mac', projectId: 'mac-site' });
         expect(created.providerThreadId).toBe(`env%2Fmac/${remote!.id}`);
-        expect(created.url).toBe(`${server.url}/env%2Fmac/${remote!.id}`);
+        expect(created.url).toBe(`t3code://threads/env%2Fmac/${remote!.id}`);
         expect(provider.threadUrl(created.providerThreadId)).toBe(created.url);
         expect(server.callsOf('mcp:t3_thread_launch')[0]).toMatchObject({
             environmentId: 'env/mac',

@@ -1002,7 +1002,7 @@ export class T3CodeProvider implements Provider {
     }
 
     #remoteThreadUrl(environmentId: string, threadId: string): string {
-        return `${this.#baseUrl}/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
+        return threadDeepLink(encodeURIComponent(environmentId), encodeURIComponent(threadId));
     }
 
     /* --------------------------------- helpers --------------------------------- */
@@ -1010,7 +1010,7 @@ export class T3CodeProvider implements Provider {
     #threadUrl(connection: Connection, threadId: string): string {
         const remote = parseRemoteId(threadId);
         if (remote) return this.#remoteThreadUrl(remote.environmentId, remote.threadId);
-        return `${this.#baseUrl}/${connection.environmentId}/${threadId}`;
+        return threadDeepLink(connection.environmentId, threadId);
     }
 
     #runtimeMode(): RuntimeMode {
@@ -1155,6 +1155,11 @@ const exists = (path: string) =>
 export function isInside(path: string, parent: string): boolean {
     const rel = relative(parent, path);
     return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** Opens the thread in the T3 Code desktop app, on this machine or a linked one. */
+function threadDeepLink(environmentId: string, threadId: string): string {
+    return `t3code://threads/${environmentId}/${threadId}`;
 }
 
 function errorMessage(error: unknown): string {

@@ -89,6 +89,80 @@ test('shows the screenshot the agent takes and opens it full size', async ({ pag
     await expect(overlay(page).locator('.pin')).toHaveCount(1);
 });
 
+test('sends pasted images along with a comment and a reply', async ({ page }) => {
+    // Playwright's `pageerror` leaves out ResizeObserver loops, which pages do see.
+    await page.addInitScript(() => {
+        const seen: string[] = [];
+        Object.assign(window, { seenErrors: seen });
+        window.addEventListener('error', event => seen.push(event.message));
+    });
+    const sent: Array<{ type: string; attachments?: unknown[] }> = [];
+    page.on('websocket', ws =>
+        ws.on('framesent', ({ payload }) => {
+            if (!ws.url().includes(':47391')) return;
+            sent.push(JSON.parse(String(payload)));
+        }),
+    );
+    const paste = (selector: string) =>
+        overlay(page)
+            .locator(selector)
+            .evaluate(async (textarea, edge) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = edge;
+                canvas.height = 40;
+                canvas.getContext('2d')!.fillRect(0, 0, edge, 40);
+                const blob = await new Promise<Blob | null>(done => canvas.toBlob(done));
+                const data = new DataTransfer();
+                data.items.add(new File([blob!], 'image.png', { type: 'image/png' }));
+                textarea.dispatchEvent(
+                    new ClipboardEvent('paste', {
+                        clipboardData: data,
+                        bubbles: true,
+                        composed: true,
+                        cancelable: true,
+                    }),
+                );
+            }, 2400);
+
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    await paste('.composer textarea');
+    await expect(composer.locator('.prompt-image')).toHaveCount(1);
+    await composer.getByRole('button', { name: 'Remove image 1' }).click();
+    await expect(composer.locator('.prompt-image')).toHaveCount(0);
+    await paste('.composer textarea');
+    await expect(composer.locator('.prompt-image')).toHaveCount(1);
+    // The comment box moves up to fit the image.
+    await expect(composer.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 });
+    await composer.locator('textarea').fill('Make it look like this');
+    await composer.locator('textarea').press('Enter');
+
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toHaveCount(1, { timeout: 10_000 });
+    const image = { mimeType: 'image/png', pasted: true, dataUrl: expect.stringMatching(/^data:/) };
+    expect(sent.find(message => message.type === 'thread.create')?.attachments).toEqual([
+        expect.objectContaining(image),
+    ]);
+
+    await paste('.thread textarea');
+    await expect(thread.locator('.prompt-image')).toHaveCount(1);
+    await thread.locator('textarea').fill('And this');
+    await thread.locator('textarea').press('Enter');
+    await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
+    await expect(thread.locator('.prompt-image')).toHaveCount(0);
+    // The popover growing gives the page no errors.
+    expect(await page.evaluate(() => Reflect.get(window, 'seenErrors'))).toEqual([]);
+    expect(sent.find(message => message.type === 'thread.reply')?.attachments).toEqual([
+        expect.objectContaining(image),
+    ]);
+
+    // The other tests count pins from a clean slate.
+    await thread.getByRole('button', { name: 'Delete' }).click();
+    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+});
+
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {
     await openPlayground(page);
     // The pin itself is a 0×0 anchor; its body is what you see and click.
@@ -353,6 +427,115 @@ test('cancels comment mode with Escape without touching the page', async ({ page
     await expect(overlay(page).locator('.tool-active')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(overlay(page).locator('.tool-active')).toHaveCount(0);
+});
+
+test('types in a thread on a page whose own shortcut takes the letter', async ({ page }) => {
+    // A shortcut of the page's own, as a review toolbar has: C does something, unless a
+    // field has the focus. The overlay's field is in a shadow root, where the page sees
+    // only the overlay itself.
+    const shortcut = (target: 'window' | 'document') => {
+        const taken = { count: 0 };
+        Object.assign(window, { __shortcut: taken });
+        (target === 'window' ? window : document).addEventListener(
+            'keydown',
+            event => {
+                const on = event.target;
+                if (!(event instanceof KeyboardEvent) || event.key !== 'c') return;
+                if (on instanceof Element && on.closest('input, textarea')) return;
+                taken.count++;
+                event.preventDefault();
+            },
+            true,
+        );
+    };
+    const taken = () =>
+        page.evaluate(() => (window as unknown as { __shortcut: { count: number } }).__shortcut);
+    const thread = overlay(page).locator('.thread');
+    const reply = thread.locator('textarea');
+    const typeReply = async () => {
+        await overlay(page).locator('.pin .pin-body').first().click();
+        await reply.click();
+        await page.keyboard.type('cab c');
+        await expect(reply).toHaveValue('cab c');
+        // The overlay's own keys still work from there.
+        await page.keyboard.press('Shift+Enter');
+        await expect(reply).toHaveValue('cab c\n');
+        await page.keyboard.press('Escape');
+        await expect(thread).toHaveCount(0);
+    };
+
+    // Added once the overlay is there: the page never hears the key.
+    await openPlayground(page);
+    await page.evaluate(shortcut, 'document' as const);
+    await typeReply();
+    expect(await taken()).toEqual({ count: 0 });
+    // Outside the overlay the shortcut is the page's as ever.
+    await page.keyboard.press('Escape');
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('c');
+    expect(await taken()).toEqual({ count: 1 });
+    await page.keyboard.press('Escape');
+
+    // On `window` from before the overlay loaded, as when the extension adds it to a
+    // page: that one hears the key first and cancels it. The letter is typed all the same.
+    await page.addInitScript(shortcut, 'window' as const);
+    await openPlayground(page);
+    await typeReply();
+    expect(await taken()).toEqual({ count: 2 });
+});
+
+test('keeps the shortcuts on after a click on a button in a thread', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-write']);
+    await openPlayground(page);
+    const pin = overlay(page).locator('.pin .pin-body').first();
+    const thread = overlay(page).locator('.thread');
+    const commenting = overlay(page).locator('.tool-active', { hasText: 'Comment' });
+
+    // A letter typed in the reply box is the reply's, not a shortcut.
+    await pin.click();
+    const reply = thread.locator('textarea');
+    await reply.click();
+    await page.keyboard.type('cc');
+    await expect(reply).toHaveValue('cc');
+    await expect(commenting).toHaveCount(0);
+    await reply.fill('');
+
+    // The button keeps focus after its click: C starts a comment from there.
+    const copy = thread.locator('.thread-tools .icon-button').first();
+    await expect(copy).toHaveAttribute('title', 'Copy link to this pin');
+    await copy.click();
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(commenting).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+
+    // Escape closes the thread from there too, as its Close button says.
+    await pin.click();
+    await copy.click();
+    await page.keyboard.press('Escape');
+    await expect(thread).toHaveCount(0);
+
+    // An open menu keeps its keys: neither one closes the thread around it.
+    await pin.click();
+    const model = thread.locator('.model-toggle');
+    await model.press('Enter');
+    await expect(thread.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('c');
+    await page.keyboard.press('Escape');
+    await expect(commenting).toHaveCount(0);
+    await expect(thread).toBeVisible();
+    await model.press('Enter');
+    await thread.getByTitle('Close (Esc)').click();
+
+    // A row of the pins list keeps focus the same way once it opened its thread.
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    const row = overlay(page).locator('.inbox-item').first();
+    await row.click();
+    await expect(thread).toBeVisible();
+    await expect(row).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(commenting).toBeVisible();
 });
 
 test('comments on a disabled button, which gets no click', async ({ page }) => {

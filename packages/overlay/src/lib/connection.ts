@@ -188,6 +188,8 @@ let cloudPickedAt = Number.NEGATIVE_INFINITY;
 const imageSides = new Map<string, RunSide>();
 
 const RUN_ON_KEY = 'tencil:run-on';
+/** The extension set or took away `window.__TENCIL_CLOUD__` on a page the overlay is on. */
+const CLOUD_MARK_EVENT = 'tencil:cloud';
 /** The relay asks Tencil Cloud where to connect, which takes 5 seconds at most. */
 const CLOUD_WAIT_MS = 12_000;
 /** A setup that shows up this soon after the pick opens the extension's window by itself. */
@@ -211,9 +213,13 @@ export function connect(url: string, build?: BuildInfo, root?: string): void {
     };
     window.addEventListener('focus', comeBack);
     document.addEventListener('visibilitychange', comeBack);
+    // The extension can put its relay on a page whose overlay was there first (a site with
+    // Tencil built in), and take it away again: it says so each time it changes its mark.
+    window.addEventListener(CLOUD_MARK_EVENT, offerCloud);
     stopComingBack = () => {
         window.removeEventListener('focus', comeBack);
         document.removeEventListener('visibilitychange', comeBack);
+        window.removeEventListener(CLOUD_MARK_EVENT, offerCloud);
     };
     open();
 }
@@ -578,8 +584,13 @@ function offerCloud(): void {
         closeCloudSide();
         return;
     }
+    // The mark this overlay answered already: nothing is new.
+    if (marker.taken === true && cloudSide.value) return;
     // The extension reads this back: an overlay from before the switch never sets it.
     marker.taken = true;
+    // A new mark beside a switch that is there: the relay is a new one too, as after the
+    // extension was updated under the page. What the old one held went with it.
+    closeCloudSide();
     // A site that used Tencil Cloud before: its pins are part of this page from the start.
     // The switch is where it was left. Never touched, it starts on Tencil Cloud there: the
     // site was linked while no daemon ran, and is one the daemon may not even know.
@@ -745,6 +756,15 @@ function handleCloud(message: ServerMessage): void {
             };
             return;
     }
+}
+
+/**
+ * The overlay is going from a page whose daemon it leaves as it is: Tencil Cloud goes with
+ * it, and the extension's next mark is for the overlay that comes after this one.
+ */
+export function leaveCloudSide(): void {
+    window.removeEventListener(CLOUD_MARK_EVENT, offerCloud);
+    closeCloudSide();
 }
 
 /** Tencil Cloud leaves this page for good, with its pins: the overlay is going. */

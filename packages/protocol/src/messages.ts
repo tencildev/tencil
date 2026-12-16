@@ -139,11 +139,12 @@ export const ClientMessage = z.discriminatedUnion('type', [
         /** With `providerThreadId`: switch that thread to this model from this message on. */
         model: z.string().min(1).optional(),
     }),
-    /** Rewrite a queued comment. */
+    /** Rewrite a queued comment, and add images to the ones it has. */
     z.object({
         type: z.literal('thread.edit'),
         threadId: z.string(),
         prompt: z.string().min(1),
+        attachments: z.array(ImageAttachment).max(4).optional(),
     }),
     /** Send queued comments to the agent together, as one new thread. */
     z.object({
