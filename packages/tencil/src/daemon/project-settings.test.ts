@@ -35,7 +35,9 @@ describe('FileProjectSettings', () => {
         await providers.setMachine('t3code', 'env-mac');
         await providers.setBatch(false);
         await providers.setRuler(false);
+        await providers.setScreenshot(true);
         await providers.setOtherMachines(false);
+        await providers.setWorkspace('worktree');
         await providers.setContext('Use Tailwind');
         expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
             version: 1,
@@ -44,7 +46,9 @@ describe('FileProjectSettings', () => {
             machines: { t3code: 'env-mac' },
             batch: false,
             ruler: false,
+            screenshot: true,
             otherMachines: false,
+            workspace: 'worktree',
             context: 'Use Tailwind',
         });
 
@@ -54,6 +58,8 @@ describe('FileProjectSettings', () => {
         expect(reloaded.modelFor('t3code')).toBe('claudeAgent/claude-opus-5-5');
         expect(reloaded.batch).toBe(false);
         expect(reloaded.ruler).toBe(false);
+        expect(reloaded.screenshot).toBe(true);
+        expect(reloaded.workspace).toBe('worktree');
         expect(reloaded.otherMachines).toBe(false);
         // Off hides the picked machine; turning it back on brings the pick back.
         expect(reloaded.machineFor('t3code')).toBeUndefined();
@@ -68,6 +74,7 @@ describe('FileProjectSettings', () => {
         expect(providers.defaultId).toBe('t3code');
         expect(providers.batch).toBe(true);
         expect(providers.ruler).toBe(true);
+        expect(providers.workspace).toBe('checkout');
         expect(providers.context).toBe('');
     });
 });

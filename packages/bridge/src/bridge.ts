@@ -214,6 +214,7 @@ export class Bridge {
                     if (message.otherMachines !== undefined) {
                         await providers.setOtherMachines(message.otherMachines);
                     }
+                    if (message.workspace) await providers.setWorkspace(message.workspace);
                     if (message.context !== undefined) await providers.setContext(message.context);
                     if (message.globalContext !== undefined) {
                         const { globalContext } = this.#options;
@@ -365,6 +366,7 @@ export class Bridge {
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace: this.#options.providers.workspaceFor(provider),
             });
             this.#update(thread.id, current => ({
                 ...current,
@@ -497,6 +499,7 @@ export class Bridge {
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace: this.#options.providers.workspaceFor(provider),
             });
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
@@ -787,6 +790,7 @@ export class Bridge {
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace: this.#options.providers.workspaceFor(provider),
             });
             this.#draftAttachments.delete(thread.id);
             this.#update(thread.id, current => ({
@@ -1073,6 +1077,7 @@ export class Bridge {
             ruler: providers.ruler,
             screenshot: providers.screenshot,
             otherMachines: providers.otherMachines,
+            workspace: providers.workspace,
             context: providers.context,
             ...(this.#options.globalContext && {
                 globalContext: this.#options.globalContext.get(),

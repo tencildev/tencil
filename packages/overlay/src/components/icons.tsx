@@ -118,6 +118,22 @@ export const MachineIcon = () => (
     </Icon>
 );
 
+export const FolderIcon = () => (
+    <Icon size={12}>
+        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    </Icon>
+);
+
+/** A folder with a branch on it: a worktree, a checkout on a branch of its own. */
+export const WorktreeIcon = () => (
+    <Icon size={12}>
+        <path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5" />
+        <circle cx="13" cy="12" r="2" />
+        <path d="M18 19c-2.8 0-5-2.2-5-5v8" />
+        <circle cx="20" cy="19" r="2" />
+    </Icon>
+);
+
 export const CodeIcon = () => (
     <Icon size={12}>
         <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
