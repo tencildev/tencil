@@ -186,8 +186,11 @@ export class McpClient {
     /** Register, approve with a fresh pairing code, then trade the code for a token. */
     async #signIn(): Promise<StoredCredential> {
         const { baseUrl } = this.#options;
-        const code = await this.#options.createPairingCode(baseUrl).catch(() => undefined);
-        if (!code) throw new Error("Couldn't sign in to T3 Code to reach other machines");
+        const failed = "Couldn't sign in to T3 Code to reach other machines";
+        const code = await this.#options.createPairingCode(baseUrl).catch((error: unknown) => {
+            throw new Error(error instanceof Error ? `${failed}: ${error.message}` : failed);
+        });
+        if (!code) throw new Error(failed);
 
         const registration = await this.#json<{ client_id: string }>('/oauth/mcp/register', {
             method: 'POST',

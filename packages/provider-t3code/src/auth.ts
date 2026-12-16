@@ -152,11 +152,6 @@ export async function exchangePairingCredential(
 }
 
 /**
- * Mint a pairing code on a local T3 Code by running the `t3` CLI that matches
- * the server's own version (mismatched CLIs may migrate the database).
- * Returns undefined when the server isn't local or the CLI fails.
- */
-/**
  * The environment minus the lowercase `npm_*` variables an outer npm or npx
  * passes down: under `npx --package <spec> tencil`, `npm_config_package` makes
  * a nested `npx t3` run that package instead. Variables the user set
@@ -166,6 +161,13 @@ export function withoutNpmEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
     return Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('npm_')));
 }
 
+/**
+ * Mint a pairing code on a local T3 Code by running the `t3` CLI that matches
+ * the server's own version (mismatched CLIs may migrate the database).
+ * Returns undefined when the server isn't local or the CLI fails, and throws
+ * when the server keeps its data somewhere other than `baseDir`: a code made
+ * there would be unknown to it.
+ */
 export async function createLocalPairingCode(
     baseUrl: string,
     baseDir = t3Home(),
@@ -176,8 +178,22 @@ export async function createLocalPairingCode(
         signal: AbortSignal.timeout(8_000),
     }).catch(() => null);
     if (!response?.ok) return undefined;
-    const { serverVersion } = (await response.json()) as { serverVersion?: string };
+    const { serverVersion, environmentId } = (await response.json()) as {
+        serverVersion?: string;
+        environmentId?: string;
+    };
     if (!serverVersion) return undefined;
+    // On a shared machine the server can be another user's (3773 is first come,
+    // first served), or this user's under another T3CODE_HOME.
+    const ownId = await readFile(join(baseDir, 'userdata', 'environment-id'), 'utf8').then(
+        id => id.trim(),
+        () => undefined,
+    );
+    if (ownId && environmentId && ownId !== environmentId) {
+        throw new Error(
+            `The T3 Code at ${baseUrl} isn't the one whose data is in ${baseDir}, so it can't be paired from here`,
+        );
+    }
     const args = ['auth', 'pairing', 'create', '--base-dir', baseDir];
     // T3 Code installs its runtime here (desktop app, SSH launch); fall back to npm.
     const installed = join(baseDir, 'runtime', 'versions', serverVersion, 't3');

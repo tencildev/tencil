@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeT3Server } from '@tencildev/testing';
@@ -129,6 +129,34 @@ describe('createLocalPairingCode', () => {
                 expect(turns).toBeGreaterThan(5);
             } finally {
                 clearInterval(timer);
+                await server.close();
+            }
+        },
+    );
+
+    it.skipIf(process.platform === 'win32')(
+        "makes no code for a T3 Code that keeps its data elsewhere, e.g. another user's",
+        async () => {
+            const server = await FakeT3Server.start({ serverVersion: '9.9.9' });
+            const home = mkdtempSync(join(tmpdir(), 'tencil-t3-'));
+            const cli = join(home, 'runtime', 'versions', '9.9.9', 't3');
+            mkdirSync(join(cli, '..'), { recursive: true });
+            writeFileSync(cli, `#!/bin/sh\ntouch "${home}/ran"\necho "Token: PAIR-1"\n`);
+            chmodSync(cli, 0o755);
+            mkdirSync(join(home, 'userdata'));
+            try {
+                writeFileSync(join(home, 'userdata', 'environment-id'), 'env-other\n');
+                await expect(createLocalPairingCode(server.url, home)).rejects.toThrow(
+                    /isn't the one whose data is in/,
+                );
+                expect(existsSync(join(home, 'ran'))).toBe(false);
+
+                writeFileSync(
+                    join(home, 'userdata', 'environment-id'),
+                    `${server.environmentId}\n`,
+                );
+                await expect(createLocalPairingCode(server.url, home)).resolves.toBe('PAIR-1');
+            } finally {
                 await server.close();
             }
         },
