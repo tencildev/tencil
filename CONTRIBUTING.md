@@ -33,6 +33,9 @@ Run these before you open a pull request; CI runs the same:
 and hard-coded path separators. The browser tests need Chromium once:
 `pnpm --filter playground exec playwright install chromium`.
 
+The playground's browser tests use ports 47390-47392 and 5190. If one is taken, move
+them with `TENCIL_E2E_BASE_PORT=48390 pnpm test:e2e` (that port and the three after it).
+
 ## Conventions
 
 The full list is in [AGENTS.md](AGENTS.md) (written for coding agents, useful for

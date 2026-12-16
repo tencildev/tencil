@@ -2,11 +2,12 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+import { ports } from './e2e/ports';
 
-const FAKE_T3_PORT = 47390;
-const DAEMON_PORT = 47391;
-const APP_PORT = 5190;
-const FAKE_REGISTRY_PORT = 47392;
+const FAKE_T3_PORT = ports.fakeT3;
+const DAEMON_PORT = ports.daemon;
+const APP_PORT = ports.app;
+const FAKE_REGISTRY_PORT = ports.fakeRegistry;
 // Fresh credentials and pin store per run, so local state never leaks in.
 const configHome = mkdtempSync(join(tmpdir(), 'tencil-e2e-'));
 // A stand-in for T3 Code's `t3` CLI that mints the fake's pairing code, as the real one would.

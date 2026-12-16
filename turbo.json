@@ -12,6 +12,7 @@
         },
         "test:e2e": {
             "dependsOn": ["^build"],
+            "passThroughEnv": ["TENCIL_E2E_BASE_PORT"],
             "cache": false
         },
         "dev": {

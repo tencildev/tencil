@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { ports } from './ports';
 
 /**
  * Drives the real overlay in a real browser: playground (Vite + tencil
@@ -99,7 +100,7 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
     const sent: Array<{ type: string; attachments?: unknown[] }> = [];
     page.on('websocket', ws =>
         ws.on('framesent', ({ payload }) => {
-            if (!ws.url().includes(':47391')) return;
+            if (!ws.url().includes(`:${ports.daemon}`)) return;
             sent.push(JSON.parse(String(payload)));
         }),
     );
