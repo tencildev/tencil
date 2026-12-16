@@ -305,6 +305,8 @@ kbd {
 .popover-dragging, .popover-dragging .popover-handle { cursor: grabbing; }
 /* One column as wide as the box: a full toolbar shrinks its pickers, never the box's edge. */
 .composer { padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+/* Over the dock while open: on a short or narrow window the dock would cover its last row. */
+.popover.composer { z-index: 1; }
 .composer-target { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 2px; }
 .composer-measure {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 2px;
@@ -373,7 +375,7 @@ kbd {
 .composer-workspace-note { min-width: 0; color: var(--n-500); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Opens upwards, over the comment box: the box is on screen, the page under it may not be. */
 .target-menu.menu-float.menu-up { top: auto; bottom: calc(100% + 6px); transform-origin: bottom left; }
-.workspace-menu { width: 264px; }
+.target-menu.menu-float.workspace-menu { width: 296px; max-width: calc(100vw - 48px); }
 .workspace-option { align-items: flex-start; }
 .workspace-option .target-option-icon { padding-top: 2px; }
 .workspace-option-text { display: grid; gap: 1px; flex: 1; min-width: 0; }

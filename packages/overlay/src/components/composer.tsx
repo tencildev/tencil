@@ -135,7 +135,9 @@ export function Composer() {
     const point =
         pointed ?? (lastPoint.current?.anchor === pending.anchor ? lastPoint.current.point : null);
     if (!point) return null;
-    const size = { width: WIDTH, height };
+    // A phone-wide window gets the box at its own width, less the margins.
+    const width = Math.min(WIDTH, window.innerWidth - 24);
+    const size = { width, height };
     const { left, top, origin } = drag.place(popoverPosition(point, size), size);
     const target = cloud ? side.provider : provider.value;
     const blocked = cloud ? cloudBlocked.value : null;
@@ -256,7 +258,7 @@ export function Composer() {
             style={{
                 left: `${left}px`,
                 top: `${top}px`,
-                width: `${WIDTH}px`,
+                width: `${width}px`,
                 transformOrigin: origin,
             }}
         >
@@ -532,7 +534,7 @@ const WORKSPACES: Record<
     },
     worktree: {
         label: 'New worktree',
-        detail: 'A branch of its own, so threads never clash',
+        detail: 'Its own branch, so threads never clash',
         Icon: WorktreeIcon,
     },
 };
