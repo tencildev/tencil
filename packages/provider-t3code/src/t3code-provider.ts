@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { access, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
     AUTO_MACHINE,
     type CreatedThread,
@@ -462,7 +462,10 @@ export class T3CodeProvider implements Provider {
     async createThread(input: CreateThreadInput): Promise<CreatedThread> {
         const connection = this.#requireConnection();
         if (input.machine === AUTO_MACHINE) {
-            const run = this.#autoPicks.then(() => this.#createAnywhere(connection, input));
+            // Queued picks take the connection current when their turn comes.
+            const run = this.#autoPicks.then(() =>
+                this.#createAnywhere(this.#requireConnection(), input),
+            );
             this.#autoPicks = run.catch(() => undefined);
             return run;
         }
@@ -882,18 +885,16 @@ export class T3CodeProvider implements Provider {
         connection: Connection,
         input: CreateThreadInput,
     ): Promise<CreatedThread> {
-        const link = await this.#pickMachine(connection);
-        let created: CreatedThread | undefined;
-        if (link) {
-            created = await this.#createRemoteThread(connection, link, input).catch(
-                (error: unknown) => {
-                    // Auto promised no machine in particular: this one will do.
-                    this.#log(`Auto couldn't start on ${link.label}: ${errorMessage(error)}`);
-                    return undefined;
-                },
-            );
-        }
-        created ??= await this.#createLocalThread(connection, input);
+        const link = await this.#pickMachine(connection).catch((error: unknown) => {
+            // Auto promised no machine in particular: this one will do.
+            this.#log(`Auto keeps this thread here: ${errorMessage(error)}`);
+            return undefined;
+        });
+        // A launch that failed there may still have started (a reply lost on the way), so
+        // it's never retried here: that could put two agents on the same comment.
+        const created = link
+            ? await this.#createRemoteThread(connection, link, input)
+            : await this.#createLocalThread(connection, input);
         const remote = parseRemoteId(created.providerThreadId);
         this.#autoStarted.push({
             environmentId: remote?.environmentId ?? connection.environmentId,
@@ -915,7 +916,8 @@ export class T3CodeProvider implements Provider {
                 thread =>
                     thread.projectId === id &&
                     !thread.archivedAt &&
-                    (!thread.worktreePath || thread.worktreePath === workspaceRoot) &&
+                    (!thread.worktreePath ||
+                        resolve(thread.worktreePath) === resolve(workspaceRoot)) &&
                     isWorking(thread),
             )
             .map(thread => thread.id);
@@ -961,18 +963,20 @@ export class T3CodeProvider implements Provider {
 
     /** Agents working in a linked machine's project. T3 Code doesn't say which in a worktree. */
     async #workingThere(link: WireLink, projectId: string): Promise<number> {
-        const listed = await this.#requireMcp().call<{ threads: Array<{ threadId: string }> }>(
-            't3_thread_list',
-            {
-                environmentId: link.environmentId,
-                projectId,
-                statuses: WORKING_STATUSES,
-                limit: 50,
-            },
-        );
+        const listed = await this.#requireMcp().call<{
+            threads: Array<{ threadId: string; status?: string }>;
+        }>('t3_thread_list', {
+            environmentId: link.environmentId,
+            projectId,
+            statuses: WORKING_STATUSES,
+            limit: 50,
+        });
         return this.#workingCount(
             link.environmentId,
-            listed.threads.map(thread => thread.threadId),
+            listed.threads
+                // Filtered there already; a T3 Code that ignores `statuses` still counts right.
+                .filter(thread => !thread.status || WORKING_STATUSES.includes(thread.status))
+                .map(thread => thread.threadId),
         );
     }
 
@@ -1288,11 +1292,9 @@ function remoteStatus(thread: WireRead['thread']): 'working' | 'waiting' | 'idle
     return 'idle';
 }
 
-/** An agent is changing files in this thread now, or will as soon as it's answered. */
+/** An agent is changing files in this thread now; the same states other machines are asked for. */
 function isWorking(thread: WireShellThread): boolean {
-    if (WORKING_STATUSES.includes(thread.status ?? '')) return true;
-    const status = summaryStatus(thread);
-    return status === 'working' || status === 'waiting';
+    return WORKING_STATUSES.includes(thread.status ?? '') || summaryStatus(thread) === 'working';
 }
 
 function pressureRank(load: WireMachineLoad): number {

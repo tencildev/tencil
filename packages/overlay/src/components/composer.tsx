@@ -654,7 +654,7 @@ interface MachineChoices {
 
 const AUTO_CHOICE: ProviderMachine = { id: AUTO_MACHINE, label: 'Auto', reachable: true };
 const AUTO_DETAIL =
-    'Runs here, unless an agent is already working in this checkout. Then it runs on the least busy linked machine, with its default model.';
+    'Runs here, unless an agent is already working in this checkout. Then it runs on the least busy linked machine, with its default model and without screenshots.';
 
 /**
  * Offered when there's more than one machine, or when a machine is still picked
@@ -678,7 +678,8 @@ function machineChoices(providerId: string | undefined): MachineChoices | undefi
               { id: pickedId, label: 'Picked machine', reachable: false, detail: 'Not linked now' },
           ]
         : list.machines;
-    if (machines.length < 2) return undefined;
+    // Auto counts as a choice: a saved one stays changeable with only this machine left.
+    if (machines.length + (auto ? 1 : 0) < 2) return undefined;
     return {
         machines,
         current:

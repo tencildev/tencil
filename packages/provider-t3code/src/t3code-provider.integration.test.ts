@@ -856,6 +856,18 @@ describe('T3 Code provider, linked machines', () => {
             expect(server.threads.size).toBe(3);
         });
 
+        it('never retries here a launch that failed there, as it may have started', async () => {
+            const { provider, server } = await linked();
+            busyHere(server);
+            busyHere(server);
+            await provider.createThread(auto);
+            // The project goes away after Tencil found it: the launch itself fails.
+            server.linkedMachines[0]!.projects.pop();
+            await expect(provider.createThread(auto)).rejects.toThrow(/Unknown project/);
+            expect(server.threads.size).toBe(2);
+            expect(server.remoteThreads.size).toBe(1);
+        });
+
         it('stays here when the agents elsewhere are as busy in this repository', async () => {
             const { provider, server } = await linked();
             busyHere(server);
