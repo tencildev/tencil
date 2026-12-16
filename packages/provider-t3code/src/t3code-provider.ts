@@ -25,7 +25,7 @@ import {
     resolveT3Url,
     UnauthorizedError,
 } from './auth.ts';
-import { McpClient, McpToolError } from './mcp-client.ts';
+import { isTooOld, McpClient, McpToolError } from './mcp-client.ts';
 import {
     type ModelSources,
     modelId,
@@ -76,6 +76,8 @@ export interface T3CodeProviderOptions {
         /** How often a thread on a linked machine is read while it works, and once idle. */
         remoteBusyMs?: number;
         remoteIdleMs?: number;
+        /** How long a linked machine's model list is reused by the launch after it. */
+        remoteModelsMs?: number;
     };
     log?: (message: string) => void;
 }
@@ -182,6 +184,7 @@ const DEFAULT_TIMEOUTS = {
     // A linked machine's thread is polled: quickly while it works, slower once idle.
     remoteBusyMs: 2_000,
     remoteIdleMs: 15_000,
+    remoteModelsMs: 60_000,
 };
 
 export class T3CodeProvider implements Provider {
@@ -199,6 +202,8 @@ export class T3CodeProvider implements Provider {
     #mcp: McpClient | undefined;
     /** Linked machine → its project for this repository. */
     #remoteProjects = new Map<string, string>();
+    /** Linked machine → the models it listed (none when it's too old to), and when. */
+    #remoteModelLists = new Map<string, { models: ProviderModel[] | undefined; at: number }>();
     /** Tool calls being read with `getTurnItem`, and those that had no images. */
     readonly #toolImages = new Map<string, Promise<ProviderMessage | undefined>>();
     readonly #timeouts: typeof DEFAULT_TIMEOUTS;
@@ -382,7 +387,12 @@ export class T3CodeProvider implements Provider {
         const connection = this.#requireConnection();
         // A linked machine says which models it has, not which one it would pick.
         if (machine && machine !== connection.environmentId) {
-            return { models: await this.#remoteModels(machine) };
+            try {
+                return { models: (await this.#readRemoteModels(machine)) ?? [] };
+            } catch (error) {
+                this.#log(`No models for a linked machine: ${errorMessage(error)}`);
+                return { models: [] };
+            }
         }
         const sources = await this.#modelSources(connection);
         const fallback = this.#options.modelSelection ?? resolveModelSelection(sources);
@@ -803,6 +813,7 @@ export class T3CodeProvider implements Provider {
         // Same server as the WebSocket; rebuilt if pairing moved to another one.
         if (this.#mcp?.baseUrl !== this.#baseUrl) {
             this.#remoteProjects.clear();
+            this.#remoteModelLists.clear();
             this.#mcp = new McpClient({
                 baseUrl: this.#baseUrl,
                 credentials: this.#credentials,
@@ -831,9 +842,17 @@ export class T3CodeProvider implements Provider {
             throw new Error(`${link.label} can't be reached: ${linkDetail(link)}`);
         }
         const projectId = await this.#remoteProject(connection, link);
-        // The pick is per provider, not per machine: one this machine doesn't have runs its default.
-        const models = input.model ? await this.#remoteModels(link.environmentId) : [];
-        const modelSelection = models.some(model => model.id === input.model)
+        // The pick is per provider, not per machine: one this machine doesn't have runs its
+        // default. So does every pick on a T3 Code too old to list its models, where the
+        // composer offers none. A list that can't be read now fails rather than run another.
+        const models = input.model
+            ? await this.#remoteModels(link.environmentId).catch((error: unknown) => {
+                  throw new Error(
+                      `Couldn't check that ${link.label} has the picked model, so no thread was started: ${errorMessage(error)}`,
+                  );
+              })
+            : [];
+        const modelSelection = models?.some(model => model.id === input.model)
             ? parseModelId(input.model ?? '')
             : undefined;
         this.#log(
@@ -856,18 +875,33 @@ export class T3CodeProvider implements Provider {
         };
     }
 
-    /** The models a linked machine can start threads on; none when it can't say. */
-    async #remoteModels(environmentId: string): Promise<ProviderModel[]> {
+    /** For a launch: the list the composer just read, else a fresh one. */
+    async #remoteModels(environmentId: string): Promise<ProviderModel[] | undefined> {
+        const known = this.#remoteModelLists.get(environmentId);
+        if (known && Date.now() - known.at < this.#timeouts.remoteModelsMs) return known.models;
+        return this.#readRemoteModels(environmentId);
+    }
+
+    /**
+     * The models a linked machine can start threads on, kept briefly for the launch that
+     * follows. Undefined when its T3 Code is too old to list them; throws when it can't now.
+     */
+    async #readRemoteModels(environmentId: string): Promise<ProviderModel[] | undefined> {
+        let models: ProviderModel[] | undefined;
         try {
             const result = await this.#requireMcp().call<{ providers?: WireCapabilityProvider[] }>(
                 'orchestrator_capabilities',
                 { environmentId },
             );
-            return remoteModelOptions(result.providers ?? []);
+            models = remoteModelOptions(result.providers ?? []);
         } catch (error) {
-            this.#log(`No models for a linked machine: ${errorMessage(error)}`);
-            return [];
+            if (!isTooOld(error, 'orchestrator_capabilities', 'environmentId')) throw error;
+            this.#log(
+                `T3 Code is too old to list a linked machine's models: ${errorMessage(error)}`,
+            );
         }
+        this.#remoteModelLists.set(environmentId, { models, at: Date.now() });
+        return models;
     }
 
     /** The linked machine's project for the same repository as this one. */
