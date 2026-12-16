@@ -158,7 +158,7 @@ function instructionLines(instructions: PinInstructions = {}): string[] {
     if (instructions.checkout) {
         lines.push(
             '',
-            `You work in a new Git worktree, on a branch of its own. The page is served from the checkout at ${page(instructions.checkout)}, so it won't show your changes until they're merged there. Source paths above that start with that folder are the same files in your worktree: change them there, never in the checkout.`,
+            `You work in a new Git worktree, on a branch of its own. The page is served from the checkout at ${page(instructions.checkout)}, so it won't show your changes until they're merged there. Source paths above that start with that folder point into the checkout: change the same files in your worktree (the same path from the repository root), never in the checkout.`,
         );
     }
     const sections = [

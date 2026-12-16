@@ -385,13 +385,39 @@ describe('T3 Code provider, worktrees', () => {
         ).rejects.toThrow('Update T3 Code');
     });
 
-    it('needs a Git repository', async () => {
-        const { provider } = await setup(2);
+    it('needs a Git repository with a commit, and sees one made after connecting', async () => {
+        const { provider, root } = await setup(2);
         await provider.start();
         await ready(provider);
         expect(provider.info().worktree).toEqual({
             available: false,
             detail: "This project isn't a Git repository.",
+        });
+
+        execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+        await provider.listThreads();
+        await waitFor(() => provider.info().worktree?.detail?.startsWith('Commit something'), {
+            message: 'no commit yet',
+        });
+
+        execFileSync(
+            'git',
+            [
+                '-c',
+                'user.name=Test',
+                '-c',
+                'user.email=test@example.com',
+                'commit',
+                '-q',
+                '--allow-empty',
+                '-m',
+                'init',
+            ],
+            { cwd: root },
+        );
+        await provider.listThreads();
+        await waitFor(() => provider.info().worktree?.available === true, {
+            message: 'worktrees available',
         });
     });
 

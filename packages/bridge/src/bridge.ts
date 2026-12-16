@@ -363,7 +363,10 @@ export class Bridge {
                     pageUrl: message.pageUrl,
                     context: message.context,
                     ...imageCounts(message.attachments),
-                    instructions: this.#instructions(workspace),
+                    instructions: this.#instructions(
+                        workspace,
+                        this.#options.providers.machineFor(provider.id),
+                    ),
                 }),
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
@@ -477,9 +480,18 @@ export class Bridge {
                 ? renderPrompt({
                       ...comments[0]!,
                       ...imageCounts(attachments),
-                      instructions: this.#instructions(workspace),
+                      instructions: this.#instructions(
+                          workspace,
+                          this.#options.providers.machineFor(provider.id),
+                      ),
                   })
-                : renderBatchPrompt(comments, this.#instructions(workspace));
+                : renderBatchPrompt(
+                      comments,
+                      this.#instructions(
+                          workspace,
+                          this.#options.providers.machineFor(provider.id),
+                      ),
+                  );
         const now = new Date().toISOString();
         // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
         const echo = localMessage(stripContext(text), now);
@@ -789,7 +801,10 @@ export class Bridge {
                     context,
                     ...imageCounts(attachments),
                     discussion,
-                    instructions: this.#instructions(workspace),
+                    instructions: this.#instructions(
+                        workspace,
+                        this.#options.providers.machineFor(provider.id),
+                    ),
                 }),
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
@@ -1090,11 +1105,12 @@ export class Bridge {
     }
 
     /** What the user's settings say goes with every new pin, and where a new thread works. */
-    #instructions(workspace: Workspace = 'checkout'): PinInstructions {
+    #instructions(workspace: Workspace = 'checkout', machine?: string): PinInstructions {
         return {
             global: this.#options.globalContext?.get(),
             project: this.#options.providers.context,
-            ...(workspace === 'worktree' && { checkout: this.#options.project.root }),
+            // On another machine the checkout here means nothing: its worktree starts from its own.
+            ...(workspace === 'worktree' && !machine && { checkout: this.#options.project.root }),
         };
     }
 

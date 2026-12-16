@@ -193,6 +193,13 @@ describe('project settings', () => {
         );
         expect(fakes.get('t3code')?.created[0]?.text).not.toContain('worktree');
 
+        // On another machine the checkout here means nothing to the agent.
+        await bridge.handle(client, { type: 'machine.select', machine: 'env-mac' });
+        await bridge.handle(client, pin('remote'));
+        expect(fakes.get('t3code')?.created.at(-1)).toMatchObject({ workspace: 'worktree' });
+        expect(fakes.get('t3code')?.created.at(-1)?.text).not.toContain('/x');
+        await bridge.handle(client, { type: 'machine.select', machine: null });
+
         // A batch is a new thread too.
         await bridge.handle(client, { ...pin('c'), draft: true });
         await bridge.handle(client, {
@@ -203,7 +210,7 @@ describe('project settings', () => {
 
         // Continuing a thread keeps the folder it works in.
         await bridge.handle(client, { ...pin('d'), providerThreadId: 't3code-1' });
-        expect(fakes.get('t3code')?.created).toHaveLength(3);
+        expect(fakes.get('t3code')?.created).toHaveLength(4);
     });
 
     it('keeps new threads in the checkout for a provider that has no worktrees', async () => {

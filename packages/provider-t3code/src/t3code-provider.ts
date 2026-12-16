@@ -267,6 +267,8 @@ export class T3CodeProvider implements Provider {
 
     async listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }> {
         const connection = this.#requireConnection();
+        // Asked for each time the comment box opens: a good moment to look at the repository again.
+        void this.#refreshWorktreeSupport(connection);
         const [shell, drivers, project] = await Promise.all([
             this.#fetchJson<{ threads: WireShellThread[] }>(
                 '/api/orchestration/shell',
@@ -1048,7 +1050,19 @@ export class T3CodeProvider implements Provider {
         if (!(await repositoryRoot(this.#options.projectRoot))) {
             return { available: false, detail: "This project isn't a Git repository." };
         }
+        if (!(await git(this.#options.projectRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']))) {
+            return {
+                available: false,
+                detail: 'Commit something first: a worktree starts from a commit.',
+            };
+        }
         return { available: true };
+    }
+
+    /** A repository made or committed to since T3 Code connected changes what the picker offers. */
+    async #refreshWorktreeSupport(connection: Connection): Promise<void> {
+        const worktree = await this.#worktreeSupport(connection);
+        if (this.#connection === connection) this.#setInfo({ ...this.#info, worktree });
     }
 
     #runtimeMode(): RuntimeMode {
@@ -1195,8 +1209,10 @@ export async function repositoryRoot(dir: string): Promise<string | undefined> {
 
 /** The branch checked out in `dir`, else its commit: where a new worktree starts from. */
 async function currentRef(dir: string): Promise<string> {
-    const branch = await git(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-    const ref = branch ?? (await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']));
+    // A branch with no commit yet has a name, but nothing a worktree can start from.
+    const commit = await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    const ref =
+        commit && ((await git(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) ?? commit);
     if (!ref) {
         throw new Error(
             "Couldn't read the project's current branch for the new worktree. Pick Current checkout, or commit something first.",
