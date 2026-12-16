@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { access, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import type {
-    CreatedThread,
-    CreateThreadInput,
-    Provider,
-    ProviderInfo,
-    ProviderMachines,
-    ProviderMessage,
-    ProviderModels,
-    ProviderProject,
-    ProviderThreadSummary,
-    SendMessageInput,
-    ThreadSink,
+import {
+    AUTO_MACHINE,
+    type CreatedThread,
+    type CreateThreadInput,
+    type Provider,
+    type ProviderInfo,
+    type ProviderMachines,
+    type ProviderMessage,
+    type ProviderModels,
+    type ProviderProject,
+    type ProviderThreadSummary,
+    type SendMessageInput,
+    type ThreadSink,
 } from '@tencildev/protocol';
 import {
     CredentialStore,
@@ -110,6 +111,8 @@ interface WireShellThread {
     hasPendingUserInput?: boolean;
     status?: string;
     branch?: string | null;
+    /** The worktree it runs in; null in the project's own checkout. */
+    worktreePath?: string | null;
     linkedPullRequest?: { number: number; url: string } | null;
     branchPullRequest?: { number: number; url: string } | null;
     backgroundLiveness?: 'working' | 'monitoring' | null;
@@ -167,6 +170,19 @@ interface WireRead {
     hasMore: boolean;
 }
 
+/** A linked machine's load, from `t3_environment_read`; older T3 Codes leave it out. */
+interface WireMachineLoad {
+    pressure?: { memory?: string; cpu?: string };
+    cpuUsedPercent?: number;
+}
+
+/** Thread states in which an agent is (about to be) changing files. */
+const WORKING_STATUSES = ['preparing', 'queued', 'starting', 'running'];
+/** T3 Code's pressure levels, calm first; an unknown one ranks as `elevated`. */
+const PRESSURE_LEVELS = ['none', 'elevated', 'high', 'critical'];
+/** A thread Auto just started counts as working this long, until T3 Code lists it as such. */
+const AUTO_START_GRACE_MS = 15_000;
+
 /** Item states that don't change any more. */
 const FINISHED_ITEMS = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 
@@ -195,6 +211,10 @@ export class T3CodeProvider implements Provider {
     #mcp: McpClient | undefined;
     /** Linked machine → its project for this repository. */
     #remoteProjects = new Map<string, string>();
+    /** Auto picks one at a time, so comments sent together see each other's threads. */
+    #autoPicks: Promise<unknown> = Promise.resolve();
+    /** Threads Auto started lately, per machine, for until T3 Code lists them. */
+    #autoStarted: Array<{ environmentId: string; threadId: string; at: number }> = [];
     /** Tool calls being read with `getTurnItem`, and those that had no images. */
     readonly #toolImages = new Map<string, Promise<ProviderMessage | undefined>>();
     readonly #timeouts: typeof DEFAULT_TIMEOUTS;
@@ -435,11 +455,17 @@ export class T3CodeProvider implements Provider {
                 })),
             ],
             defaultMachine: here.id,
+            ...(links.length ? { auto: true } : {}),
         };
     }
 
     async createThread(input: CreateThreadInput): Promise<CreatedThread> {
         const connection = this.#requireConnection();
+        if (input.machine === AUTO_MACHINE) {
+            const run = this.#autoPicks.then(() => this.#createAnywhere(connection, input));
+            this.#autoPicks = run.catch(() => undefined);
+            return run;
+        }
         if (input.machine && input.machine !== connection.environmentId) {
             // Never quietly run somewhere else than the machine the user picked.
             const links = await this.#links().catch((error: unknown) => {
@@ -455,6 +481,13 @@ export class T3CodeProvider implements Provider {
             }
             return this.#createRemoteThread(connection, link, input);
         }
+        return this.#createLocalThread(connection, input);
+    }
+
+    async #createLocalThread(
+        connection: Connection,
+        input: CreateThreadInput,
+    ): Promise<CreatedThread> {
         const sources = await this.#modelSources(connection);
         const modelSelection =
             pickedSelection(sources.providers, input.model) ??
@@ -835,7 +868,134 @@ export class T3CodeProvider implements Provider {
         return {
             providerThreadId,
             url: this.#remoteThreadUrl(link.environmentId, launched.threadId),
+            machine: link.label,
         };
+    }
+
+    /**
+     * Auto: this machine, unless an agent already works in its checkout (two agents
+     * editing the same files get in each other's way). Then the linked machine with the
+     * fewest agents working in this repository, the calmest first; this one when none has
+     * fewer. Threads in a worktree of their own don't count here, as they don't share files.
+     */
+    async #createAnywhere(
+        connection: Connection,
+        input: CreateThreadInput,
+    ): Promise<CreatedThread> {
+        const link = await this.#pickMachine(connection);
+        let created: CreatedThread | undefined;
+        if (link) {
+            created = await this.#createRemoteThread(connection, link, input).catch(
+                (error: unknown) => {
+                    // Auto promised no machine in particular: this one will do.
+                    this.#log(`Auto couldn't start on ${link.label}: ${errorMessage(error)}`);
+                    return undefined;
+                },
+            );
+        }
+        created ??= await this.#createLocalThread(connection, input);
+        const remote = parseRemoteId(created.providerThreadId);
+        this.#autoStarted.push({
+            environmentId: remote?.environmentId ?? connection.environmentId,
+            threadId: remote?.threadId ?? created.providerThreadId,
+            at: Date.now(),
+        });
+        return created;
+    }
+
+    /** The linked machine Auto starts the next thread on, or undefined for this one. */
+    async #pickMachine(connection: Connection): Promise<WireLink | undefined> {
+        const shell = await this.#fetchJson<{ threads: WireShellThread[] }>(
+            '/api/orchestration/shell',
+            connection.token,
+        );
+        const { id, workspaceRoot } = connection.project;
+        const workingHere = shell.threads
+            .filter(
+                thread =>
+                    thread.projectId === id &&
+                    !thread.archivedAt &&
+                    (!thread.worktreePath || thread.worktreePath === workspaceRoot) &&
+                    isWorking(thread),
+            )
+            .map(thread => thread.id);
+        const here = this.#workingCount(connection.environmentId, workingHere);
+        // Free: no need to sign in to `/mcp` and ask every machine.
+        if (here === 0 || !connection.peerLinks) return undefined;
+
+        const links = await this.#links().catch((error: unknown) => {
+            this.#log(`Auto keeps this thread here, no linked machines: ${errorMessage(error)}`);
+            return [];
+        });
+        const candidates = await Promise.all(
+            links
+                .filter(link => link.status === 'reachable')
+                .map(async link => {
+                    try {
+                        const projectId = await this.#remoteProject(connection, link);
+                        const [working, load] = await Promise.all([
+                            this.#workingThere(link, projectId),
+                            this.#machineLoad(link),
+                        ]);
+                        return { link, working, load };
+                    } catch (error) {
+                        this.#log(`Auto skips ${link.label}: ${errorMessage(error)}`);
+                        return undefined;
+                    }
+                }),
+        );
+        const best = candidates
+            .flatMap(candidate => candidate ?? [])
+            .sort(
+                (a, b) =>
+                    a.working - b.working ||
+                    pressureRank(a.load) - pressureRank(b.load) ||
+                    (a.load.cpuUsedPercent ?? 100) - (b.load.cpuUsedPercent ?? 100),
+            )[0];
+        if (!best || best.working >= here) return undefined;
+        this.#log(
+            `Auto: ${here} working here, ${best.working} on ${best.link.label}; starting there`,
+        );
+        return best.link;
+    }
+
+    /** Agents working in a linked machine's project. T3 Code doesn't say which in a worktree. */
+    async #workingThere(link: WireLink, projectId: string): Promise<number> {
+        const listed = await this.#requireMcp().call<{ threads: Array<{ threadId: string }> }>(
+            't3_thread_list',
+            {
+                environmentId: link.environmentId,
+                projectId,
+                statuses: WORKING_STATUSES,
+                limit: 50,
+            },
+        );
+        return this.#workingCount(
+            link.environmentId,
+            listed.threads.map(thread => thread.threadId),
+        );
+    }
+
+    async #machineLoad(link: WireLink): Promise<WireMachineLoad> {
+        const read = await this.#requireMcp()
+            .call<{ machine?: WireMachineLoad }>('t3_environment_read', {
+                environmentId: link.environmentId,
+            })
+            .catch(() => undefined);
+        return read?.machine ?? {};
+    }
+
+    /** The threads T3 Code lists as working, plus those Auto started there that it doesn't list yet. */
+    #workingCount(environmentId: string, working: string[]): number {
+        const now = Date.now();
+        this.#autoStarted = this.#autoStarted.filter(
+            started => now - started.at < AUTO_START_GRACE_MS,
+        );
+        const listed = new Set(working);
+        const starting = this.#autoStarted.filter(
+            started => started.environmentId === environmentId && !listed.has(started.threadId),
+        );
+        return listed.size + starting.length;
     }
 
     /** The linked machine's project for the same repository as this one. */
@@ -1126,6 +1286,21 @@ function remoteStatus(thread: WireRead['thread']): 'working' | 'waiting' | 'idle
     if (thread.activeRunId !== null) return 'working';
     if (thread.status === 'failed') return 'error';
     return 'idle';
+}
+
+/** An agent is changing files in this thread now, or will as soon as it's answered. */
+function isWorking(thread: WireShellThread): boolean {
+    if (WORKING_STATUSES.includes(thread.status ?? '')) return true;
+    const status = summaryStatus(thread);
+    return status === 'working' || status === 'waiting';
+}
+
+function pressureRank(load: WireMachineLoad): number {
+    const rank = (level: string | undefined) => {
+        const index = PRESSURE_LEVELS.indexOf(level ?? 'elevated');
+        return index === -1 ? 1 : index;
+    };
+    return Math.max(rank(load.pressure?.memory), rank(load.pressure?.cpu));
 }
 
 function summaryStatus(thread: WireShellThread): ProviderThreadSummary['status'] {

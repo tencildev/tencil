@@ -70,6 +70,7 @@ export interface CreateThreadInput {
     /**
      * A `ProviderMachine.id` the user picked; the provider's default when absent. One that
      * can't be reached fails, so a thread never runs on a machine the user didn't pick.
+     * `AUTO_MACHINE` lets the provider pick, where `ProviderMachines.auto` says it can.
      */
     machine?: string;
 }
@@ -84,6 +85,8 @@ export interface ProviderMachines {
     machines: ProviderMachine[];
     /** `ProviderMachine.id` new threads use when none is picked. */
     defaultMachine?: string;
+    /** The provider can pick the machine itself (`AUTO_MACHINE`). */
+    auto?: boolean;
 }
 
 export interface CreatedThread {
@@ -91,6 +94,8 @@ export interface CreatedThread {
     url?: string;
     /** The provider started this thread for the pin alone, so resolving the pin may archive it. */
     archivable?: boolean;
+    /** The machine's name, when the thread runs on another one than this. */
+    machine?: string;
 }
 
 export interface SendMessageInput {

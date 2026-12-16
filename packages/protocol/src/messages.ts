@@ -431,5 +431,7 @@ export type ServerMessage =
           machines: ProviderMachine[];
           /** Where new threads run when no machine is picked. */
           defaultMachine?: string;
+          /** The provider can pick the machine itself (`AUTO_MACHINE`). */
+          auto?: boolean;
       }
     | { type: 'error'; message: string; threadId?: string; code?: SiteErrorCode };

@@ -1,4 +1,4 @@
-import type { ServerMessage } from '@tencildev/protocol';
+import { AUTO_MACHINE, type ServerMessage } from '@tencildev/protocol';
 import { FakeAgentProvider } from '@tencildev/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Bridge, type BridgeClient } from './bridge.ts';
@@ -237,6 +237,19 @@ describe('project settings', () => {
                 message: 'T3 Code is not connected yet',
             }),
         );
+    });
+
+    it('lets the provider pick the machine, and keeps where the pin runs', async () => {
+        const { bridge, client, store, fakes } = setup();
+        await bridge.handle(client, { type: 'machine.select', machine: AUTO_MACHINE });
+        await bridge.handle(client, pin('a'));
+        expect(fakes.get('t3code')?.created.at(-1)?.machine).toBe(AUTO_MACHINE);
+        // Here: nothing to say.
+        expect(store.get('a')?.provider.machine).toBeUndefined();
+
+        fakes.get('t3code')!.machine = 'MacBook';
+        await bridge.handle(client, pin('b'));
+        expect(store.get('b')?.provider).toMatchObject({ id: 't3code', machine: 'MacBook' });
     });
 
     it('turns batching on and off for the project', async () => {

@@ -1,7 +1,12 @@
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ProviderMessage, ThreadSink, ThreadStatus } from '@tencildev/protocol';
+import {
+    AUTO_MACHINE,
+    type ProviderMessage,
+    type ThreadSink,
+    type ThreadStatus,
+} from '@tencildev/protocol';
 import { CODEX_PROVIDER, FakeT3Server, waitFor } from '@tencildev/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CredentialStore } from './auth.ts';
@@ -514,6 +519,7 @@ describe('T3 Code provider, linked machines', () => {
                 { id: 'env/mac', label: 'MacBook', reachable: true },
             ],
             defaultMachine: 'env-test',
+            auto: true,
         });
         // The MCP token is kept apart; the WebSocket's pairing stays the last one.
         await expect(credentials.getMcp(server.url)).resolves.toMatchObject({
@@ -533,6 +539,7 @@ describe('T3 Code provider, linked machines', () => {
         const [remote] = server.remoteThreads.values();
         expect(remote).toMatchObject({ environmentId: 'env/mac', projectId: 'mac-site' });
         expect(created.providerThreadId).toBe(`env%2Fmac/${remote!.id}`);
+        expect(created.machine).toBe('MacBook');
         expect(created.url).toBe(`t3code://threads/env%2Fmac/${remote!.id}`);
         expect(provider.threadUrl(created.providerThreadId)).toBe(created.url);
         expect(server.callsOf('mcp:t3_thread_launch')[0]).toMatchObject({
@@ -765,5 +772,104 @@ describe('T3 Code provider, linked machines', () => {
             })
             .catch(() => undefined);
         await waitFor(isGone, { message: 'gone' });
+    });
+
+    describe('Auto', () => {
+        const auto = { title: 't', text: 'x', attachments: [], machine: AUTO_MACHINE };
+        /** An agent at work in this machine's checkout of the project. */
+        const busyHere = (server: FakeT3Server, worktreePath?: string) =>
+            server.addThread({
+                projectId: 'proj-1',
+                title: 'busy',
+                sessionStatus: 'running',
+                ...(worktreePath ? { worktreePath } : {}),
+            });
+
+        it('stays here while no agent works in this checkout, without asking other machines', async () => {
+            const { provider, server } = await linked();
+            // An agent in a worktree of its own doesn't touch these files.
+            busyHere(server, '/worktrees/acme-other');
+            const created = await provider.createThread(auto);
+            expect(server.threads.has(created.providerThreadId)).toBe(true);
+            expect(created.machine).toBeUndefined();
+            expect(server.callsOf('mcp:t3_environment_links')).toHaveLength(0);
+        });
+
+        it('starts on a linked machine when an agent already works here', async () => {
+            const { provider, server } = await linked();
+            busyHere(server);
+            const created = await provider.createThread(auto);
+            const [remote] = server.remoteThreads.values();
+            expect(remote).toMatchObject({ environmentId: 'env/mac', projectId: 'mac-site' });
+            expect(created).toMatchObject({
+                providerThreadId: `env%2Fmac/${remote!.id}`,
+                machine: 'MacBook',
+            });
+            expect(server.callsOf('mcp:t3_thread_list')[0]).toMatchObject({
+                environmentId: 'env/mac',
+                projectId: 'mac-site',
+                statuses: expect.arrayContaining(['running']),
+            });
+        });
+
+        it('spreads comments sent together, calmest machine first, then stays here', async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.load = {
+                pressure: { memory: 'elevated', cpu: 'none' },
+                cpuUsedPercent: 20,
+            };
+            server.linkedMachines.push({
+                environmentId: 'env/box',
+                label: 'Box',
+                load: { pressure: { memory: 'none', cpu: 'none' }, cpuUsedPercent: 80 },
+                projects: [
+                    {
+                        id: 'box-site',
+                        title: 'site',
+                        workspaceRoot: '/home/me/site',
+                        repositoryIdentity: { canonicalKey: REPO },
+                    },
+                ],
+            });
+            busyHere(server);
+            const created = await Promise.all([
+                provider.createThread(auto),
+                provider.createThread(auto),
+                provider.createThread(auto),
+            ]);
+            // Each machine takes one; the third finds them all as busy as this one.
+            expect(created.map(thread => thread.machine)).toEqual(['Box', 'MacBook', undefined]);
+            expect(server.threads.has(created[2]!.providerThreadId)).toBe(true);
+        });
+
+        it("skips a machine that's offline or lacks the repository, and stays here then", async () => {
+            const { provider, server } = await linked({ status: 'expired' });
+            busyHere(server);
+            const first = await provider.createThread(auto);
+            expect(first.machine).toBeUndefined();
+
+            server.linkedMachines[0]!.status = 'reachable';
+            server.linkedMachines[0]!.projects.pop();
+            const second = await provider.createThread(auto);
+            expect(second.machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(0);
+            expect(server.threads.size).toBe(3);
+        });
+
+        it('stays here when the agents elsewhere are as busy in this repository', async () => {
+            const { provider, server } = await linked();
+            busyHere(server);
+            server.remoteThreads.set('remote-busy', {
+                id: 'remote-busy',
+                environmentId: 'env/mac',
+                projectId: 'mac-site',
+                title: 'busy there',
+                items: [],
+                activeRunId: 'run-1',
+            });
+            const created = await provider.createThread(auto);
+            expect(created.machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(1);
+        });
     });
 });

@@ -374,6 +374,17 @@ kbd {
   width: 18px; height: 18px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent-text);
 }
+/* A pin whose thread runs on another machine; quieter than the cloud tag, it's still this project. */
+.machine-tag {
+  flex: none; max-width: 120px;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px 1px 6px; border-radius: 999px;
+  background: var(--n-100); color: var(--n-700); font-size: 11px; line-height: 16px;
+}
+.machine-tag svg { flex: none; }
+/* Short of room, the file name gives way first, then the element's name; the machine stays. */
+.thread-heading .thread-source { flex-shrink: 100; }
+.machine-tag-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .inbox-item-meta .side-tag { display: inline-flex; vertical-align: middle; margin-right: 6px; }
 .model-toggle-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-toggle svg, .machine-toggle svg { flex: none; }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
     ClientMessage,
+    type CreatedThread,
     dataUrlType,
     type ImageAttachment,
     type Member,
@@ -374,10 +375,11 @@ export class Bridge {
                     threadId: created.providerThreadId,
                     url: created.url,
                     archivable: created.archivable,
+                    ...(created.machine ? { machine: created.machine } : {}),
                 },
             }));
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`Pin "${thread.title}" → ${provider.label}`);
+            this.#options.log?.(`Pin "${thread.title}" → ${provider.label}${onMachine(created)}`);
         } catch (error) {
             this.#update(thread.id, current => ({
                 ...current,
@@ -508,11 +510,14 @@ export class Bridge {
                         threadId: created.providerThreadId,
                         url: created.url,
                         archivable: created.archivable,
+                        ...(created.machine ? { machine: created.machine } : {}),
                     },
                 }));
             }
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`${drafts.length} queued pins → ${provider.label}`);
+            this.#options.log?.(
+                `${drafts.length} queued pins → ${provider.label}${onMachine(created)}`,
+            );
         } catch (error) {
             // Back in the queue, so nothing is lost and the batch can be sent again.
             for (const { thread } of drafts) {
@@ -797,10 +802,13 @@ export class Bridge {
                     threadId: created.providerThreadId,
                     url: created.url,
                     archivable: created.archivable,
+                    ...(created.machine ? { machine: created.machine } : {}),
                 },
             }));
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`Discussion "${thread.title}" → ${provider.label}`);
+            this.#options.log?.(
+                `Discussion "${thread.title}" → ${provider.label}${onMachine(created)}`,
+            );
         } catch (error) {
             this.#update(thread.id, current => ({
                 ...current,
@@ -1123,6 +1131,11 @@ export class Bridge {
     #broadcast(message: ServerMessage): void {
         for (const client of this.#clients) client.send(message);
     }
+}
+
+/** For the log: where a new thread runs, when that isn't this machine. */
+function onMachine(created: CreatedThread): string {
+    return created.machine ? ` on ${created.machine}` : '';
 }
 
 function watchKey(providerId: string, providerThreadId: string): string {

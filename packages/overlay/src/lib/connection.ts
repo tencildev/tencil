@@ -63,6 +63,8 @@ export const providerMachines = signal<{
     provider: string;
     machines: ProviderMachine[];
     defaultMachine?: string;
+    /** The provider can pick the machine itself (`AUTO_MACHINE`). */
+    auto?: boolean;
 } | null>(null);
 /** Set when the daemon can't tell which project this page belongs to. */
 export const projectChoices = signal<Array<{ root: string; title: string }> | null>(null);
@@ -555,6 +557,7 @@ function handle(message: ServerMessage): void {
                 provider: message.provider,
                 machines: message.machines,
                 defaultMachine: message.defaultMachine,
+                auto: message.auto,
             };
             return;
         case 'provider.threads':

@@ -68,6 +68,11 @@ export interface FakeLinkedMachine {
     label: string;
     status?: 'reachable' | 'unreachable' | 'expired';
     projects: FakeProject[];
+    /** Its load in `t3_environment_read`; left out, as an older T3 Code does. */
+    load?: {
+        pressure?: { memory?: string; cpu?: string; io?: string; disk?: string };
+        cpuUsedPercent?: number;
+    };
 }
 
 /** A thread on a linked machine, as `/mcp`'s `t3_thread_read` shows it. */
@@ -123,6 +128,8 @@ export interface FakeThread {
     /** V2 tool calls (`dynamic_tool` turn items), with their full output. */
     toolItems?: Array<Record<string, unknown> & { id: string; output: unknown }>;
     sessionStatus: 'idle' | 'running' | 'ready' | 'interrupted' | 'error';
+    /** The worktree it runs in; null (the default) in the project's own checkout. */
+    worktreePath?: string | null;
 }
 
 interface RecordedCall {
@@ -449,6 +456,32 @@ export class FakeT3Server {
                         lastError: null,
                     })),
                 };
+            case 't3_environment_read': {
+                const target = machine(args.environmentId);
+                return {
+                    environmentId: target.environmentId,
+                    label: target.label,
+                    ...(target.load ? { machine: target.load } : {}),
+                };
+            }
+            case 't3_thread_list': {
+                const target = machine(args.environmentId);
+                const statuses = Array.isArray(args.statuses) ? args.statuses : undefined;
+                const threads = [...this.remoteThreads.values()]
+                    .filter(
+                        remote =>
+                            remote.environmentId === target.environmentId &&
+                            (args.projectId === undefined || remote.projectId === args.projectId),
+                    )
+                    .map(remote => ({
+                        threadId: remote.id,
+                        projectId: remote.projectId,
+                        title: remote.title,
+                        status: remote.activeRunId ? 'running' : 'completed',
+                    }))
+                    .filter(remote => !statuses || statuses.includes(remote.status));
+                return { projectId: args.projectId ?? null, threads, nextCursor: null };
+            }
             case 't3_project_list':
                 return { projects: machine(args.environmentId).projects, nextCursor: null };
             case 't3_thread_launch': {
@@ -982,6 +1015,7 @@ export class FakeT3Server {
             projectId: thread.projectId,
             title: thread.title,
             branch: thread.branch,
+            worktreePath: thread.worktreePath ?? null,
             createdAt: thread.createdAt,
             updatedAt: thread.updatedAt,
             archivedAt: null,

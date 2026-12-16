@@ -1,11 +1,12 @@
 import { signal } from '@preact/signals';
-import type {
-    Anchor,
-    ElementContext,
-    ImageAttachment,
-    ProviderMachine,
-    ProviderThreadSummary,
-    Thread,
+import {
+    type Anchor,
+    AUTO_MACHINE,
+    type ElementContext,
+    type ImageAttachment,
+    type ProviderMachine,
+    type ProviderThreadSummary,
+    type Thread,
 } from '@tencildev/protocol';
 import { mentionsAgent } from '@tencildev/protocol/mentions';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -58,6 +59,7 @@ import {
 import { useHeight } from '../lib/use-height.ts';
 import { AgentIcon } from './agent-icons.tsx';
 import {
+    AutoIcon,
     CameraIcon,
     ChevronIcon,
     CloseIcon,
@@ -140,7 +142,11 @@ export function Composer() {
     // Cloud runs on machines and a model of its own, so there is nothing to pick there.
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
     // Models are this machine's; another machine runs its project's default.
-    const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
+    // Auto stays here when it can, so the model picked here still counts.
+    const elsewhere =
+        machines?.current &&
+        machines.current.id !== machines.fallback?.id &&
+        machines.current.id !== AUTO_MACHINE;
     const scope = commentScope(cloud ? 'cloud' : 'local');
     const comments = scope.on;
     const models = cloud
@@ -367,7 +373,11 @@ export function Composer() {
                                 title="Machine the new thread runs on"
                                 aria-expanded={menu === 'machine'}
                             >
-                                <MachineIcon />
+                                {machines.current?.id === AUTO_MACHINE ? (
+                                    <AutoIcon />
+                                ) : (
+                                    <MachineIcon />
+                                )}
                                 <span class="model-toggle-label">
                                     {machines.current?.label ?? 'This machine'}
                                 </span>
@@ -638,7 +648,13 @@ interface MachineChoices {
     current?: ProviderMachine;
     picked: string | null;
     fallback?: ProviderMachine;
+    /** Offer Auto: the provider picks the machine per thread. */
+    auto: boolean;
 }
+
+const AUTO_CHOICE: ProviderMachine = { id: AUTO_MACHINE, label: 'Auto', reachable: true };
+const AUTO_DETAIL =
+    'Runs here, unless an agent is already working in this checkout. Then it runs on the least busy linked machine, with its default model.';
 
 /**
  * Offered when there's more than one machine, or when a machine is still picked
@@ -650,7 +666,12 @@ function machineChoices(providerId: string | undefined): MachineChoices | undefi
     const saved = settings.value?.machine;
     const fallback = list.machines.find(machine => machine.id === list.defaultMachine);
     const pickedId = saved && saved !== fallback?.id ? saved : null;
-    const missing = pickedId && !list.machines.some(machine => machine.id === pickedId);
+    // Auto stays changeable after the links are gone: it then just runs here.
+    const auto = list.auto === true || pickedId === AUTO_MACHINE;
+    const missing =
+        pickedId &&
+        pickedId !== AUTO_MACHINE &&
+        !list.machines.some(machine => machine.id === pickedId);
     const machines = missing
         ? [
               ...list.machines,
@@ -660,9 +681,13 @@ function machineChoices(providerId: string | undefined): MachineChoices | undefi
     if (machines.length < 2) return undefined;
     return {
         machines,
-        current: machines.find(machine => machine.id === pickedId) ?? fallback,
+        current:
+            (pickedId === AUTO_MACHINE && auto ? AUTO_CHOICE : undefined) ??
+            machines.find(machine => machine.id === pickedId) ??
+            fallback,
         picked: pickedId,
         fallback,
+        auto,
     };
 }
 
@@ -675,6 +700,22 @@ function MachineMenu({
 }) {
     return (
         <div class="target-menu menu-float" role="listbox">
+            {choices.auto && (
+                <button
+                    type="button"
+                    role="option"
+                    aria-selected={choices.picked === AUTO_MACHINE}
+                    title={AUTO_DETAIL}
+                    class={`target-option${choices.picked === AUTO_MACHINE ? ' selected' : ''}`}
+                    onClick={() => onPick(AUTO_MACHINE)}
+                >
+                    <span class="target-option-icon">
+                        <AutoIcon />
+                    </span>
+                    <span class="target-option-title">Auto</span>
+                    <span class="target-option-meta">Least busy</span>
+                </button>
+            )}
             {choices.machines.map(machine => {
                 const isDefault = machine.id === choices.fallback?.id;
                 const selected = isDefault
