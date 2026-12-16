@@ -17,6 +17,7 @@ import {
     project,
     provider,
     providerMachines,
+    providerModels,
     reconnect,
     refreshProviderMachines,
     refreshProviderModels,
@@ -227,6 +228,7 @@ describe('lists of the provider on a page with a daemon', () => {
     afterEach(() => {
         disconnect();
         providerMachines.value = null;
+        providerModels.value = null;
         settings.value = null;
         lastError.value = null;
         bridgeState.value = 'connecting';
@@ -253,6 +255,35 @@ describe('lists of the provider on a page with a daemon', () => {
             provider: 't3code',
             machines: MACHINES.machines,
             defaultMachine: 'local',
+        });
+    });
+
+    it('keeps the models of the machine picked now, not a late answer for the one before', () => {
+        connect('http://localhost:4747');
+        const socket = DaemonSocket.last;
+        socket.open();
+        socket.server(ready);
+        const models = (machine?: string) => ({
+            type: 'provider.models',
+            provider: 'claude-code',
+            ...(machine ? { machine } : {}),
+            models: [{ id: `claude/${machine ?? 'here'}`, label: 'Model', group: 'Claude' }],
+        });
+
+        socket.server(models());
+        expect(providerModels.value?.models[0]?.id).toBe('claude/here');
+        // Studio picked, then this machine again before Studio answered.
+        socket.server({ type: 'settings', settings: { ...ready.settings, machine: 'env-1' } });
+        socket.server({ type: 'settings', settings: ready.settings });
+        socket.server(models());
+        socket.server(models('env-1'));
+        expect(providerModels.value?.models[0]?.id).toBe('claude/here');
+
+        socket.server({ type: 'settings', settings: { ...ready.settings, machine: 'env-1' } });
+        socket.server(models('env-1'));
+        expect(providerModels.value).toMatchObject({
+            machine: 'env-1',
+            models: [{ id: 'claude/env-1' }],
         });
     });
 

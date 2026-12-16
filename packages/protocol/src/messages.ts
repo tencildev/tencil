@@ -421,6 +421,8 @@ export type ServerMessage =
           provider: string;
           /** Set when asked for a thread: the models it can switch to. */
           providerThreadId?: string;
+          /** For new threads: the machine picked for them, whose models these are. */
+          machine?: string;
           models: ProviderModel[];
           /** What new threads run on when no model is picked; for a thread, what it runs on. */
           defaultModel?: string;

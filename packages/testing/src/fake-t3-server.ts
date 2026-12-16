@@ -68,6 +68,20 @@ export interface FakeLinkedMachine {
     label: string;
     status?: 'reachable' | 'unreachable' | 'expired';
     projects: FakeProject[];
+    /**
+     * Its agents, as `orchestrator_capabilities` lists them. Left out, the tool is
+     * unknown, as on a T3 Code from before it.
+     */
+    agents?: FakeLinkedAgent[];
+}
+
+/** An agent on a linked machine, as `orchestrator_capabilities` lists it. */
+export interface FakeLinkedAgent {
+    providerInstanceId: string;
+    driverKind: string;
+    displayName: string;
+    models: Array<{ id: string; label?: string }>;
+    constraints: string[];
 }
 
 /** A thread on a linked machine, as `/mcp`'s `t3_thread_read` shows it. */
@@ -78,6 +92,8 @@ export interface FakeRemoteThread {
     title: string;
     items: Array<{ itemId: string; type: string; text: string; status: string }>;
     activeRunId: string | null;
+    /** What `t3_thread_launch` was asked to run it on, if anything. */
+    modelSelection?: { instanceId: string; model: string };
 }
 
 export interface FakeProvider {
@@ -451,6 +467,11 @@ export class FakeT3Server {
                 };
             case 't3_project_list':
                 return { projects: machine(args.environmentId).projects, nextCursor: null };
+            case 'orchestrator_capabilities': {
+                const { agents } = machine(args.environmentId);
+                if (!agents) throw new Error(`invalid_request: Unknown tool ${name}.`);
+                return { providers: agents };
+            }
             case 't3_thread_launch': {
                 const target = machine(args.environmentId);
                 if (!target.projects.some(p => p.id === args.projectId)) {
@@ -463,6 +484,12 @@ export class FakeT3Server {
                     title: String(args.title),
                     items: [],
                     activeRunId: null,
+                    ...(args.modelSelection
+                        ? {
+                              modelSelection:
+                                  args.modelSelection as FakeRemoteThread['modelSelection'],
+                          }
+                        : {}),
                 };
                 this.remoteThreads.set(remote.id, remote);
                 this.#runRemote(remote, String(args.message ?? ''));

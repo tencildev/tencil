@@ -99,8 +99,12 @@ export function Composer() {
     useEffect(() => {
         if (!pending || !providerReady) return;
         refreshProviderThreads();
-        refreshProviderModels();
     }, [pending, providerReady, providerId]);
+    // Each machine has models of its own.
+    const machineId = settings.value?.machine;
+    useEffect(() => {
+        if (pending && providerReady) refreshProviderModels();
+    }, [pending, providerReady, providerId, machineId]);
     useEffect(() => {
         if (pending && providerReady && otherMachines) refreshProviderMachines();
     }, [pending, providerReady, providerId, otherMachines]);
@@ -139,17 +143,16 @@ export function Composer() {
     // A continued thread keeps its own machine; only new threads can pick one. Tencil
     // Cloud runs on machines and a model of its own, so there is nothing to pick there.
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
-    // Models are this machine's; another machine runs its project's default.
+    // T3 Code can't send images to another machine yet, so none are offered there.
     const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
+    const images = !elsewhere;
     const scope = commentScope(cloud ? 'cloud' : 'local');
     const comments = scope.on;
     const models = cloud
         ? undefined
         : existing
           ? continuedModelChoices(target?.id, existing.id, threadModel)
-          : elsewhere
-            ? undefined
-            : modelChoices(target?.id);
+          : modelChoices(target?.id);
     // Only a change goes with the comment; the thread otherwise keeps its model.
     const switchTo =
         existing &&
@@ -168,7 +171,7 @@ export function Composer() {
                 ? anchorElement(pending.anchor, pending.element)
                 : null;
             // Turned off in Settings meanwhile: nothing is attached.
-            if (withScreenshot && screenshotAvailable.value && element) {
+            if (withScreenshot && screenshotAvailable.value && images && element) {
                 const shot = await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
@@ -330,6 +333,7 @@ export function Composer() {
                 }
                 autoFocus
                 busy={busy}
+                pasteImages={images}
                 // Queued comments and discussions don't need the agent until it's tagged.
                 disabled={cloud ? blocked !== null : !ready && !batching && !comments}
                 onSubmit={submit}
@@ -385,7 +389,7 @@ export function Composer() {
                         </span>
                     )
                 )}
-                {screenshotAvailable.value && (
+                {screenshotAvailable.value && images && (
                     <button
                         type="button"
                         class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
@@ -430,12 +434,6 @@ export function Composer() {
             </PromptInput>
             {cloud && <CloudHint />}
             {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
-            {elsewhere && !batching && (
-                <p class="hint">
-                    Runs in this repository on {machines?.current?.label}, with its default model.
-                    Screenshots stay here.
-                </p>
-            )}
         </div>
     );
 }
@@ -599,6 +597,8 @@ function withSpacing(context: ElementContext, pending: Draft): ElementContext {
 function modelChoices(providerId: string | undefined): ModelChoices | undefined {
     const list = providerModels.value;
     if (!list || list.provider !== providerId || list.models.length === 0) return undefined;
+    // Asked for before the machine changed: another machine's models.
+    if ((list.machine ?? null) !== (settings.value?.machine ?? null)) return undefined;
     const find = (id: string | undefined) => list.models.find(model => model.id === id);
     // A pick whose agent went away falls back to the default, here and in the provider.
     const picked = find(settings.value?.model);

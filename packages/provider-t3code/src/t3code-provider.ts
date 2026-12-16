@@ -8,6 +8,7 @@ import type {
     ProviderInfo,
     ProviderMachines,
     ProviderMessage,
+    ProviderModel,
     ProviderModels,
     ProviderProject,
     ProviderThreadSummary,
@@ -29,8 +30,11 @@ import {
     type ModelSources,
     modelId,
     modelOptions,
+    parseModelId,
     pickedSelection,
+    remoteModelOptions,
     resolveModelSelection,
+    type WireCapabilityProvider,
     type WireModelSettings,
     type WireServerProvider,
 } from './model-selection.ts';
@@ -374,8 +378,12 @@ export class T3CodeProvider implements Provider {
         return this.#connection ? this.#threadUrl(this.#connection, providerThreadId) : undefined;
     }
 
-    async listModels(): Promise<ProviderModels> {
+    async listModels(machine?: string): Promise<ProviderModels> {
         const connection = this.#requireConnection();
+        // A linked machine says which models it has, not which one it would pick.
+        if (machine && machine !== connection.environmentId) {
+            return { models: await this.#remoteModels(machine) };
+        }
         const sources = await this.#modelSources(connection);
         const fallback = this.#options.modelSelection ?? resolveModelSelection(sources);
         return {
@@ -386,7 +394,7 @@ export class T3CodeProvider implements Provider {
 
     async threadModels(providerThreadId: string): Promise<ProviderModels> {
         const connection = this.#requireConnection();
-        // A thread on a linked machine runs that machine's models; it isn't switched from here.
+        // A thread on a linked machine isn't switched from here: T3 Code's MCP has no way to.
         if (parseRemoteId(providerThreadId)) return { models: [] };
         const [config, shell] = await Promise.all([
             connection.socket.request<{ providers: WireServerProvider[] }>('server.getConfig', {}),
@@ -456,8 +464,10 @@ export class T3CodeProvider implements Provider {
             return this.#createRemoteThread(connection, link, input);
         }
         const sources = await this.#modelSources(connection);
+        // A pick made for a linked machine may be a model this one doesn't list.
+        const listed = modelOptions(sources.providers).some(model => model.id === input.model);
         const modelSelection =
-            pickedSelection(sources.providers, input.model) ??
+            (listed ? pickedSelection(sources.providers, input.model) : undefined) ??
             this.#options.modelSelection ??
             resolveModelSelection(sources);
         if (!modelSelection) {
@@ -821,7 +831,14 @@ export class T3CodeProvider implements Provider {
             throw new Error(`${link.label} can't be reached: ${linkDetail(link)}`);
         }
         const projectId = await this.#remoteProject(connection, link);
-        this.#log(`New thread on ${link.label}`);
+        // The pick is per provider, not per machine: one this machine doesn't have runs its default.
+        const models = input.model ? await this.#remoteModels(link.environmentId) : [];
+        const modelSelection = models.some(model => model.id === input.model)
+            ? parseModelId(input.model ?? '')
+            : undefined;
+        this.#log(
+            `New thread on ${link.label}${modelSelection ? `, ${modelId(modelSelection)}` : ''}`,
+        );
         const launched = await this.#requireMcp().call<{ threadId: string }>('t3_thread_launch', {
             environmentId: link.environmentId,
             projectId,
@@ -830,12 +847,27 @@ export class T3CodeProvider implements Provider {
             message: withoutScreenshotNote(input.text, input.attachments.length),
             runtimeMode: this.#runtimeMode(),
             interactionMode: this.#options.interactionMode ?? 'default',
+            ...(modelSelection ? { modelSelection } : {}),
         });
         const providerThreadId = remoteId(link.environmentId, launched.threadId);
         return {
             providerThreadId,
             url: this.#remoteThreadUrl(link.environmentId, launched.threadId),
         };
+    }
+
+    /** The models a linked machine can start threads on; none when it can't say. */
+    async #remoteModels(environmentId: string): Promise<ProviderModel[]> {
+        try {
+            const result = await this.#requireMcp().call<{ providers?: WireCapabilityProvider[] }>(
+                'orchestrator_capabilities',
+                { environmentId },
+            );
+            return remoteModelOptions(result.providers ?? []);
+        } catch (error) {
+            this.#log(`No models for a linked machine: ${errorMessage(error)}`);
+            return [];
+        }
     }
 
     /** The linked machine's project for the same repository as this one. */

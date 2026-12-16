@@ -51,6 +51,8 @@ export const providerProject = signal<ProviderProject | null>(null);
 /** Models the default provider can start threads on (null until fetched or unsupported). */
 export const providerModels = signal<{
     provider: string;
+    /** The machine picked for new threads when these were listed; none for the default one. */
+    machine?: string;
     models: ProviderModel[];
     defaultModel?: string;
 } | null>(null);
@@ -543,8 +545,11 @@ function handle(message: ServerMessage): void {
                 threadModels.value = next;
                 return;
             }
+            // Another machine's list arrives late: one for the machine picked before is stale.
+            if ((message.machine ?? null) !== (settings.value?.machine ?? null)) return;
             providerModels.value = {
                 provider: message.provider,
+                ...(message.machine ? { machine: message.machine } : {}),
                 models: message.models,
                 defaultModel: message.defaultModel,
             };

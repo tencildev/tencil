@@ -54,6 +54,15 @@ const server = await FakeT3Server.start({
                     repositoryIdentity: { canonicalKey: REPO },
                 },
             ],
+            agents: [
+                {
+                    providerInstanceId: 'claudeAgent',
+                    driverKind: 'claudeAgent',
+                    displayName: 'Claude',
+                    models: [{ id: 'claude-mac', label: 'Claude on the Mac' }],
+                    constraints: [],
+                },
+            ],
         },
         { environmentId: 'env-vps', label: 'VPS', status: 'expired', projects: [] },
     ],
