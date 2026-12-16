@@ -570,6 +570,8 @@ export class Bridge {
                 threadId: providerThreadId,
                 url: provider.threadUrl(providerThreadId),
                 archivable: sibling?.provider.archivable,
+                // Runs where its thread runs.
+                ...(sibling?.provider.machine ? { machine: sibling.provider.machine } : {}),
             },
             createdAt: now,
             updatedAt: now,

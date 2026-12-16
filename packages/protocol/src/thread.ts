@@ -197,8 +197,9 @@ export const ProviderModel = z.object({
 export type ProviderModel = z.infer<typeof ProviderModel>;
 
 /**
- * `CreateThreadInput.machine` that lets the provider pick: this machine unless an agent is
- * already working in its checkout, else the least busy machine it links to.
+ * `CreateThreadInput.machine` that lets the provider pick the machine for each new thread,
+ * e.g. T3 Code's Auto balance: by spare room and the user's weights, leaving out machines
+ * where an agent already works in the repository.
  */
 export const AUTO_MACHINE = 'auto';
 

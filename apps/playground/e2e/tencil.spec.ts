@@ -767,11 +767,15 @@ test('lets Auto balance start a pin here, and the next one elsewhere while that 
     await page.keyboard.press('Escape');
 
     // This machine has the most room and no agent working yet: the first pin starts here.
-    await comment('Make the heading bolder');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await composer.locator('textarea').fill('Take your time and make the heading bolder');
+    await composer.locator('textarea').press('Enter');
+    await expect(thread.getByTitle('Stop')).toBeVisible();
     await expect(thread.locator('.machine-tag')).toHaveCount(0);
     await thread.getByTitle('Close (Esc)').click();
 
-    // That agent just started here, so the next one goes to the machine without one.
+    // That agent still works here, so the next one goes to the machine without one.
     await comment('Make the heading smaller');
     await expect(thread.locator('.machine-tag')).toHaveText('MacBook Pro');
     await thread.getByTitle('Close (Esc)').click();

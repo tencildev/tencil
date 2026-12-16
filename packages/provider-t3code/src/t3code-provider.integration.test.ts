@@ -846,7 +846,6 @@ describe('T3 Code provider, linked machines', () => {
             expect(server.callsOf('mcp:t3_thread_list')[0]).toMatchObject({
                 environmentId: 'env/mac',
                 projectId: 'mac-site',
-                statuses: expect.arrayContaining(['running']),
             });
         });
 
@@ -879,6 +878,33 @@ describe('T3 Code provider, linked machines', () => {
                 undefined,
                 'Box',
             ]);
+        });
+
+        it('counts a thread just started on a picked machine as working there', async () => {
+            const { provider, server } = await balanced();
+            await provider.createThread({ ...auto, machine: 'env/mac' });
+            busyHere(server);
+            // Both have an agent now, so it picks among all: this one has more room.
+            server.load = load(16, 0, 16);
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(1);
+        });
+
+        it('stops counting a thread T3 Code lists as done', async () => {
+            const { provider, server } = await balanced();
+            await provider.createThread({ ...auto, machine: 'env/mac' });
+            const [remote] = server.remoteThreads.values();
+            await vi.waitFor(() => expect(remote?.activeRunId).toBeNull());
+            busyHere(server);
+            expect((await provider.createThread(auto)).machine).toBe('MacBook');
+        });
+
+        it('picks among all machines when T3 Code would pick none of the free ones', async () => {
+            const { provider, server } = await balanced();
+            busyHere(server);
+            // The only free machine is nearly out of CPU, which T3 Code never picks.
+            server.linkedMachines[0]!.load = load(12, 97, 12);
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
         });
 
         it('stays here when Auto balance is off in T3 Code, and offers it only when on', async () => {

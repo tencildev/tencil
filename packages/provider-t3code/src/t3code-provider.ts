@@ -119,6 +119,8 @@ interface WireShellThread {
     latestTurn?: { state?: string } | null;
     hasPendingApprovals?: boolean;
     hasPendingUserInput?: boolean;
+    /** V2: an approval or question the agent waits on, mid-task. */
+    pendingRuntimeRequest?: unknown;
     status?: string;
     branch?: string | null;
     /** The worktree it runs in; null in the project's own checkout. */
@@ -180,10 +182,18 @@ interface WireRead {
     hasMore: boolean;
 }
 
+/** A thread started here, counted as working on its machine until T3 Code lists it. */
+interface RecentStart {
+    environmentId: string;
+    /** Set once it launched; until then it's still being started. */
+    threadId?: string;
+    at: number;
+}
+
 /** Thread states in which an agent is (about to be) changing files. */
 const WORKING_STATUSES = ['preparing', 'queued', 'starting', 'running'];
-/** A thread Auto just started counts as working this long, until T3 Code lists it as such. */
-const AUTO_START_GRACE_MS = 15_000;
+/** A thread just started counts as working this long, until T3 Code lists it as such. */
+const START_GRACE_MS = 15_000;
 
 /** Item states that don't change any more. */
 const FINISHED_ITEMS = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -215,8 +225,8 @@ export class T3CodeProvider implements Provider {
     #remoteProjects = new Map<string, string>();
     /** Auto picks one at a time, so comments sent together see each other's threads. */
     #autoPicks: Promise<unknown> = Promise.resolve();
-    /** Threads Auto started lately, per machine, for until T3 Code lists them. */
-    #autoStarted: Array<{ environmentId: string; threadId: string; at: number }> = [];
+    /** Threads started lately (or being started), per machine, for until T3 Code lists them. */
+    #recentStarts: RecentStart[] = [];
     /** Tool calls being read with `getTurnItem`, and those that had no images. */
     readonly #toolImages = new Map<string, Promise<ProviderMessage | undefined>>();
     readonly #timeouts: typeof DEFAULT_TIMEOUTS;
@@ -458,19 +468,42 @@ export class T3CodeProvider implements Provider {
             ],
             defaultMachine: here.id,
             // Offered where T3 Code offers its Auto balance: turned on, with machines to pick.
-            ...(links.length && (await this.#loadBalancing()).enabled ? { auto: true } : {}),
+            ...(links.some(link => link.status === 'reachable') &&
+            (await this.#loadBalancing()).enabled
+                ? { auto: true }
+                : {}),
         };
     }
 
     async createThread(input: CreateThreadInput): Promise<CreatedThread> {
         const connection = this.#requireConnection();
         if (input.machine === AUTO_MACHINE) {
-            // Queued picks take the connection current when their turn comes.
-            const run = this.#autoPicks.then(() =>
-                this.#createAnywhere(this.#requireConnection(), input),
+            // One pick at a time, each counting the ones before it; launching runs alongside.
+            const picked = this.#autoPicks.then(async () => {
+                const link = await this.#pickMachine(this.#requireConnection()).catch(
+                    (error: unknown) => {
+                        // Auto promised no machine in particular: this one will do.
+                        this.#log(`Auto balance keeps this thread here: ${errorMessage(error)}`);
+                        return undefined;
+                    },
+                );
+                const current = this.#requireConnection();
+                return {
+                    link,
+                    connection: current,
+                    start: this.#reserve(link?.environmentId ?? current.environmentId),
+                };
+            });
+            this.#autoPicks = picked.catch(() => undefined);
+            const { link, connection: current, start } = await picked;
+            // A launch that failed there may still have started (a reply lost on the way), so
+            // it's never retried here: that could put two agents on the same comment.
+            return this.#started(
+                start,
+                link
+                    ? this.#createRemoteThread(current, link, input)
+                    : this.#createLocalThread(current, input),
             );
-            this.#autoPicks = run.catch(() => undefined);
-            return run;
         }
         if (input.machine && input.machine !== connection.environmentId) {
             // Never quietly run somewhere else than the machine the user picked.
@@ -485,9 +518,35 @@ export class T3CodeProvider implements Provider {
                     'The machine picked for new threads is no longer linked in T3 Code. Pick another one in the composer.',
                 );
             }
-            return this.#createRemoteThread(connection, link, input);
+            return this.#started(
+                this.#reserve(link.environmentId),
+                this.#createRemoteThread(connection, link, input),
+            );
         }
-        return this.#createLocalThread(connection, input);
+        return this.#started(
+            this.#reserve(connection.environmentId),
+            this.#createLocalThread(connection, input),
+        );
+    }
+
+    /** Counts a thread being started as working on its machine, so Auto balance sees it. */
+    #reserve(environmentId: string): RecentStart {
+        const start: RecentStart = { environmentId, at: Date.now() };
+        this.#recentStarts.push(start);
+        return start;
+    }
+
+    async #started(start: RecentStart, creating: Promise<CreatedThread>): Promise<CreatedThread> {
+        try {
+            const created = await creating;
+            start.threadId =
+                parseRemoteId(created.providerThreadId)?.threadId ?? created.providerThreadId;
+            start.at = Date.now();
+            return created;
+        } catch (error) {
+            this.#recentStarts = this.#recentStarts.filter(other => other !== start);
+            throw error;
+        }
     }
 
     async #createLocalThread(
@@ -879,39 +938,19 @@ export class T3CodeProvider implements Provider {
     }
 
     /**
-     * Auto balance: the machine T3 Code's own Auto balance would pick, with the user's
-     * weights from T3 Code, among the machines where no agent works in this repository yet
-     * (two agents editing the same files get in each other's way). Here, threads in a
-     * worktree of their own don't count, as they don't share files. When every machine has
-     * one, it picks among them all.
+     * Auto balance: the linked machine T3 Code's own Auto balance would pick, or undefined for
+     * this one. Its chooser and the user's weights from T3 Code decide, among the machines
+     * where no agent works in this repository yet (two agents editing the same files get in
+     * each other's way). Here, threads in a worktree of their own don't count, as they don't
+     * share files. When none of those can be picked, it picks among all machines.
      */
-    async #createAnywhere(
-        connection: Connection,
-        input: CreateThreadInput,
-    ): Promise<CreatedThread> {
-        const link = await this.#pickMachine(connection).catch((error: unknown) => {
-            // Auto promised no machine in particular: this one will do.
-            this.#log(`Auto balance keeps this thread here: ${errorMessage(error)}`);
-            return undefined;
-        });
-        // A launch that failed there may still have started (a reply lost on the way), so
-        // it's never retried here: that could put two agents on the same comment.
-        const created = link
-            ? await this.#createRemoteThread(connection, link, input)
-            : await this.#createLocalThread(connection, input);
-        const remote = parseRemoteId(created.providerThreadId);
-        this.#autoStarted.push({
-            environmentId: remote?.environmentId ?? connection.environmentId,
-            threadId: remote?.threadId ?? created.providerThreadId,
-            at: Date.now(),
-        });
-        return created;
-    }
-
-    /** The linked machine Auto balance starts the next thread on, or undefined for this one. */
     async #pickMachine(connection: Connection): Promise<WireLink | undefined> {
+        if (!connection.peerLinks) {
+            this.#log("This T3 Code can't link machines; starting here");
+            return undefined;
+        }
         const settings = await this.#loadBalancing();
-        if (!settings.enabled || !connection.peerLinks) {
+        if (!settings.enabled) {
             this.#log('Auto balance is off in T3 Code; starting here');
             return undefined;
         }
@@ -935,25 +974,27 @@ export class T3CodeProvider implements Provider {
             }),
         ]);
         const candidates = [here!, ...there.flatMap(candidate => candidate ?? [])];
-        const free = candidates.filter(candidate => candidate.working === 0);
-        const pool = free.length ? free : candidates;
         const now = Date.now();
         const environmentId = (candidate: (typeof candidates)[number]) =>
             candidate.link?.environmentId ?? connection.environmentId;
-        const picked = chooseLoadBalancedEnvironment(
-            pool.map(candidate => ({
-                environmentId: environmentId(candidate),
-                resources: candidate.resources,
-                receivedAt: now,
-                weight: settings.weights[environmentId(candidate)] ?? DEFAULT_WEIGHT,
-            })),
-            now,
-        );
-        const link = pool.find(candidate => environmentId(candidate) === picked)?.link;
+        const choose = (pool: typeof candidates) => {
+            const picked = chooseLoadBalancedEnvironment(
+                pool.map(candidate => ({
+                    environmentId: environmentId(candidate),
+                    resources: candidate.resources,
+                    receivedAt: now,
+                    weight: settings.weights[environmentId(candidate)] ?? DEFAULT_WEIGHT,
+                })),
+                now,
+            );
+            return pool.find(candidate => environmentId(candidate) === picked);
+        };
+        const free = choose(candidates.filter(candidate => candidate.working === 0));
+        const picked = free ?? choose(candidates);
         this.#log(
-            `Auto balance: ${link?.label ?? 'this machine'}${free.length ? '' : ' (every machine has an agent working)'}`,
+            `Auto balance: ${picked?.link?.label ?? 'this machine'}${free ? '' : ' (no free machine it can pick)'}`,
         );
-        return link;
+        return picked?.link;
     }
 
     /** Agents working in this machine's checkout of the project, not in worktrees of it. */
@@ -973,7 +1014,11 @@ export class T3CodeProvider implements Provider {
                     isWorking(thread),
             )
             .map(thread => thread.id);
-        return this.#workingCount(connection.environmentId, working);
+        return this.#workingCount(
+            connection.environmentId,
+            working,
+            shell.threads.map(thread => thread.id),
+        );
     }
 
     /** A machine's CPU and memory, as T3 Code's Auto balance weighs them; this one without a link. */
@@ -994,33 +1039,41 @@ export class T3CodeProvider implements Provider {
     /** Agents working in a linked machine's project. T3 Code doesn't say which in a worktree. */
     async #workingThere(link: WireLink, projectId: string): Promise<number> {
         const listed = await this.#requireMcp().call<{
-            threads: Array<{ threadId: string; status?: string }>;
+            threads: Array<{ threadId: string; status?: string; waitingForInput?: boolean }>;
         }>('t3_thread_list', {
             environmentId: link.environmentId,
             projectId,
-            statuses: WORKING_STATUSES,
+            // Every status, newest first: a thread started here that's listed is T3 Code's to judge.
             limit: 50,
         });
         return this.#workingCount(
             link.environmentId,
             listed.threads
-                // Filtered there already; a T3 Code that ignores `statuses` still counts right.
-                .filter(thread => !thread.status || WORKING_STATUSES.includes(thread.status))
+                .filter(
+                    thread =>
+                        WORKING_STATUSES.includes(thread.status ?? '') ||
+                        // `waiting` is mostly idle (watching a pull request); only one waiting on an answer counts.
+                        thread.waitingForInput === true,
+                )
                 .map(thread => thread.threadId),
+            listed.threads.map(thread => thread.threadId),
         );
     }
 
-    /** The threads T3 Code lists as working, plus those Auto started there that it doesn't list yet. */
-    #workingCount(environmentId: string, working: string[]): number {
+    /** The threads T3 Code lists as working, plus those started there that it doesn't list yet. */
+    #workingCount(environmentId: string, working: string[], known: string[]): number {
         const now = Date.now();
-        this.#autoStarted = this.#autoStarted.filter(
-            started => now - started.at < AUTO_START_GRACE_MS,
+        // Still launching: kept however long that takes.
+        this.#recentStarts = this.#recentStarts.filter(
+            started => !started.threadId || now - started.at < START_GRACE_MS,
         );
-        const listed = new Set(working);
-        const starting = this.#autoStarted.filter(
-            started => started.environmentId === environmentId && !listed.has(started.threadId),
+        const listed = new Set(known);
+        const starting = this.#recentStarts.filter(
+            started =>
+                started.environmentId === environmentId &&
+                !(started.threadId && listed.has(started.threadId)),
         );
-        return listed.size + starting.length;
+        return working.length + starting.length;
     }
 
     /** The linked machine's project for the same repository as this one. */
@@ -1313,9 +1366,12 @@ function remoteStatus(thread: WireRead['thread']): 'working' | 'waiting' | 'idle
     return 'idle';
 }
 
-/** An agent is changing files in this thread now; the same states other machines are asked for. */
+/** An agent is changing files in this thread, or waits on an answer to go on; as on other machines. */
 function isWorking(thread: WireShellThread): boolean {
-    return WORKING_STATUSES.includes(thread.status ?? '') || summaryStatus(thread) === 'working';
+    if (WORKING_STATUSES.includes(thread.status ?? '')) return true;
+    if (thread.pendingRuntimeRequest) return true;
+    const status = summaryStatus(thread);
+    return status === 'working' || status === 'waiting';
 }
 
 function summaryStatus(thread: WireShellThread): ProviderThreadSummary['status'] {

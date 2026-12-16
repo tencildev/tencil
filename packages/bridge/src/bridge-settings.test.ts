@@ -250,6 +250,10 @@ describe('project settings', () => {
         fakes.get('t3code')!.machine = 'MacBook';
         await bridge.handle(client, pin('b'));
         expect(store.get('b')?.provider).toMatchObject({ id: 't3code', machine: 'MacBook' });
+        // A pin added to that thread runs there too.
+        const threadId = store.get('b')!.provider.threadId!;
+        await bridge.handle(client, { ...pin('c'), providerThreadId: threadId });
+        expect(store.get('c')?.provider).toMatchObject({ threadId, machine: 'MacBook' });
     });
 
     it('turns batching on and off for the project', async () => {

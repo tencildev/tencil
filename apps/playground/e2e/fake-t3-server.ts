@@ -61,6 +61,11 @@ const server = await FakeT3Server.start({
         { environmentId: 'env-vps', label: 'VPS', status: 'expired', projects: [] },
     ],
     chunkDelayMs: 25,
+    // A prompt that says so keeps its agent busy a while, for Auto balance to see it working.
+    tools: text =>
+        /take your time/i.test(text)
+            ? [{ type: 'file_change', durationMs: 3000, fields: { fileName: 'src/app.tsx' } }]
+            : [],
     ...(demo ? { protocol: 2 as const, tools: DEMO_TOOLS } : {}),
     providers: [
         CODEX_PROVIDER,

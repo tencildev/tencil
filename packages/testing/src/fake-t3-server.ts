@@ -27,9 +27,9 @@ export interface FakeT3Options {
     screenshot?: (text: string) => boolean;
     /**
      * V2 only: tool calls each turn makes before it replies, as turn items
-     * (`command_execution`, `file_change`…) that run for `durationMs`.
+     * (`command_execution`, `file_change`…) that run for `durationMs`. A function picks them per prompt.
      */
-    tools?: FakeToolCall[];
+    tools?: FakeToolCall[] | ((text: string) => FakeToolCall[]);
     /** Agents in `server.getConfig`; one Codex instance by default. */
     providers?: FakeProvider[];
     /** Server settings in `server.getConfig`, e.g. `defaultModelSelection`. */
@@ -809,7 +809,13 @@ export class FakeT3Server {
         };
         thread.messages.push(assistant);
         let index = 0;
-        const tools = this.#options.protocol === 2 ? (this.#options.tools ?? []) : [];
+        const option = this.#options.tools ?? [];
+        const tools =
+            this.#options.protocol !== 2
+                ? []
+                : typeof option === 'function'
+                  ? option(text)
+                  : option;
         let tool = 0;
         const runTool = () => {
             if (this.#cancelled.has(runId)) return;
