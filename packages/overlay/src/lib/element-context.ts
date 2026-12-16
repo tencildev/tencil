@@ -8,8 +8,10 @@ const SOURCE_TIMEOUT_MS = 1500;
 
 export async function captureContext(element: Element): Promise<ElementContext> {
     const rect = element.getBoundingClientRect();
-    const selection = window.getSelection()?.toString().trim();
-    // Read before the first await, while the layout is what the user saw.
+    // Read before the first await, while the layout and selection are what the user saw.
+    const selected = window.getSelection();
+    const text = selected?.toString().trim();
+    const selection = text && element.contains(selected?.anchorNode ?? null) ? text : undefined;
     const box = boxModel(element);
     return {
         tagName: element.tagName.toLowerCase(),
@@ -24,9 +26,7 @@ export async function captureContext(element: Element): Promise<ElementContext> 
             height: window.innerHeight,
             dpr: Math.round(window.devicePixelRatio * 100) / 100,
         },
-        ...(selection && element.contains(window.getSelection()?.anchorNode ?? null)
-            ? { selection }
-            : {}),
+        ...(selection ? { selection } : {}),
     };
 }
 

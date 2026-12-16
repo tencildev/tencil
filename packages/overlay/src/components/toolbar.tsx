@@ -20,6 +20,7 @@ import {
     send,
 } from '../lib/connection.ts';
 import { dock, moveDockBy, startDrag } from '../lib/dock.ts';
+import { commentOnSelection } from '../lib/element-picker.ts';
 import { besideIndicator, nextIndicator } from '../lib/next-devtools.ts';
 import { postRelay } from '../lib/relay.ts';
 import { labels } from '../lib/shortcuts.ts';
@@ -111,7 +112,10 @@ export function Toolbar() {
                     class={`tool${picking ? ' tool-active' : ''}`}
                     title={pinBlocked.value ?? withKey('Comment', keys.comment)}
                     disabled={pinBlocked.value !== null}
-                    onClick={() => (picking ? stopPicking() : startPicking())}
+                    onClick={() => {
+                        if (picking) stopPicking();
+                        else if (!commentOnSelection()) startPicking();
+                    }}
                 >
                     <CommentIcon />
                     <span class="tool-label">Comment</span>

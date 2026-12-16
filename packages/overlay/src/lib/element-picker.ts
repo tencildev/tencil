@@ -1,8 +1,11 @@
 import type { Anchor } from '@tencildev/protocol';
 import { captureArea } from './area.ts';
+import { pinBlocked } from './cloud-auth.ts';
 import { threads } from './connection.ts';
 import { buildSelector, captureContext, quickLabel } from './element-context.ts';
+import { getHost } from './overlay-host.ts';
 import { offsetsIn } from './position.ts';
+import { selectionTarget } from './selection.ts';
 import { holding, matches, recording, shortcuts } from './shortcuts.ts';
 import {
     currentPage,
@@ -41,6 +44,45 @@ const BLOCKED_WHILE_PICKING = [
     'contextmenu',
     'auxclick',
 ] as const;
+
+/** Open the comment box on an element, `offsets` being where its pin goes. */
+function openDraft(
+    element: Element,
+    offsets: Pick<Anchor, 'offsetX' | 'offsetY'>,
+    measuredTo?: { element: Element; parent: boolean },
+) {
+    stopPicking();
+    rulerAnchor.value = null;
+    draft.value = {
+        element,
+        label: quickLabel(element),
+        anchor: {
+            // The live element drives layout; the selector finds the node a page left in
+            // its place when it built that part again.
+            selector: buildSelector(element),
+            ...offsets,
+        },
+        context: captureContext(element),
+        ...(measuredTo
+            ? { measuredTo: { ...measuredTo, label: quickLabel(measuredTo.element) } }
+            : {}),
+    };
+}
+
+/**
+ * Comment on the text selected on the page: its element opens without picking.
+ * False when nothing is selected, and Comment then starts picking.
+ */
+export function commentOnSelection(): boolean {
+    if (pinBlocked.value) return false;
+    const target = selectionTarget(getHost());
+    if (!target) return false;
+    // The context reads the selection right away, so it can go: left, it would
+    // pick this element again on every Comment.
+    openDraft(target.element, target.offsets);
+    window.getSelection()?.removeAllRanges();
+    return true;
+}
 
 /**
  * Global listeners: hover tracking + click capture in comment mode, the
@@ -85,29 +127,6 @@ export function installPicker(host: HTMLElement): () => void {
         if (anchor && hovered.value && hovered.value !== anchor) {
             measuredFromAnchor = hovered.value;
         }
-    };
-
-    const openDraft = (
-        element: Element,
-        offsets: Pick<Anchor, 'offsetX' | 'offsetY'>,
-        measuredTo?: { element: Element; parent: boolean },
-    ) => {
-        stopPicking();
-        rulerAnchor.value = null;
-        draft.value = {
-            element,
-            label: quickLabel(element),
-            anchor: {
-                // The live element drives layout; the selector finds the node a page left in
-                // its place when it built that part again.
-                selector: buildSelector(element),
-                ...offsets,
-            },
-            context: captureContext(element),
-            ...(measuredTo
-                ? { measuredTo: { ...measuredTo, label: quickLabel(measuredTo.element) } }
-                : {}),
-        };
     };
 
     /** Comment on everything under the dragged box. */
@@ -328,7 +347,7 @@ export function installPicker(host: HTMLElement): () => void {
                     anchor.offsets,
                     other ? { element: other, parent: false } : undefined,
                 );
-            } else startPicking();
+            } else if (!commentOnSelection()) startPicking();
         }
     };
 
