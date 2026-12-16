@@ -12,7 +12,7 @@ const PROTOCOL = 1;
 const FEATURE = 'sites';
 const CACHE_MS = 5 * 60_000;
 /** A click shouldn't wait on a network that hangs: without an answer by then, there is none. */
-const TIMEOUT_MS = 5000;
+export const TIMEOUT_MS = 5000;
 
 /** What the extension needs from Tencil Cloud to sign in and to reach the runner. */
 export interface CloudConfig {
@@ -21,6 +21,8 @@ export interface CloudConfig {
     tokenUrl: string;
     /** Where the socket goes (`/ws`). Not always the cloud URL, so never a setting. */
     runnerUrl: string;
+    /** Where signing out ends the tokens at Tencil Cloud too. An older Tencil Cloud has none. */
+    revokeUrl?: string;
 }
 
 /**
@@ -69,7 +71,16 @@ function read(body: unknown): Discovery {
     ) {
         return { state: 'unreachable' };
     }
-    return { state: 'ok', config: { clientId, authorizeUrl, tokenUrl, runnerUrl } };
+    // A token goes there too, so only to the same Tencil Cloud. Without it, signing out
+    // still works here.
+    const revokeUrl =
+        typeof answer.revokeUrl === 'string' && safe(answer.revokeUrl)?.origin === cloud
+            ? answer.revokeUrl
+            : undefined;
+    return {
+        state: 'ok',
+        config: { clientId, authorizeUrl, tokenUrl, runnerUrl, ...(revokeUrl && { revokeUrl }) },
+    };
 }
 
 /**

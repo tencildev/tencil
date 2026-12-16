@@ -1,4 +1,4 @@
-import { CLOUD_URL, type CloudConfig, discover } from './cloud.ts';
+import { CLOUD_URL, type CloudConfig, discover, TIMEOUT_MS } from './cloud.ts';
 
 /**
  * Signing in to Tencil Cloud, in the service worker: OAuth 2.1 authorization code with
@@ -123,8 +123,12 @@ async function exchange(
     ) {
         return { status: 0 };
     }
-    // The user signed out while this was on its way: signed out is what they stay.
-    if (before !== signOuts) return { status: 0 };
+    // The user signed out while this was on its way: signed out is what they stay, and
+    // these tokens end at Tencil Cloud too.
+    if (before !== signOuts) {
+        void revoke(answer.refresh_token);
+        return { status: 0 };
+    }
     const tokens: Tokens = {
         cloudUrl: CLOUD_URL,
         accessToken: answer.access_token,
@@ -184,10 +188,38 @@ export function signIn(): Promise<SignInAnswer> {
 }
 
 /**
- * Forgets the tokens here. Tencil Cloud has no call to end them yet: they stop working
- * there when they run out, or with "Sign out of the extension" in its settings.
+ * Asks Tencil Cloud to end the session of a refresh token, and with it its access token.
+ * Best effort: when it can't be asked, the tokens still run out there by themselves.
+ */
+async function revoke(refreshToken: string): Promise<void> {
+    try {
+        const found = await discover();
+        if (found.state !== 'ok' || !found.config.revokeUrl) return;
+        await fetch(found.config.revokeUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ token: refreshToken, client_id: found.config.clientId }),
+            credentials: 'omit',
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+    } catch {
+        // Signed out here is what counts.
+    }
+}
+
+/**
+ * Forgets the tokens here at once, then asks Tencil Cloud to end them, without waiting
+ * for its answer: a sign out never hangs on the network.
  */
 export async function signOut(): Promise<void> {
+    signOuts++;
+    const tokens = await stored();
+    await chrome.storage.local.remove(STORAGE_KEY);
+    if (tokens) void revoke(tokens.refreshToken);
+}
+
+/** Forgets tokens Tencil Cloud already ended: there is nothing to revoke. */
+async function forget(): Promise<void> {
     signOuts++;
     await chrome.storage.local.remove(STORAGE_KEY);
 }
@@ -213,7 +245,7 @@ async function refresh(tokens: Tokens, refused: boolean): Promise<TokenAnswer> {
         // proxy's 403 says nothing about it: the sign-in stays, and it is tried again.
         const spent = next.error === 'invalid_grant' || next.error === 'invalid_client';
         if ((next.status === 400 || next.status === 401) && spent) {
-            await signOut();
+            await forget();
             return { token: null };
         }
         return current;
