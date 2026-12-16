@@ -35,6 +35,7 @@ import {
 } from '../lib/connection.ts';
 import { buildSelector } from '../lib/element-context.ts';
 import { newId } from '../lib/id.ts';
+import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
@@ -143,9 +144,13 @@ export function Composer() {
     // A continued thread keeps its own machine; only new threads can pick one. Tencil
     // Cloud runs on machines and a model of its own, so there is nothing to pick there.
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
-    // T3 Code can't send images to another machine yet, so none are offered there.
-    const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
-    const imagesAllowed = !elsewhere;
+    // T3 Code can't send images to another machine yet, so none are offered there: not
+    // for a thread running on one, nor while it isn't known yet where a new one runs.
+    const imagesAllowed =
+        cloud ||
+        (existing
+            ? !onOtherMachine(target?.id, existing.id)
+            : newThreadTakesImages(target?.id, settings.value?.machine, providerMachines.value));
     const scope = commentScope(cloud ? 'cloud' : 'local');
     const comments = scope.on;
     const models = cloud

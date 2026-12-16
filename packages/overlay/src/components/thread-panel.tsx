@@ -23,13 +23,16 @@ import {
     images,
     isCloudThread,
     providerLabel,
+    providerMachines,
     refreshThreadModels,
     requestImage,
     send,
+    settings,
     threadModels,
     threadModelsKey,
     threads,
 } from '../lib/connection.ts';
+import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
@@ -180,6 +183,8 @@ function Conversation({ thread }: { thread: Thread }) {
                 }
                 scope={scope}
                 disabled={!canReply || blocked !== null}
+                // T3 Code can't send images to another machine yet.
+                pasteImages={!onOtherMachine(thread.provider.id, providerThreadId)}
                 onSubmit={(text, attachments) => {
                     send({ type: 'thread.reply', threadId: thread.id, text, attachments });
                 }}
@@ -262,6 +267,12 @@ function QueuedComment({ thread }: { thread: Thread }) {
                 key={`${thread.id}:${comment}`}
                 initialText={comment}
                 placeholder="What should change here?"
+                // It starts on the machine picked for new threads, which may be another one.
+                pasteImages={newThreadTakesImages(
+                    thread.provider.id,
+                    settings.value?.machine,
+                    providerMachines.value,
+                )}
                 onSubmit={(text, attachments) => {
                     if (text !== comment || attachments.length > 0) {
                         send({
