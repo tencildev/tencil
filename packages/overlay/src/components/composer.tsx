@@ -336,54 +336,6 @@ export function Composer() {
                     draft.value = null;
                 }}
             >
-                {side ? (
-                    <RunOnSwitch
-                        on={cloud ? 'cloud' : 'local'}
-                        machines={machines}
-                        machineOpen={menu === 'machine'}
-                        onPick={next => {
-                            // "This computer" picked already: a press opens its machines.
-                            if (next === 'local' && !cloud && machines) {
-                                setMenu(menu === 'machine' ? null : 'machine');
-                                return;
-                            }
-                            setMenu(null);
-                            setRunOn(next);
-                        }}
-                        onMachine={machine => {
-                            send({ type: 'machine.select', machine });
-                            setMenu(null);
-                        }}
-                    />
-                ) : (
-                    machines && (
-                        // Its own popover, beside the toggle: the list never pushes the box around.
-                        <span class="menu-anchor">
-                            <button
-                                type="button"
-                                class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
-                                onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
-                                title="Machine the new thread runs on"
-                                aria-expanded={menu === 'machine'}
-                            >
-                                <MachineIcon />
-                                <span class="model-toggle-label">
-                                    {machines.current?.label ?? 'This machine'}
-                                </span>
-                                <ChevronIcon />
-                            </button>
-                            {menu === 'machine' && (
-                                <MachineMenu
-                                    choices={machines}
-                                    onPick={machine => {
-                                        send({ type: 'machine.select', machine });
-                                        setMenu(null);
-                                    }}
-                                />
-                            )}
-                        </span>
-                    )
-                )}
                 {screenshotAvailable.value && (
                     <button
                         type="button"
@@ -414,36 +366,19 @@ export function Composer() {
                         <LayersIcon />
                     </button>
                 )}
+                {models && (
+                    <ModelToggle
+                        choices={models}
+                        open={menu === 'model'}
+                        onToggle={() => setMenu(menu === 'model' ? null : 'model')}
+                        title={
+                            existing
+                                ? 'Model for the rest of this thread'
+                                : 'Agent and model for the new thread'
+                        }
+                    />
+                )}
             </PromptInput>
-            {/* Under the comment box, as in T3 Code: what the new thread runs on and where. The
-                box itself keeps only what goes along with the comment. */}
-            {(workspace || models) && (
-                <div class="composer-footer">
-                    {workspace && (
-                        <WorkspacePicker
-                            choice={workspace}
-                            open={menu === 'workspace'}
-                            onToggle={() => setMenu(menu === 'workspace' ? null : 'workspace')}
-                            onPick={next => {
-                                setWorkspace(next);
-                                setMenu(null);
-                            }}
-                        />
-                    )}
-                    {models && (
-                        <ModelToggle
-                            choices={models}
-                            open={menu === 'model'}
-                            onToggle={() => setMenu(menu === 'model' ? null : 'model')}
-                            title={
-                                existing
-                                    ? 'Model for the rest of this thread'
-                                    : 'Agent and model for the new thread'
-                            }
-                        />
-                    )}
-                </div>
-            )}
             {/* In the box, under its toggle: the box grows and stays on screen. */}
             {menu === 'model' && models && (
                 <ModelMenu
@@ -455,6 +390,71 @@ export function Composer() {
                         setMenu(null);
                     }}
                 />
+            )}
+            {/* Under the comment box, as in T3 Code: where the new thread runs and works. The
+                box itself keeps what goes along with the comment, and the model. */}
+            {(side || machines || workspace) && (
+                <div class="composer-footer">
+                    {side ? (
+                        <RunOnSwitch
+                            on={cloud ? 'cloud' : 'local'}
+                            machines={machines}
+                            machineOpen={menu === 'machine'}
+                            onPick={next => {
+                                // "This computer" picked already: a press opens its machines.
+                                if (next === 'local' && !cloud && machines) {
+                                    setMenu(menu === 'machine' ? null : 'machine');
+                                    return;
+                                }
+                                setMenu(null);
+                                setRunOn(next);
+                            }}
+                            onMachine={machine => {
+                                send({ type: 'machine.select', machine });
+                                setMenu(null);
+                            }}
+                        />
+                    ) : (
+                        machines && (
+                            // Its own popover, beside the toggle: the list never pushes the box around.
+                            <span class="menu-anchor">
+                                <button
+                                    type="button"
+                                    class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
+                                    onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
+                                    title="Machine the new thread runs on"
+                                    aria-expanded={menu === 'machine'}
+                                >
+                                    <MachineIcon />
+                                    <span class="model-toggle-label">
+                                        {machines.current?.label ?? 'This machine'}
+                                    </span>
+                                    <ChevronIcon />
+                                </button>
+                                {menu === 'machine' && (
+                                    <MachineMenu
+                                        choices={machines}
+                                        onPick={machine => {
+                                            send({ type: 'machine.select', machine });
+                                            setMenu(null);
+                                        }}
+                                    />
+                                )}
+                            </span>
+                        )
+                    )}
+                    {workspace && (
+                        <WorkspacePicker
+                            choice={workspace}
+                            open={menu === 'workspace'}
+                            onToggle={() => setMenu(menu === 'workspace' ? null : 'workspace')}
+                            onPick={next => {
+                                setWorkspace(next);
+                                setMenu(null);
+                            }}
+                        />
+                    )}
+                </div>
             )}
             {cloud && <CloudHint />}
             {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
@@ -563,7 +563,7 @@ function WorkspacePicker({
 }) {
     const { label, Icon } = WORKSPACES[choice.current];
     return (
-        <span class="menu-anchor">
+        <span class="menu-anchor workspace-anchor">
             <button
                 type="button"
                 class={`toggle workspace-toggle${open ? ' open' : ''}`}
@@ -800,7 +800,7 @@ function MachineMenu({
     onPick: (machine: string | null) => void;
 }) {
     return (
-        <div class="target-menu menu-float" role="listbox">
+        <div class="target-menu menu-float menu-up" role="listbox">
             {choices.machines.map(machine => {
                 const isDefault = machine.id === choices.fallback?.id;
                 const selected = isDefault

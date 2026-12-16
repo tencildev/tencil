@@ -367,8 +367,14 @@ kbd {
 .composer-footer { display: flex; align-items: center; gap: 2px; min-width: 0; margin-top: -2px; }
 .workspace-toggle { flex: none; height: 22px; padding: 0 6px; font-size: 12px; }
 /* The model gives up room first: its name is cut, the workspace never is. */
-/* On the right, under Send: the workspace stays left, where the eye starts. */
-.composer-footer > .model-toggle { flex: 0 1 auto; height: 22px; margin-left: auto; padding: 0 6px; }
+/* Where it runs on the left, where it works on the right. */
+.composer-footer > .workspace-anchor { margin-left: auto; }
+.composer-footer .machine-toggle { height: 22px; padding: 0 6px; }
+/* The workspace's menu grows leftwards from the toggle's right edge, so it stays inside the box. */
+.composer-footer .target-menu.menu-float.workspace-menu { left: auto; right: 0; transform-origin: bottom right; }
+/* In the comment box the model sits on the right, beside Send. */
+.composer .prompt-extras { flex: 1; }
+.composer .prompt-extras > .model-toggle { margin-left: auto; }
 .workspace-toggle svg { flex: none; }
 .workspace-toggle svg:last-child { transition: transform 150ms var(--ease-out); }
 .workspace-toggle.open { color: var(--n-950); background: var(--n-100); }
