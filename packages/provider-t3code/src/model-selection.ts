@@ -74,7 +74,13 @@ export interface WireCapabilityProvider {
     displayName?: string;
     /** T3 Code's short list: the agent's main models, not every one it has. */
     models: Array<{ id: string; label?: string }>;
-    /** Why the agent can't run threads now, e.g. "Provider instance is disabled.". */
+    /**
+     * Why the agent can't run a thread now. T3 Code's `providerConstraints` adds one for an
+     * agent that is disabled (or turned off for the project), not installed, in an error or
+     * disabled state (its own message), not signed in, whose driver is unavailable, or that
+     * has no V2 adapter. Its `canRunChildTask` is just "no constraints", and it refuses to
+     * delegate to an agent with any, so any entry hides the agent's models here too.
+     */
     constraints?: string[];
 }
 
