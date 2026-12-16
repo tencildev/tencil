@@ -6,6 +6,7 @@ const discovery = {
     clientId: 'client-1',
     authorizeUrl: `${CLOUD}/oauth/authorize`,
     tokenUrl: `${CLOUD}/oauth/token`,
+    revokeUrl: `${CLOUD}/oauth/revoke`,
     scope: 'extension',
     runnerUrl: CLOUD,
     protocol: 1,
@@ -26,9 +27,15 @@ function sha256(text: string): Promise<string> {
 function browser() {
     const stored: Record<string, unknown> = {};
     const posts: URLSearchParams[] = [];
+    const revokes: URLSearchParams[] = [];
     const world = {
         stored,
         posts,
+        revokes,
+        /** What `/api/extension` answers. */
+        discovery: discovery as Record<string, unknown>,
+        /** What the revocation endpoint does. */
+        revoke: (): Response => new Response(null, { status: 200 }),
         /** What the sign-in window comes back with, given the page it opened. */
         flow: (url: URL): Promise<string | undefined> | string | undefined =>
             `${REDIRECT}?code=the-code&state=${url.searchParams.get('state')}`,
@@ -62,9 +69,13 @@ function browser() {
     vi.stubGlobal(
         'fetch',
         vi.fn(async (input: string, init?: RequestInit) => {
-            if (input === `${CLOUD}/api/extension`) return json(200, discovery);
-            if (input !== discovery.tokenUrl) throw new Error(`Unexpected request to ${input}`);
+            if (input === `${CLOUD}/api/extension`) return json(200, world.discovery);
             const form = init?.body as URLSearchParams;
+            if (input === discovery.revokeUrl) {
+                revokes.push(form);
+                return world.revoke();
+            }
+            if (input !== discovery.tokenUrl) throw new Error(`Unexpected request to ${input}`);
             posts.push(form);
             return world.token(form);
         }),
@@ -371,9 +382,12 @@ describe('signing out while an answer is on its way', () => {
         await auth.signOut();
         endpoint.answer(fresh());
         await token;
+        await vi.runAllTimersAsync();
 
         expect(world.stored).toEqual({});
         expect(await auth.accessToken()).toEqual({ token: null });
+        // Both sessions end at Tencil Cloud: the one signed out, and the one that came late.
+        expect(world.revokes.map(form => form.get('token'))).toEqual(['refresh-0', 'refresh-late']);
     });
 
     it('does not keep the tokens of a sign-in that began before it', async () => {
@@ -386,5 +400,76 @@ describe('signing out while an answer is on its way', () => {
 
         expect(await signedIn).toEqual({ ok: false, error: 'Sign-in did not finish. Try again.' });
         expect(world.stored).toEqual({});
+    });
+});
+
+describe('signing out at Tencil Cloud', () => {
+    it('ends the session there with the refresh token, after forgetting it here', async () => {
+        world.stored.tencilCloud = tokens(3600_000);
+
+        await auth.signOut();
+        expect(world.stored).toEqual({});
+        await vi.runAllTimersAsync();
+
+        expect(world.revokes).toHaveLength(1);
+        expect(Object.fromEntries(world.revokes[0] ?? [])).toEqual({
+            token: 'refresh-0',
+            client_id: 'client-1',
+        });
+    });
+
+    it('is signed out here when Tencil Cloud cannot be reached', async () => {
+        world.stored.tencilCloud = tokens(3600_000);
+        world.revoke = () => {
+            throw new TypeError('Failed to fetch');
+        };
+
+        await auth.signOut();
+        await vi.runAllTimersAsync();
+
+        expect(world.revokes).toHaveLength(1);
+        expect(world.stored).toEqual({});
+        expect(await auth.accessToken()).toEqual({ token: null });
+    });
+
+    it('sends nothing when there is no sign-in', async () => {
+        await auth.signOut();
+        await vi.runAllTimersAsync();
+
+        expect(world.revokes).toEqual([]);
+    });
+
+    it('sends nothing to a Tencil Cloud without a revocation endpoint', async () => {
+        world.stored.tencilCloud = tokens(3600_000);
+        const { revokeUrl: _, ...older } = discovery;
+        world.discovery = older;
+
+        await auth.signOut();
+        await vi.runAllTimersAsync();
+
+        expect(world.revokes).toEqual([]);
+        expect(world.stored).toEqual({});
+    });
+
+    it('never sends a token to a revocation endpoint on another site', async () => {
+        world.stored.tencilCloud = tokens(3600_000);
+        world.discovery = { ...discovery, revokeUrl: 'https://elsewhere.example/oauth/revoke' };
+        const fetch = vi.mocked(globalThis.fetch);
+
+        await auth.signOut();
+        await vi.runAllTimersAsync();
+
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${CLOUD}/api/extension`]);
+        expect(world.stored).toEqual({});
+    });
+
+    it('does not revoke a refresh token Tencil Cloud already said is spent', async () => {
+        world.stored.tencilCloud = tokens(30_000);
+        world.token = () => json(400, { error: 'invalid_grant' });
+
+        expect(await auth.accessToken()).toEqual({ token: null });
+        await vi.runAllTimersAsync();
+
+        expect(world.revokes).toEqual([]);
     });
 });
