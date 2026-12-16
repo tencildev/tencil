@@ -312,17 +312,6 @@ export function Composer() {
                     }}
                 />
             )}
-            {menu === 'model' && models && (
-                <ModelMenu
-                    choices={models}
-                    withDefault={!existing}
-                    onPick={model => {
-                        if (existing) setThreadModel(model);
-                        else send({ type: 'model.select', model });
-                        setMenu(null);
-                    }}
-                />
-            )}
             <PromptInput
                 scope={scope}
                 placeholder={
@@ -425,26 +414,44 @@ export function Composer() {
                         <LayersIcon />
                     </button>
                 )}
-                {models && (
-                    <ModelToggle
-                        choices={models}
-                        open={menu === 'model'}
-                        onToggle={() => setMenu(menu === 'model' ? null : 'model')}
-                        title={
-                            existing
-                                ? 'Model for the rest of this thread'
-                                : 'Agent and model for the new thread'
-                        }
-                    />
-                )}
             </PromptInput>
-            {workspace && (
-                <WorkspacePicker
-                    choice={workspace}
-                    open={menu === 'workspace'}
-                    onToggle={() => setMenu(menu === 'workspace' ? null : 'workspace')}
-                    onPick={next => {
-                        setWorkspace(next);
+            {/* Under the comment box, as in T3 Code: what the new thread runs on and where. The
+                box itself keeps only what goes along with the comment. */}
+            {(workspace || models) && (
+                <div class="composer-footer">
+                    {workspace && (
+                        <WorkspacePicker
+                            choice={workspace}
+                            open={menu === 'workspace'}
+                            onToggle={() => setMenu(menu === 'workspace' ? null : 'workspace')}
+                            onPick={next => {
+                                setWorkspace(next);
+                                setMenu(null);
+                            }}
+                        />
+                    )}
+                    {models && (
+                        <ModelToggle
+                            choices={models}
+                            open={menu === 'model'}
+                            onToggle={() => setMenu(menu === 'model' ? null : 'model')}
+                            title={
+                                existing
+                                    ? 'Model for the rest of this thread'
+                                    : 'Agent and model for the new thread'
+                            }
+                        />
+                    )}
+                </div>
+            )}
+            {/* In the box, under its toggle: the box grows and stays on screen. */}
+            {menu === 'model' && models && (
+                <ModelMenu
+                    choices={models}
+                    withDefault={!existing}
+                    onPick={model => {
+                        if (existing) setThreadModel(model);
+                        else send({ type: 'model.select', model });
                         setMenu(null);
                     }}
                 />
@@ -556,23 +563,21 @@ function WorkspacePicker({
 }) {
     const { label, Icon } = WORKSPACES[choice.current];
     return (
-        <div class="composer-workspace">
-            <span class="menu-anchor">
-                <button
-                    type="button"
-                    class={`toggle workspace-toggle${open ? ' open' : ''}`}
-                    onClick={onToggle}
-                    title="Where the agent works on this comment"
-                    aria-haspopup="listbox"
-                    aria-expanded={open}
-                >
-                    <Icon />
-                    <span class="model-toggle-label">{label}</span>
-                    <ChevronIcon />
-                </button>
-                {open && <WorkspaceMenu choice={choice} onPick={onPick} />}
-            </span>
-        </div>
+        <span class="menu-anchor">
+            <button
+                type="button"
+                class={`toggle workspace-toggle${open ? ' open' : ''}`}
+                onClick={onToggle}
+                title="Where the agent works on this comment"
+                aria-haspopup="listbox"
+                aria-expanded={open}
+            >
+                <Icon />
+                <span class="model-toggle-label">{label}</span>
+                <ChevronIcon />
+            </button>
+            {open && <WorkspaceMenu choice={choice} onPick={onPick} />}
+        </span>
     );
 }
 
