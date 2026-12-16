@@ -20,7 +20,7 @@
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.1.2",
         "tencil": "workspace:*",
-        "vite": "^8.3.3",
+        "vite": "^8.3.7",
         "@tencildev/testing": "workspace:*",
         "@tencildev/tsconfig": "workspace:*"
     }
