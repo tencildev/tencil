@@ -23,6 +23,7 @@ export { FakeRegistry, type FakeRegistryOptions } from './fake-registry.ts';
 export {
     CODEX_PROVIDER,
     type FakeLinkedMachine,
+    type FakeMachineLoad,
     type FakeMessage,
     type FakeProject,
     type FakeProvider,

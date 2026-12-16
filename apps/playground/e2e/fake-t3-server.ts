@@ -32,6 +32,8 @@ const server = await FakeT3Server.start({
     // The orchestration protocol current T3 Code builds speak: it has the agent's screenshots.
     protocol: 2,
     label: 'Studio',
+    // Roomier than the MacBook, so Auto balance starts here while no agent works here.
+    load: { cpuCount: 16, cpuUsedPercent: 10, memoryAvailableGb: 24, memoryTotalGb: 32 },
     // What the stand-in `t3` CLI prints, so Tencil signs in to `/mcp` as it would for real.
     pairingCode: process.env.FAKE_T3_PAIRING_CODE,
     projects: [
@@ -46,6 +48,7 @@ const server = await FakeT3Server.start({
         {
             environmentId: 'env-macbook',
             label: 'MacBook Pro',
+            load: { cpuCount: 8, cpuUsedPercent: 40, memoryAvailableGb: 8, memoryTotalGb: 16 },
             projects: [
                 {
                     id: 'tencil-mac',

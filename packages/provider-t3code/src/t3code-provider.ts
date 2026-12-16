@@ -25,6 +25,14 @@ import {
     resolveT3Url,
     UnauthorizedError,
 } from './auth.ts';
+import {
+    chooseLoadBalancedEnvironment,
+    DEFAULT_WEIGHT,
+    hostResources,
+    type LoadBalancingSettings,
+    readLoadBalancingSettings,
+    type WireMachine,
+} from './load-balancing.ts';
 import { McpClient, McpToolError } from './mcp-client.ts';
 import {
     type ModelSources,
@@ -63,6 +71,8 @@ export interface T3CodeProviderOptions {
     createProjectIfMissing?: boolean;
     /** Pair with a local T3 Code on its own when no token is stored. Defaults to true. */
     autoPair?: boolean;
+    /** T3 Code's data folder, for its Auto balance settings. Defaults to `$T3CODE_HOME` or `~/.t3`. */
+    t3Home?: string;
     /** Mints a pairing code. Defaults to running the `t3` CLI matching the server version. */
     createPairingCode?: (baseUrl: string) => Promise<string | undefined>;
     timeouts?: {
@@ -170,16 +180,8 @@ interface WireRead {
     hasMore: boolean;
 }
 
-/** A linked machine's load, from `t3_environment_read`; older T3 Codes leave it out. */
-interface WireMachineLoad {
-    pressure?: { memory?: string; cpu?: string };
-    cpuUsedPercent?: number;
-}
-
 /** Thread states in which an agent is (about to be) changing files. */
 const WORKING_STATUSES = ['preparing', 'queued', 'starting', 'running'];
-/** T3 Code's pressure levels, calm first; an unknown one ranks as `elevated`. */
-const PRESSURE_LEVELS = ['none', 'elevated', 'high', 'critical'];
 /** A thread Auto just started counts as working this long, until T3 Code lists it as such. */
 const AUTO_START_GRACE_MS = 15_000;
 
@@ -455,7 +457,8 @@ export class T3CodeProvider implements Provider {
                 })),
             ],
             defaultMachine: here.id,
-            ...(links.length ? { auto: true } : {}),
+            // Offered where T3 Code offers its Auto balance: turned on, with machines to pick.
+            ...(links.length && (await this.#loadBalancing()).enabled ? { auto: true } : {}),
         };
     }
 
@@ -876,10 +879,11 @@ export class T3CodeProvider implements Provider {
     }
 
     /**
-     * Auto: this machine, unless an agent already works in its checkout (two agents
-     * editing the same files get in each other's way). Then the linked machine with the
-     * fewest agents working in this repository, the calmest first; this one when none has
-     * fewer. Threads in a worktree of their own don't count here, as they don't share files.
+     * Auto balance: the machine T3 Code's own Auto balance would pick, with the user's
+     * weights from T3 Code, among the machines where no agent works in this repository yet
+     * (two agents editing the same files get in each other's way). Here, threads in a
+     * worktree of their own don't count, as they don't share files. When every machine has
+     * one, it picks among them all.
      */
     async #createAnywhere(
         connection: Connection,
@@ -887,7 +891,7 @@ export class T3CodeProvider implements Provider {
     ): Promise<CreatedThread> {
         const link = await this.#pickMachine(connection).catch((error: unknown) => {
             // Auto promised no machine in particular: this one will do.
-            this.#log(`Auto keeps this thread here: ${errorMessage(error)}`);
+            this.#log(`Auto balance keeps this thread here: ${errorMessage(error)}`);
             return undefined;
         });
         // A launch that failed there may still have started (a reply lost on the way), so
@@ -904,14 +908,62 @@ export class T3CodeProvider implements Provider {
         return created;
     }
 
-    /** The linked machine Auto starts the next thread on, or undefined for this one. */
+    /** The linked machine Auto balance starts the next thread on, or undefined for this one. */
     async #pickMachine(connection: Connection): Promise<WireLink | undefined> {
+        const settings = await this.#loadBalancing();
+        if (!settings.enabled || !connection.peerLinks) {
+            this.#log('Auto balance is off in T3 Code; starting here');
+            return undefined;
+        }
+        const links = (await this.#links()).filter(link => link.status === 'reachable');
+        const [here, ...there] = await Promise.all([
+            Promise.all([this.#workingHere(connection), this.#resources()]).then(
+                ([working, resources]) => ({ link: undefined, working, resources }),
+            ),
+            ...links.map(async link => {
+                try {
+                    const projectId = await this.#remoteProject(connection, link);
+                    const [working, resources] = await Promise.all([
+                        this.#workingThere(link, projectId),
+                        this.#resources(link),
+                    ]);
+                    return { link, working, resources };
+                } catch (error) {
+                    this.#log(`Auto balance skips ${link.label}: ${errorMessage(error)}`);
+                    return undefined;
+                }
+            }),
+        ]);
+        const candidates = [here!, ...there.flatMap(candidate => candidate ?? [])];
+        const free = candidates.filter(candidate => candidate.working === 0);
+        const pool = free.length ? free : candidates;
+        const now = Date.now();
+        const environmentId = (candidate: (typeof candidates)[number]) =>
+            candidate.link?.environmentId ?? connection.environmentId;
+        const picked = chooseLoadBalancedEnvironment(
+            pool.map(candidate => ({
+                environmentId: environmentId(candidate),
+                resources: candidate.resources,
+                receivedAt: now,
+                weight: settings.weights[environmentId(candidate)] ?? DEFAULT_WEIGHT,
+            })),
+            now,
+        );
+        const link = pool.find(candidate => environmentId(candidate) === picked)?.link;
+        this.#log(
+            `Auto balance: ${link?.label ?? 'this machine'}${free.length ? '' : ' (every machine has an agent working)'}`,
+        );
+        return link;
+    }
+
+    /** Agents working in this machine's checkout of the project, not in worktrees of it. */
+    async #workingHere(connection: Connection): Promise<number> {
         const shell = await this.#fetchJson<{ threads: WireShellThread[] }>(
             '/api/orchestration/shell',
             connection.token,
         );
         const { id, workspaceRoot } = connection.project;
-        const workingHere = shell.threads
+        const working = shell.threads
             .filter(
                 thread =>
                     thread.projectId === id &&
@@ -921,44 +973,22 @@ export class T3CodeProvider implements Provider {
                     isWorking(thread),
             )
             .map(thread => thread.id);
-        const here = this.#workingCount(connection.environmentId, workingHere);
-        // Free: no need to sign in to `/mcp` and ask every machine.
-        if (here === 0 || !connection.peerLinks) return undefined;
+        return this.#workingCount(connection.environmentId, working);
+    }
 
-        const links = await this.#links().catch((error: unknown) => {
-            this.#log(`Auto keeps this thread here, no linked machines: ${errorMessage(error)}`);
-            return [];
-        });
-        const candidates = await Promise.all(
-            links
-                .filter(link => link.status === 'reachable')
-                .map(async link => {
-                    try {
-                        const projectId = await this.#remoteProject(connection, link);
-                        const [working, load] = await Promise.all([
-                            this.#workingThere(link, projectId),
-                            this.#machineLoad(link),
-                        ]);
-                        return { link, working, load };
-                    } catch (error) {
-                        this.#log(`Auto skips ${link.label}: ${errorMessage(error)}`);
-                        return undefined;
-                    }
-                }),
-        );
-        const best = candidates
-            .flatMap(candidate => candidate ?? [])
-            .sort(
-                (a, b) =>
-                    a.working - b.working ||
-                    pressureRank(a.load) - pressureRank(b.load) ||
-                    (a.load.cpuUsedPercent ?? 100) - (b.load.cpuUsedPercent ?? 100),
-            )[0];
-        if (!best || best.working >= here) return undefined;
-        this.#log(
-            `Auto: ${here} working here, ${best.working} on ${best.link.label}; starting there`,
-        );
-        return best.link;
+    /** A machine's CPU and memory, as T3 Code's Auto balance weighs them; this one without a link. */
+    async #resources(link?: WireLink) {
+        const read = await this.#requireMcp()
+            .call<{ machine?: WireMachine }>(
+                't3_environment_read',
+                link ? { environmentId: link.environmentId } : {},
+            )
+            .catch(() => undefined);
+        return hostResources(read?.machine);
+    }
+
+    #loadBalancing(): Promise<LoadBalancingSettings> {
+        return readLoadBalancingSettings(this.#options.t3Home);
     }
 
     /** Agents working in a linked machine's project. T3 Code doesn't say which in a worktree. */
@@ -978,15 +1008,6 @@ export class T3CodeProvider implements Provider {
                 .filter(thread => !thread.status || WORKING_STATUSES.includes(thread.status))
                 .map(thread => thread.threadId),
         );
-    }
-
-    async #machineLoad(link: WireLink): Promise<WireMachineLoad> {
-        const read = await this.#requireMcp()
-            .call<{ machine?: WireMachineLoad }>('t3_environment_read', {
-                environmentId: link.environmentId,
-            })
-            .catch(() => undefined);
-        return read?.machine ?? {};
     }
 
     /** The threads T3 Code lists as working, plus those Auto started there that it doesn't list yet. */
@@ -1295,14 +1316,6 @@ function remoteStatus(thread: WireRead['thread']): 'working' | 'waiting' | 'idle
 /** An agent is changing files in this thread now; the same states other machines are asked for. */
 function isWorking(thread: WireShellThread): boolean {
     return WORKING_STATUSES.includes(thread.status ?? '') || summaryStatus(thread) === 'working';
-}
-
-function pressureRank(load: WireMachineLoad): number {
-    const rank = (level: string | undefined) => {
-        const index = PRESSURE_LEVELS.indexOf(level ?? 'elevated');
-        return index === -1 ? 1 : index;
-    };
-    return Math.max(rank(load.pressure?.memory), rank(load.pressure?.cpu));
 }
 
 function summaryStatus(thread: WireShellThread): ProviderThreadSummary['status'] {

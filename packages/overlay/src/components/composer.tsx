@@ -142,7 +142,7 @@ export function Composer() {
     // Cloud runs on machines and a model of its own, so there is nothing to pick there.
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
     // Models are this machine's; another machine runs its project's default.
-    // Auto stays here when it can, so the model picked here still counts.
+    // Auto balance may pick this machine, where the model picked here counts.
     const elsewhere =
         machines?.current &&
         machines.current.id !== machines.fallback?.id &&
@@ -652,9 +652,9 @@ interface MachineChoices {
     auto: boolean;
 }
 
-const AUTO_CHOICE: ProviderMachine = { id: AUTO_MACHINE, label: 'Auto', reachable: true };
+const AUTO_CHOICE: ProviderMachine = { id: AUTO_MACHINE, label: 'Auto balance', reachable: true };
 const AUTO_DETAIL =
-    'Runs here, unless an agent is already working in this checkout. Then it runs on the least busy linked machine, with its default model and without screenshots.';
+    "Picks the machine as T3 Code's Auto balance does, with your machine weights, leaving out machines where an agent is already working in this repository. Elsewhere it runs with that machine's default model and without screenshots.";
 
 /**
  * Offered when there's more than one machine, or when a machine is still picked
@@ -713,8 +713,7 @@ function MachineMenu({
                     <span class="target-option-icon">
                         <AutoIcon />
                     </span>
-                    <span class="target-option-title">Auto</span>
-                    <span class="target-option-meta">Least busy</span>
+                    <span class="target-option-title">Auto balance</span>
                 </button>
             )}
             {choices.machines.map(machine => {

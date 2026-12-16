@@ -16,6 +16,12 @@ const t3Cli = join(t3Home, 'runtime', 'versions', '0.0.45', 't3');
 mkdirSync(join(t3Cli, '..'), { recursive: true });
 writeFileSync(t3Cli, `#!/bin/sh\necho "Token: ${PAIRING_CODE}"\n`);
 chmodSync(t3Cli, 0o755);
+// T3 Code's own settings, with its Auto balance on, so Tencil offers it too.
+mkdirSync(join(t3Home, 'userdata'));
+writeFileSync(
+    join(t3Home, 'userdata', 'client-settings.json'),
+    JSON.stringify({ loadBalancingEnabled: true, loadBalancingWeights: {} }),
+);
 
 export default defineConfig({
     testDir: 'e2e',

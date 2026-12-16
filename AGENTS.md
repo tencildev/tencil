@@ -59,8 +59,9 @@ apps/
   pairing code from the local `t3` CLI (`provider-t3code/src/mcp-client.ts`). A thread on another
   machine has the id `<environmentId>/<threadId>`, starts in the project with the same repository,
   and is polled rather than streamed. Screenshots can't go along yet. The machine pick `auto`
-  (`AUTO_MACHINE`) stays here unless an agent works in this checkout (worktrees don't count), else
-  takes the linked machine with the fewest working threads in the repository, then the calmest.
+  (`AUTO_MACHINE`) is T3 Code's Auto balance: its chooser, copied in `load-balancing.ts`, with the
+  weights from T3 Code's `userdata/client-settings.json`, among the machines with no agent working
+  in the repository (here: in this checkout; worktrees don't count).
 - **Codex runs under the user's own install and login.** The daemon starts `codex app-server`
   (the CLI on the PATH, or the copy in the desktop app) when a project needs it and closes it
   when idle. Threads are Codex's own, so `codex resume <id>` and the app see them. At ~400 MB

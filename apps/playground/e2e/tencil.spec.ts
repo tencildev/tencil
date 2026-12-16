@@ -738,7 +738,7 @@ test('turns other machines off in settings', async ({ page }) => {
     await expect(composer.locator('.machine-toggle')).toHaveText('Studio');
 });
 
-test('lets Auto keep a pin here, and send the next one elsewhere while that works', async ({
+test('lets Auto balance start a pin here, and the next one elsewhere while that works', async ({
     page,
 }) => {
     await openPlayground(page);
@@ -760,18 +760,18 @@ test('lets Auto keep a pin here, and send the next one elsewhere while that work
     await page.keyboard.press('c');
     await page.getByRole('heading', { level: 1 }).click();
     await machine.click();
-    await composer.getByRole('option', { name: /^Auto/ }).click();
-    await expect(machine).toHaveText('Auto');
-    // Auto stays here when it can, so the model picked here still counts.
+    await composer.getByRole('option', { name: 'Auto balance' }).click();
+    await expect(machine).toHaveText('Auto balance');
+    // It may pick this machine, where the model picked here counts.
     await expect(composer.locator('.model-toggle')).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Nothing works in this checkout yet: the first pin stays here.
+    // This machine has the most room and no agent working yet: the first pin starts here.
     await comment('Make the heading bolder');
     await expect(thread.locator('.machine-tag')).toHaveCount(0);
     await thread.getByTitle('Close (Esc)').click();
 
-    // That agent just started here, so the next one goes to the free linked machine.
+    // That agent just started here, so the next one goes to the machine without one.
     await comment('Make the heading smaller');
     await expect(thread.locator('.machine-tag')).toHaveText('MacBook Pro');
     await thread.getByTitle('Close (Esc)').click();

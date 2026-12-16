@@ -40,6 +40,8 @@ export interface FakeT3Options {
     linkedMachines?: FakeLinkedMachine[];
     /** Machine name in `/.well-known/t3/environment`. */
     label?: string;
+    /** This machine's load in `t3_environment_read`; left out by default. */
+    load?: FakeMachineLoad;
     /** A pairing code that always works, for a stand-in `t3` CLI to print. */
     pairingCode?: string;
     port?: number;
@@ -69,10 +71,15 @@ export interface FakeLinkedMachine {
     status?: 'reachable' | 'unreachable' | 'expired';
     projects: FakeProject[];
     /** Its load in `t3_environment_read`; left out, as an older T3 Code does. */
-    load?: {
-        pressure?: { memory?: string; cpu?: string; io?: string; disk?: string };
-        cpuUsedPercent?: number;
-    };
+    load?: FakeMachineLoad;
+}
+
+/** A machine's CPU and memory, as `/mcp`'s `t3_environment_read` reports them. */
+export interface FakeMachineLoad {
+    cpuCount: number;
+    cpuUsedPercent: number;
+    memoryAvailableGb: number;
+    memoryTotalGb: number;
 }
 
 /** A thread on a linked machine, as `/mcp`'s `t3_thread_read` shows it. */
@@ -155,6 +162,8 @@ export class FakeT3Server {
     /** Threads started on linked machines, by thread id. */
     readonly remoteThreads = new Map<string, FakeRemoteThread>();
     linkedMachines: FakeLinkedMachine[];
+    /** This machine's load in `t3_environment_read`. */
+    load: FakeMachineLoad | undefined;
     providers: FakeProvider[];
     settings: Record<string, unknown>;
     stall: boolean;
@@ -188,6 +197,7 @@ export class FakeT3Server {
         this.stall = options.stall ?? false;
         this.projects = options.projects ?? [];
         this.linkedMachines = options.linkedMachines ?? [];
+        this.load = options.load;
         this.providers = options.providers ?? [CODEX_PROVIDER];
         this.settings = options.settings ?? { defaultModelSelection: null };
         this.#http = createServer((request, response) => void this.#route(request, response));
@@ -457,6 +467,14 @@ export class FakeT3Server {
                     })),
                 };
             case 't3_environment_read': {
+                // Without an id, or with its own, it's this machine.
+                if (args.environmentId === undefined || args.environmentId === this.environmentId) {
+                    return {
+                        environmentId: this.environmentId,
+                        label: this.#options.label ?? 'This machine',
+                        ...(this.load ? { machine: this.load } : {}),
+                    };
+                }
                 const target = machine(args.environmentId);
                 return {
                     environmentId: target.environmentId,
