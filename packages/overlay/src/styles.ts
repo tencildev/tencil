@@ -693,7 +693,8 @@ kbd {
 .hand-off span { margin-right: auto; }
 .hand-off .stop { margin-left: 0; padding: 3px 11px; }
 .hand-off .stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hand-off .hand-off-yes { background: var(--accent); color: #fff; font-weight: 500; box-shadow: none; }
+.hand-off .hand-off-yes { background: var(--accent); color: #fff; font-weight: 500; box-shadow: none; gap: 4px; padding-right: 8px; }
+.hand-off .hand-off-yes svg { opacity: 0.75; }
 .live-dot {
   width: 6px; height: 6px; border-radius: 999px; background: var(--live); flex: none;
   animation: live 1.6s ease-in-out infinite;

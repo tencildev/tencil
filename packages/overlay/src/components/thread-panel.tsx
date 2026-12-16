@@ -50,6 +50,7 @@ import {
     CloseIcon,
     CloudIcon,
     CodeIcon,
+    EnterIcon,
     ExternalIcon,
     LinkIcon,
     TrashIcon,
@@ -134,6 +135,16 @@ function Conversation({ thread }: { thread: Thread }) {
     const scope = commentScope(cloud ? 'cloud' : 'local');
     // With comments, people can always talk on a pin; `@tencil` brings the agent in.
     const canReply = scope.on || providerThreadId !== undefined;
+    const suggested = blocked === null && !editing ? handOffSuggestion(thread, scope) : undefined;
+    const handOff =
+        suggested && !declinedHandOffs.value.includes(suggested.id) ? suggested : undefined;
+    const handOver = (comment: ThreadMessage) =>
+        send({
+            type: 'thread.reply',
+            threadId: thread.id,
+            text: handOffText(comment.text),
+            replaces: comment.id,
+        });
     return (
         <>
             <Messages
@@ -157,7 +168,13 @@ function Conversation({ thread }: { thread: Thread }) {
                 />
             )}
             <RunStatus thread={thread} />
-            {blocked === null && !editing && <HandOffSuggestion thread={thread} scope={scope} />}
+            {handOff && (
+                <HandOffSuggestion
+                    key={handOff.id}
+                    onYes={() => handOver(handOff)}
+                    onNo={() => declineHandOff(handOff.id)}
+                />
+            )}
             {menu && models && (
                 <ModelMenu
                     choices={models}
@@ -183,6 +200,8 @@ function Conversation({ thread }: { thread: Thread }) {
                 onSubmit={(text, attachments) => {
                     send({ type: 'thread.reply', threadId: thread.id, text, attachments });
                 }}
+                // Enter with nothing typed answers "Hand this to Tencil?" with Yes.
+                onEnterEmpty={handOff ? () => handOver(handOff) : undefined}
                 onCancel={() => {
                     openThreadId.value = null;
                 }}
@@ -201,27 +220,20 @@ function Conversation({ thread }: { thread: Thread }) {
 }
 
 /** Under the viewer's own comment: whether the agent should do it, for who didn't tag it. */
-function HandOffSuggestion({ thread, scope }: { thread: Thread; scope: CommentScope }) {
-    const comment = handOffSuggestion(thread, scope);
-    if (!comment || declinedHandOffs.value.includes(comment.id)) return null;
+function HandOffSuggestion({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
     return (
-        <div key={comment.id} class="status-line hand-off">
+        <div class="status-line hand-off">
             <span>Hand this to Tencil?</span>
             <button
                 type="button"
                 class="stop hand-off-yes"
-                onClick={() =>
-                    send({
-                        type: 'thread.reply',
-                        threadId: thread.id,
-                        text: handOffText(comment.text),
-                        replaces: comment.id,
-                    })
-                }
+                title="Hand it to Tencil (Enter)"
+                onClick={onYes}
             >
                 Yes
+                <EnterIcon />
             </button>
-            <button type="button" class="stop" onClick={() => declineHandOff(comment.id)}>
+            <button type="button" class="stop" onClick={onNo}>
                 No
             </button>
         </div>

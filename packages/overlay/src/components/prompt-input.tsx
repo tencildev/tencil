@@ -28,6 +28,8 @@ interface Props {
     /** Off where the message can't carry images. */
     pasteImages?: boolean;
     onSubmit: (text: string, images: ImageAttachment[]) => void | Promise<void>;
+    /** Enter with nothing typed or pasted, e.g. to accept a suggestion shown above. */
+    onEnterEmpty?: () => void;
     onCancel?: () => void;
     /** Extra controls rendered left of the send button. */
     children?: ComponentChildren;
@@ -46,6 +48,7 @@ export function PromptInput({
     disabled,
     busy,
     onSubmit,
+    onEnterEmpty,
     onCancel,
     children,
 }: Props) {
@@ -304,7 +307,10 @@ export function PromptInput({
                         }
                         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                             event.preventDefault();
-                            void submit();
+                            const empty =
+                                text.trim().length === 0 && images.length === 0 && reading === 0;
+                            if (empty && onEnterEmpty && !disabled) onEnterEmpty();
+                            else void submit();
                         } else if (event.key === 'Escape') {
                             event.preventDefault();
                             onCancel?.();

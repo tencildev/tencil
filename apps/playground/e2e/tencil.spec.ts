@@ -1261,3 +1261,81 @@ test('comments inside an open select without closing it', async ({ page }) => {
     await expect(overlay(page).locator('.thread .message-user')).toHaveText('Make this bold');
     await expect(list).toBeVisible();
 });
+
+test('hands your own comment to Tencil with Enter', async ({ page }) => {
+    // Comments are Tencil Cloud's: turn them on in the daemon's `ready`, with a comment of the viewer's.
+    const viewer = { id: '1', name: 'Ada', login: 'ada', access: 'write' };
+    const now = new Date().toISOString();
+    const comment = {
+        id: 'comment:1',
+        role: 'comment',
+        text: 'Stretch the period',
+        streaming: false,
+        createdAt: now,
+        author: { id: '1', name: 'Ada', login: 'ada' },
+    };
+    const sent: Array<Record<string, unknown>> = [];
+    await page.routeWebSocket(/:47391\//, ws => {
+        const server = ws.connectToServer();
+        server.onMessage(data => {
+            const message = JSON.parse(String(data));
+            if (message.type === 'ready') {
+                message.viewer = viewer;
+                message.comments = true;
+                message.members = [];
+                message.threads = [
+                    ...message.threads,
+                    {
+                        id: 'hand-off-pin',
+                        title: 'Stretch the period',
+                        status: 'idle',
+                        resolved: false,
+                        messages: [comment],
+                        provider: { id: 't3code' },
+                        createdAt: now,
+                        updatedAt: now,
+                    },
+                ];
+            }
+            ws.send(JSON.stringify(message));
+        });
+        ws.onMessage(data => {
+            const message = JSON.parse(String(data));
+            // The daemon doesn't know the made-up pin.
+            if (message.threadId === 'hand-off-pin') sent.push(message);
+            else server.send(data);
+        });
+    });
+    await openPlayground(page);
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    // Without an element it's on no page.
+    await overlay(page).getByRole('button', { name: 'All pins' }).click();
+    await overlay(page).locator('.inbox-item', { hasText: 'Stretch the period' }).click();
+
+    const thread = overlay(page).locator('.thread');
+    const yes = thread.locator('.hand-off-yes');
+    await expect(yes).toHaveText('Yes');
+    await expect(yes.locator('svg')).toBeVisible();
+
+    // With something typed, Enter still sends that.
+    const reply = thread.locator('.prompt-input textarea');
+    await reply.fill('Only on mobile');
+    await reply.press('Enter');
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: 'thread.reply', text: 'Only on mobile' });
+    expect(sent[0]).not.toHaveProperty('replaces');
+
+    // Empty, it answers Yes.
+    await expect(reply).toHaveValue('');
+    await reply.press('Enter');
+    await expect
+        .poll(() => sent.slice(1))
+        .toEqual([
+            {
+                type: 'thread.reply',
+                threadId: 'hand-off-pin',
+                text: '@tencil Stretch the period',
+                replaces: 'comment:1',
+            },
+        ]);
+});
