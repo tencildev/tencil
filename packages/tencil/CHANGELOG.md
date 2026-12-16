@@ -1,5 +1,19 @@
 # tencil
 
+## 0.21.0
+
+### Minor Changes
+
+- [#79](https://github.com/tencildev/tencil/pull/79) [`eff7d76`](https://github.com/tencildev/tencil/commit/eff7d76f0c0bd7f8e9562e606fea4b51ffb13fdf) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - On a site with Tencil built in, a click on the Tencil browser extension now puts "Tencil Cloud" in the comment box's switch, next to "This computer": the overlay that is on the page hears that the extension is there. Before, the switch only showed on pages where the extension loaded the overlay itself. The next click takes Tencil Cloud away again and leaves the page's own overlay as it is. This needs an extension from this release on; with an older one nothing changes.
+  
+  In the extension's popup, after "Missing a repository? Add it on GitHub", you no longer go back and press Refresh: once GitHub is done and your repositories changed, the extension brings you back to your site with the popup open on the new list, and closes the tab GitHub was in.
+
+- [#75](https://github.com/tencildev/tencil/pull/75) [`a3d58be`](https://github.com/tencildev/tencil/commit/a3d58bef92da5bc3d64f7e0e2bad63738f50a687) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Paste screenshots and other images into a comment or reply to send them along to the agent, up to three at a time.
+
+### Patch Changes
+
+- [#85](https://github.com/tencildev/tencil/pull/85) [`401045d`](https://github.com/tencildev/tencil/commit/401045d3a1a05c0868104678adee70df538a84c7) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - File links in an agent's reply, such as `[setup-steps-card.tsx](/path/to/setup-steps-card.tsx)`, no longer show as raw Markdown in the overlay. The file name shows as code, with the full path when you hover over it.
+
 ## 0.20.2
 
 ### Patch Changes

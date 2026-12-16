@@ -1,5 +1,11 @@
 # @tencildev/protocol
 
+## 0.14.0
+
+### Minor Changes
+
+- [#75](https://github.com/tencildev/tencil/pull/75) [`a3d58be`](https://github.com/tencildev/tencil/commit/a3d58bef92da5bc3d64f7e0e2bad63738f50a687) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Paste screenshots and other images into a comment or reply to send them along to the agent, up to three at a time.
+
 ## 0.13.0
 
 ### Minor Changes
