@@ -370,7 +370,6 @@ kbd {
 .workspace-toggle svg:last-child { transition: transform 150ms var(--ease-out); }
 .workspace-toggle.open { color: var(--n-950); background: var(--n-100); }
 .workspace-toggle.open svg:last-child { transform: rotate(180deg); }
-.composer-workspace-note { min-width: 0; color: var(--n-500); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Opens upwards, over the comment box: the box is on screen, the page under it may not be. */
 .target-menu.menu-float.menu-up { top: auto; bottom: calc(100% + 6px); transform-origin: bottom left; }
 .target-menu.menu-float.workspace-menu { width: 296px; max-width: calc(100vw - 48px); }

@@ -572,10 +572,6 @@ function WorkspacePicker({
                 </button>
                 {open && <WorkspaceMenu choice={choice} onPick={onPick} />}
             </span>
-            {/* Said every time: the page is served from the checkout, not from the worktree. */}
-            {choice.current === 'worktree' && (
-                <span class="composer-workspace-note">Edits show here once merged</span>
-            )}
         </div>
     );
 }
