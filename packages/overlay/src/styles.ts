@@ -363,6 +363,29 @@ kbd {
   box-shadow: var(--shadow), 0 0 0 1px var(--n-200); transform-origin: top left;
 }
 .composer-cloud { color: var(--accent-text); }
+/* Under the comment box: where the agent works. The chip sits flush with the box's text. */
+.composer-footer { display: flex; align-items: center; gap: 2px; min-width: 0; margin-top: -2px; }
+.workspace-toggle { flex: none; height: 22px; padding: 0 6px; font-size: 12px; }
+/* The model gives up room first: its name is cut, the workspace never is. */
+/* Where it runs on the left, where it works on the right. */
+.composer-footer > .workspace-anchor { margin-left: auto; }
+.composer-footer .machine-toggle { height: 22px; padding: 0 6px; }
+/* The workspace's menu grows leftwards from the toggle's right edge, so it stays inside the box. */
+.composer-footer .target-menu.menu-float.workspace-menu { left: auto; right: 0; transform-origin: bottom right; }
+/* In the comment box the model sits on the right, beside Send. */
+.composer .prompt-extras { flex: 1; }
+.composer .prompt-extras > .model-toggle { margin-left: auto; }
+.workspace-toggle svg { flex: none; }
+.workspace-toggle svg:last-child { transition: transform 150ms var(--ease-out); }
+.workspace-toggle.open { color: var(--n-950); background: var(--n-100); }
+.workspace-toggle.open svg:last-child { transform: rotate(180deg); }
+/* Opens upwards, over the comment box: the box is on screen, the page under it may not be. */
+.target-menu.menu-float.menu-up { top: auto; bottom: calc(100% + 6px); transform-origin: bottom left; }
+.target-menu.menu-float.workspace-menu { width: 296px; max-width: calc(100vw - 48px); }
+.workspace-option { align-items: flex-start; }
+.workspace-option .target-option-icon { padding-top: 2px; }
+.workspace-option-text { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.workspace-option-detail { color: var(--n-500); font-size: 11px; line-height: 15px; }
 /* A long branch name stops at about 24 characters and never squeezes the element's chip. */
 .composer-cloud .composer-provider-label { max-width: 24ch; }
 .composer-target .chip { flex: none; }

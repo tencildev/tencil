@@ -21,6 +21,7 @@ import {
 export const v2: ProtocolAdapter = {
     version: 2,
     switchesAgents: true,
+    worktrees: true,
 
     async createProject(socket, input) {
         await socket.request('projects.mutate', {
@@ -45,8 +46,9 @@ export const v2: ProtocolAdapter = {
             modelSelection: input.modelSelection,
             runtimeMode: input.runtimeMode,
             interactionMode: input.interactionMode,
-            // Work in the checkout the dev server is serving, so edits hot-reload.
-            workspaceStrategy: { type: 'root' },
+            // The checkout the dev server is serving, so edits hot-reload, unless the
+            // user picked a worktree of its own.
+            workspaceStrategy: input.workspace,
             initialMessage: { messageId, text: input.text, attachments },
         });
     },
