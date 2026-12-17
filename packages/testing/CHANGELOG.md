@@ -1,5 +1,18 @@
 # @tencildev/testing
 
+## 0.9.0
+
+### Minor Changes
+
+- [#92](https://github.com/tencildev/tencil/pull/92) [`052d281`](https://github.com/tencildev/tencil/commit/052d28150501e5253de138aef854828ce251d92d) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Pick a model for a T3 Code thread on another machine: the composer lists that machine's models instead of saying it runs its default. It no longer offers screenshots or pasted images for a comment or reply that goes to another machine, since T3 Code can't send them there yet. When that machine can't say which models it has as the thread starts, the thread doesn't start, rather than run a model other than the one picked.
+
+- [#90](https://github.com/tencildev/tencil/pull/90) [`f256cda`](https://github.com/tencildev/tencil/commit/f256cda0dc759aced90ed00d67eddd525c421771) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The T3 Code machine picker has Auto balance, the same as T3 Code's own: when it's on in T3 Code, a new pin starts on the machine T3 Code would pick, weighted by the machine weights set there. Machines where an agent is already working in the same repository are left out, so two comments no longer have agents editing the same files (agents in a worktree of their own don't count). A pin that runs on another machine shows that machine's name in its header and in the pin list.
+
+### Patch Changes
+
+- Updated dependencies [[`c7b3ce0`](https://github.com/tencildev/tencil/commit/c7b3ce009db8ffef5169647f142eb6662d318d95), [`052d281`](https://github.com/tencildev/tencil/commit/052d28150501e5253de138aef854828ce251d92d), [`f256cda`](https://github.com/tencildev/tencil/commit/f256cda0dc759aced90ed00d67eddd525c421771)]:
+  - @tencildev/protocol@0.16.0
+
 ## 0.8.0
 
 ### Minor Changes
