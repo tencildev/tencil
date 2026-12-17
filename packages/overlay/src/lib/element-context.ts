@@ -8,8 +8,13 @@ const SOURCE_TIMEOUT_MS = 1500;
 
 export async function captureContext(element: Element): Promise<ElementContext> {
     const rect = element.getBoundingClientRect();
-    const selection = window.getSelection()?.toString().trim();
-    // Read before the first await, while the layout is what the user saw.
+    // Read before the first await, while the layout and selection are what the user saw.
+    const selected = window.getSelection();
+    // The first range: Firefox keeps one per Ctrl-selected piece.
+    const range = selected?.rangeCount ? selected.getRangeAt(0) : null;
+    const text = range?.toString().trim();
+    // Any selection touching the element, whichever way it was dragged.
+    const selection = text && range?.intersectsNode(element) ? text : undefined;
     const box = boxModel(element);
     return {
         tagName: element.tagName.toLowerCase(),
@@ -24,9 +29,7 @@ export async function captureContext(element: Element): Promise<ElementContext> 
             height: window.innerHeight,
             dpr: Math.round(window.devicePixelRatio * 100) / 100,
         },
-        ...(selection && element.contains(window.getSelection()?.anchorNode ?? null)
-            ? { selection }
-            : {}),
+        ...(selection ? { selection } : {}),
     };
 }
 
@@ -118,6 +121,17 @@ const PRIORITY_ATTRIBUTES = [
 
 export function htmlPreview(element: Element): string {
     const tag = element.tagName.toLowerCase();
+    const childCount = element.children.length;
+    const inner =
+        childCount > 0
+            ? `…${childCount} element${childCount === 1 ? '' : 's'}…`
+            : truncate(element.textContent?.trim() ?? '', 100);
+    return `${openTag(element)}${inner}</${tag}>`;
+}
+
+/** The element's opening tag, with its most telling attributes. */
+export function openTag(element: Element): string {
+    const tag = element.tagName.toLowerCase();
     const attributes = [...element.attributes]
         .filter(attribute => !attribute.name.startsWith('data-tencil'))
         .sort((a, b) => rank(a.name) - rank(b.name))
@@ -128,13 +142,7 @@ export function htmlPreview(element: Element): string {
                 ? `${attribute.name}="${truncate(attribute.value, limit)}"`
                 : attribute.name;
         });
-    const open = `<${[tag, ...attributes].join(' ')}>`;
-    const childCount = element.children.length;
-    const inner =
-        childCount > 0
-            ? `…${childCount} element${childCount === 1 ? '' : 's'}…`
-            : truncate(element.textContent?.trim() ?? '', 100);
-    return `${open}${inner}</${tag}>`;
+    return `<${[tag, ...attributes].join(' ')}>`;
 }
 
 function rank(name: string): number {
@@ -142,14 +150,14 @@ function rank(name: string): number {
     return index === -1 ? PRIORITY_ATTRIBUTES.length : index;
 }
 
-function visibleText(element: Element): string | undefined {
+export function visibleText(element: Element, max = 200): string | undefined {
     const text = (element as HTMLElement).innerText?.replace(/\s+/g, ' ').trim();
-    return text ? truncate(text, 200) : undefined;
+    return text ? truncate(text, max) : undefined;
 }
 
 /* ------------------------------ react components ------------------------------ */
 
-async function componentFrames(element: Element): Promise<ComponentFrame[]> {
+export async function componentFrames(element: Element): Promise<ComponentFrame[]> {
     // A Tencil Cloud build tagged its elements: that beats production React's
     // owner stack, which only has minified names (`F`) and no files.
     const tagged = taggedFrames(element);

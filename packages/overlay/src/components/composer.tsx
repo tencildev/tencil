@@ -43,7 +43,7 @@ import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { anchorElement, type Point, popoverPosition, resolveAnchor } from '../lib/position.ts';
 import { postRelay } from '../lib/relay.ts';
-import { captureElement } from '../lib/screenshot.ts';
+import { captureArea, captureElement } from '../lib/screenshot.ts';
 import {
     batchAvailable,
     batchMode,
@@ -63,6 +63,7 @@ import {
 } from '../lib/state.ts';
 import { useHeight } from '../lib/use-height.ts';
 import { AgentIcon } from './agent-icons.tsx';
+import { areaBox } from './area-selection.tsx';
 import {
     AutoIcon,
     CameraIcon,
@@ -92,7 +93,9 @@ export function Composer() {
     const pending = draft.value;
     const ref = useRef<HTMLDivElement>(null);
     const height = useHeight(ref, 140);
-    const [withScreenshot, setWithScreenshot] = useState(false);
+    const [elementShot, setElementShot] = useState(false);
+    // The point of dragging a box is often how it looks: attach it unless turned off.
+    const [areaShot, setAreaShot] = useState(true);
     const [busy, setBusy] = useState(false);
     const [menu, setMenu] = useState<'target' | 'model' | 'machine' | 'workspace' | null>(null);
     /** A model picked for the continued thread, sent with this comment. */
@@ -135,6 +138,9 @@ export function Composer() {
     }, [existing?.id, pending, providerReady]);
 
     if (!pending) return null;
+    const area = pending.area;
+    const withScreenshot = area ? areaShot : elementShot;
+    const setWithScreenshot = area ? setAreaShot : setElementShot;
     const pointed = resolveAnchor(pending.anchor, pending.element);
     if (pointed) lastPoint.current = { anchor: pending.anchor, point: pointed };
     // The page took the element away, or hid it: the box stays where it was. Closing it
@@ -189,7 +195,9 @@ export function Composer() {
                 : null;
             // Turned off in Settings meanwhile: nothing is attached.
             if (withScreenshot && screenshotAvailable.value && imagesAllowed && element) {
-                const shot = await captureElement(element, getHost());
+                const shot = area
+                    ? await captureArea(element, areaBox(element, area.offset), getHost())
+                    : await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
             // Pasted before another machine was picked: they'd never arrive.
@@ -274,9 +282,9 @@ export function Composer() {
             }}
         >
             <div class="composer-target popover-handle" {...drag.headerProps({ left, top }, size)}>
-                <span class="chip">
+                <span class="chip" title={area ? `Inside ${pending.label}` : undefined}>
                     <CodeIcon />
-                    {pending.label}
+                    {area ? areaLabel(area.parts) : pending.label}
                 </span>
                 {cloud && (
                     // Where the pull request goes; the Tencil window shows the link, with Change.
@@ -333,7 +341,7 @@ export function Composer() {
                           : !ready && !comments
                             ? 'Waiting for the agent connection…'
                             : existing
-                              ? 'Continue the thread with this element…'
+                              ? `Continue the thread with this ${area ? 'area' : 'element'}…`
                               : comments
                                 ? COMMENT_PLACEHOLDER
                                 : 'What should change here?'
@@ -476,6 +484,10 @@ export function Composer() {
             {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
         </div>
     );
+}
+
+function areaLabel(parts: number): string {
+    return parts > 1 ? `Area · ${parts} elements` : 'Area';
 }
 
 /**
