@@ -54,6 +54,14 @@ export const ArrowUpIcon = () => (
     </Icon>
 );
 
+/** The Return key, next to what Enter does. */
+export const EnterIcon = () => (
+    <Icon size={12}>
+        <path d="m9 10-5 5 5 5" />
+        <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+    </Icon>
+);
+
 export const StopIcon = () => (
     <Icon size={12}>
         <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" />
