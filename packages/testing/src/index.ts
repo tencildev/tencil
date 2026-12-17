@@ -24,6 +24,7 @@ export {
     CODEX_PROVIDER,
     type FakeLinkedAgent,
     type FakeLinkedMachine,
+    type FakeMachineLoad,
     type FakeMessage,
     type FakeProject,
     type FakeProvider,

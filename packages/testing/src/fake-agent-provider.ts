@@ -46,6 +46,8 @@ export class FakeAgentProvider implements Provider {
     watchCount = 0;
     /** Make `createThread` throw, as if the agent were offline. */
     failCreate = false;
+    /** The machine new threads report running on, as a provider does for another machine. */
+    machine: string | undefined;
     readonly #options: FakeAgentProviderOptions;
 
     constructor(options: FakeAgentProviderOptions = {}) {
@@ -113,6 +115,7 @@ export class FakeAgentProvider implements Provider {
         return {
             providerThreadId: `${this.id}-${this.created.length}`,
             archivable: this.#options.archivable,
+            ...(this.machine ? { machine: this.machine } : {}),
         };
     }
 

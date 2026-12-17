@@ -155,6 +155,8 @@ export const Thread = z.object({
         url: z.string().optional(),
         /** Started for these pins: archived once they're all resolved (`Provider.archive`). */
         archivable: z.boolean().optional(),
+        /** The machine it runs on, when that isn't this one (e.g. a computer T3 Code links to). */
+        machine: z.string().optional(),
     }),
     /** A model picked in Tencil for the rest of the thread (`ProviderModel.id`); sent with every follow-up. */
     model: z.string().optional(),
@@ -194,6 +196,13 @@ export const ProviderModel = z.object({
     agent: z.string().optional(),
 });
 export type ProviderModel = z.infer<typeof ProviderModel>;
+
+/**
+ * `CreateThreadInput.machine` that lets the provider pick the machine for each new thread,
+ * e.g. T3 Code's Auto balance: by spare room and the user's weights, leaving out machines
+ * where an agent already works in the repository.
+ */
+export const AUTO_MACHINE = 'auto';
 
 /** A machine a provider can start threads on, e.g. a computer T3 Code links to. */
 export const ProviderMachine = z.object({

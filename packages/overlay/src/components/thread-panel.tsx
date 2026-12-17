@@ -58,6 +58,7 @@ import {
     ExternalIcon,
     InfoIcon,
     LinkIcon,
+    MachineIcon,
     TrashIcon,
     UndoIcon,
 } from './icons.tsx';
@@ -363,6 +364,18 @@ export function SideTag({ threadId }: { threadId: string }) {
     );
 }
 
+/** Says a pin runs on another machine: its change lands in that machine's checkout. */
+export function MachineTag({ thread }: { thread: Thread }) {
+    const machine = thread.provider.machine;
+    if (!machine) return null;
+    return (
+        <span class="machine-tag" title={`Runs on ${machine}: changes are made in its checkout`}>
+            <MachineIcon />
+            <span class="machine-tag-label">{machine}</span>
+        </span>
+    );
+}
+
 function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     const context = thread.context;
     const component = context?.components[0];
@@ -390,6 +403,7 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                     </span>
                 )}
                 <SideTag threadId={thread.id} />
+                <MachineTag thread={thread} />
             </div>
             <div class="thread-tools">
                 {thread.pageUrl && thread.status !== 'draft' && (

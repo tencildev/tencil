@@ -27,9 +27,9 @@ export interface FakeT3Options {
     screenshot?: (text: string) => boolean;
     /**
      * V2 only: tool calls each turn makes before it replies, as turn items
-     * (`command_execution`, `file_change`…) that run for `durationMs`.
+     * (`command_execution`, `file_change`…) that run for `durationMs`. A function picks them per prompt.
      */
-    tools?: FakeToolCall[];
+    tools?: FakeToolCall[] | ((text: string) => FakeToolCall[]);
     /** Agents in `server.getConfig`; one Codex instance by default. */
     providers?: FakeProvider[];
     /** Server settings in `server.getConfig`, e.g. `defaultModelSelection`. */
@@ -40,6 +40,8 @@ export interface FakeT3Options {
     linkedMachines?: FakeLinkedMachine[];
     /** Machine name in `/.well-known/t3/environment`. */
     label?: string;
+    /** This machine's load in `t3_environment_read`; left out by default. */
+    load?: FakeMachineLoad;
     /** A pairing code that always works, for a stand-in `t3` CLI to print. */
     pairingCode?: string;
     port?: number;
@@ -68,6 +70,8 @@ export interface FakeLinkedMachine {
     label: string;
     status?: 'reachable' | 'unreachable' | 'expired';
     projects: FakeProject[];
+    /** Its load in `t3_environment_read`; left out, as an older T3 Code does. */
+    load?: FakeMachineLoad;
     /**
      * Its agents, as `orchestrator_capabilities` lists them. Left out, T3 Code refuses
      * the call as one from before the tool took `environmentId`.
@@ -75,6 +79,14 @@ export interface FakeLinkedMachine {
     agents?: FakeLinkedAgent[];
     /** Set: `orchestrator_capabilities` fails with it, as when the machine can't answer now. */
     agentsError?: string;
+}
+
+/** A machine's CPU and memory, as `/mcp`'s `t3_environment_read` reports them. */
+export interface FakeMachineLoad {
+    cpuCount: number;
+    cpuUsedPercent: number;
+    memoryAvailableGb: number;
+    memoryTotalGb: number;
 }
 
 /** An agent on a linked machine, as `orchestrator_capabilities` lists it. */
@@ -141,6 +153,8 @@ export interface FakeThread {
     /** V2 tool calls (`dynamic_tool` turn items), with their full output. */
     toolItems?: Array<Record<string, unknown> & { id: string; output: unknown }>;
     sessionStatus: 'idle' | 'running' | 'ready' | 'interrupted' | 'error';
+    /** The worktree it runs in; null (the default) in the project's own checkout. */
+    worktreePath?: string | null;
 }
 
 interface RecordedCall {
@@ -169,6 +183,8 @@ export class FakeT3Server {
     /** Threads started on linked machines, by thread id. */
     readonly remoteThreads = new Map<string, FakeRemoteThread>();
     linkedMachines: FakeLinkedMachine[];
+    /** This machine's load in `t3_environment_read`. */
+    load: FakeMachineLoad | undefined;
     providers: FakeProvider[];
     settings: Record<string, unknown>;
     stall: boolean;
@@ -202,6 +218,7 @@ export class FakeT3Server {
         this.stall = options.stall ?? false;
         this.projects = options.projects ?? [];
         this.linkedMachines = options.linkedMachines ?? [];
+        this.load = options.load;
         this.providers = options.providers ?? [CODEX_PROVIDER];
         this.settings = options.settings ?? { defaultModelSelection: null };
         this.#http = createServer((request, response) => void this.#route(request, response));
@@ -483,6 +500,40 @@ export class FakeT3Server {
                         lastError: null,
                     })),
                 };
+            case 't3_environment_read': {
+                // Without an id, or with its own, it's this machine.
+                if (args.environmentId === undefined || args.environmentId === this.environmentId) {
+                    return {
+                        environmentId: this.environmentId,
+                        label: this.#options.label ?? 'This machine',
+                        ...(this.load ? { machine: this.load } : {}),
+                    };
+                }
+                const target = machine(args.environmentId);
+                return {
+                    environmentId: target.environmentId,
+                    label: target.label,
+                    ...(target.load ? { machine: target.load } : {}),
+                };
+            }
+            case 't3_thread_list': {
+                const target = machine(args.environmentId);
+                const statuses = Array.isArray(args.statuses) ? args.statuses : undefined;
+                const threads = [...this.remoteThreads.values()]
+                    .filter(
+                        remote =>
+                            remote.environmentId === target.environmentId &&
+                            (args.projectId === undefined || remote.projectId === args.projectId),
+                    )
+                    .map(remote => ({
+                        threadId: remote.id,
+                        projectId: remote.projectId,
+                        title: remote.title,
+                        status: remote.activeRunId ? 'running' : 'completed',
+                    }))
+                    .filter(remote => !statuses || statuses.includes(remote.status));
+                return { projectId: args.projectId ?? null, threads, nextCursor: null };
+            }
             case 't3_project_list':
                 return { projects: machine(args.environmentId).projects, nextCursor: null };
             case 'orchestrator_capabilities': {
@@ -808,7 +859,13 @@ export class FakeT3Server {
         };
         thread.messages.push(assistant);
         let index = 0;
-        const tools = this.#options.protocol === 2 ? (this.#options.tools ?? []) : [];
+        const option = this.#options.tools ?? [];
+        const tools =
+            this.#options.protocol !== 2
+                ? []
+                : typeof option === 'function'
+                  ? option(text)
+                  : option;
         let tool = 0;
         const runTool = () => {
             if (this.#cancelled.has(runId)) return;
@@ -1032,6 +1089,7 @@ export class FakeT3Server {
             projectId: thread.projectId,
             title: thread.title,
             branch: thread.branch,
+            worktreePath: thread.worktreePath ?? null,
             createdAt: thread.createdAt,
             updatedAt: thread.updatedAt,
             archivedAt: null,
