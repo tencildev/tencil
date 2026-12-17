@@ -52,6 +52,7 @@ import {
     CodeIcon,
     EnterIcon,
     ExternalIcon,
+    InfoIcon,
     LinkIcon,
     TrashIcon,
     UndoIcon,
@@ -734,6 +735,17 @@ export function DeliveryLine({ delivery }: { delivery: Delivery }) {
             return (
                 <div class="status-line delivery">
                     <span>Pushed {commit}</span>
+                    {/* Why it isn't live yet, such as a host that never reports deploys. */}
+                    {delivery.detail && (
+                        <span
+                            class="delivery-info"
+                            role="img"
+                            aria-label={delivery.detail}
+                            title={delivery.detail}
+                        >
+                            <InfoIcon />
+                        </span>
+                    )}
                     {prLink}
                 </div>
             );

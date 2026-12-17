@@ -688,6 +688,7 @@ kbd {
 .status-line .delivery-commit { margin-left: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .delivery-live { color: var(--n-950); }
 .delivery-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-info { display: inline-flex; margin-left: -4px; color: var(--n-500); cursor: help; }
 /* "Hand this to Tencil?" under your own comment. */
 .hand-off { height: auto; gap: 6px; }
 .hand-off span { margin-right: auto; }
