@@ -36,6 +36,20 @@ export class McpToolError extends Error {
     }
 }
 
+/**
+ * T3 Code is too old for this call: it has no `tool` (JSON-RPC error "Tool 'x' not
+ * found"), or the tool doesn't take `argument` yet ("Invalid parameters for tool 'x':
+ * Unknown argument "y". Accepted arguments: a, b."). Other failures may pass on a retry.
+ */
+export function isTooOld(error: unknown, tool: string, argument?: string): boolean {
+    if (!(error instanceof McpToolError)) return false;
+    if (error.message === `Tool '${tool}' not found`) return true;
+    const refused = new RegExp(
+        `^Invalid parameters for tool '${tool}': Unknown arguments? (.+?)\\. Accepted arguments: `,
+    ).exec(error.message)?.[1];
+    return argument !== undefined && refused?.split(', ').includes(`"${argument}"`) === true;
+}
+
 class HttpStatusError extends Error {
     constructor(readonly status: number) {
         super(`T3 Code's MCP returned ${status}`);

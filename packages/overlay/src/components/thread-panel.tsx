@@ -23,13 +23,17 @@ import {
     images,
     isCloudThread,
     providerLabel,
+    providerMachines,
+    refreshProviderMachines,
     refreshThreadModels,
     requestImage,
     send,
+    settings,
     threadModels,
     threadModelsKey,
     threads,
 } from '../lib/connection.ts';
+import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { popoverPosition, resolveAnchor } from '../lib/position.ts';
@@ -50,8 +54,11 @@ import {
     CloseIcon,
     CloudIcon,
     CodeIcon,
+    EnterIcon,
     ExternalIcon,
+    InfoIcon,
     LinkIcon,
+    MachineIcon,
     TrashIcon,
     UndoIcon,
 } from './icons.tsx';
@@ -134,6 +141,27 @@ function Conversation({ thread }: { thread: Thread }) {
     const scope = commentScope(cloud ? 'cloud' : 'local');
     // With comments, people can always talk on a pin; `@tencil` brings the agent in.
     const canReply = scope.on || providerThreadId !== undefined;
+    // T3 Code can't send images to another machine yet. A pin without a thread starts one
+    // on the machine picked for new threads. With comments on, people still see them.
+    const imagesReachAgent =
+        cloud ||
+        (providerThreadId
+            ? !onOtherMachine(thread.provider.id, providerThreadId)
+            : newThreadTakesImages(
+                  thread.provider.id,
+                  settings.value?.machine,
+                  providerMachines.value,
+              ));
+    const suggested = blocked === null && !editing ? handOffSuggestion(thread, scope) : undefined;
+    const handOff =
+        suggested && !declinedHandOffs.value.includes(suggested.id) ? suggested : undefined;
+    const handOver = (comment: ThreadMessage) =>
+        send({
+            type: 'thread.reply',
+            threadId: thread.id,
+            text: handOffText(comment.text),
+            replaces: comment.id,
+        });
     return (
         <>
             <Messages
@@ -157,7 +185,13 @@ function Conversation({ thread }: { thread: Thread }) {
                 />
             )}
             <RunStatus thread={thread} />
-            {blocked === null && !editing && <HandOffSuggestion thread={thread} scope={scope} />}
+            {handOff && (
+                <HandOffSuggestion
+                    key={handOff.id}
+                    onYes={() => handOver(handOff)}
+                    onNo={() => declineHandOff(handOff.id)}
+                />
+            )}
             {menu && models && (
                 <ModelMenu
                     choices={models}
@@ -180,9 +214,12 @@ function Conversation({ thread }: { thread: Thread }) {
                 }
                 scope={scope}
                 disabled={!canReply || blocked !== null}
+                pasteImages={scope.on || imagesReachAgent}
                 onSubmit={(text, attachments) => {
                     send({ type: 'thread.reply', threadId: thread.id, text, attachments });
                 }}
+                // Enter with nothing typed answers "Hand this to Tencil?" with Yes.
+                onEnterEmpty={handOff ? () => handOver(handOff) : undefined}
                 onCancel={() => {
                     openThreadId.value = null;
                 }}
@@ -201,27 +238,20 @@ function Conversation({ thread }: { thread: Thread }) {
 }
 
 /** Under the viewer's own comment: whether the agent should do it, for who didn't tag it. */
-function HandOffSuggestion({ thread, scope }: { thread: Thread; scope: CommentScope }) {
-    const comment = handOffSuggestion(thread, scope);
-    if (!comment || declinedHandOffs.value.includes(comment.id)) return null;
+function HandOffSuggestion({ onYes, onNo }: { onYes: () => void; onNo: () => void }) {
     return (
-        <div key={comment.id} class="status-line hand-off">
+        <div class="status-line hand-off">
             <span>Hand this to Tencil?</span>
             <button
                 type="button"
                 class="stop hand-off-yes"
-                onClick={() =>
-                    send({
-                        type: 'thread.reply',
-                        threadId: thread.id,
-                        text: handOffText(comment.text),
-                        replaces: comment.id,
-                    })
-                }
+                title="Hand it to Tencil (Enter)"
+                onClick={onYes}
             >
                 Yes
+                <EnterIcon />
             </button>
-            <button type="button" class="stop" onClick={() => declineHandOff(comment.id)}>
+            <button type="button" class="stop" onClick={onNo}>
                 No
             </button>
         </div>
@@ -246,6 +276,11 @@ function modelChoices(
 function QueuedComment({ thread }: { thread: Thread }) {
     const comment = thread.messages[0]?.text ?? '';
     const count = queuedThreads.value.length;
+    // Whether the picked machine is this one decides if it can take images.
+    const picked = settings.value?.machine;
+    useEffect(() => {
+        if (picked && !providerMachines.value) refreshProviderMachines();
+    }, [picked]);
     return (
         <>
             <div class="status-line status-queued">
@@ -262,6 +297,12 @@ function QueuedComment({ thread }: { thread: Thread }) {
                 key={`${thread.id}:${comment}`}
                 initialText={comment}
                 placeholder="What should change here?"
+                // It starts on the machine picked for new threads, which may be another one.
+                pasteImages={newThreadTakesImages(
+                    thread.provider.id,
+                    settings.value?.machine,
+                    providerMachines.value,
+                )}
                 onSubmit={(text, attachments) => {
                     if (text !== comment || attachments.length > 0) {
                         send({
@@ -323,6 +364,18 @@ export function SideTag({ threadId }: { threadId: string }) {
     );
 }
 
+/** Says a pin runs on another machine: its change lands in that machine's checkout. */
+export function MachineTag({ thread }: { thread: Thread }) {
+    const machine = thread.provider.machine;
+    if (!machine) return null;
+    return (
+        <span class="machine-tag" title={`Runs on ${machine}: changes are made in its checkout`}>
+            <MachineIcon />
+            <span class="machine-tag-label">{machine}</span>
+        </span>
+    );
+}
+
 function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
     const context = thread.context;
     const component = context?.components[0];
@@ -351,6 +404,7 @@ function Header({ thread, handle }: { thread: Thread; handle: HeaderHandle }) {
                     </span>
                 )}
                 <SideTag threadId={thread.id} />
+                <MachineTag thread={thread} />
             </div>
             <div class="thread-tools">
                 {thread.pageUrl && thread.status !== 'draft' && (
@@ -723,6 +777,17 @@ export function DeliveryLine({ delivery }: { delivery: Delivery }) {
             return (
                 <div class="status-line delivery">
                     <span>Pushed {commit}</span>
+                    {/* Why it isn't live yet, such as a host that never reports deploys. */}
+                    {delivery.detail && (
+                        <span
+                            class="delivery-info"
+                            role="img"
+                            aria-label={delivery.detail}
+                            title={delivery.detail}
+                        >
+                            <InfoIcon />
+                        </span>
+                    )}
                     {prLink}
                 </div>
             );

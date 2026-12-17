@@ -41,11 +41,12 @@ export function App() {
             <MeasureGuides />
             <Pins />
             <PinPeek />
-            <Composer />
             <ThreadPanel />
             <Inbox />
-            <Toast />
             <Toolbar />
+            {/* Over the dock: on a short or narrow window the dock would cover its last row. */}
+            <Composer />
+            <Toast />
             {settingsOpen.value && mode.value !== 'picking' && <SettingsPanel />}
             <ImageViewer />
         </div>

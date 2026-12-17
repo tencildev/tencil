@@ -730,9 +730,13 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await expect(composer.getByRole('option', { name: /VPS/ })).toBeDisabled();
     await composer.getByRole('option', { name: 'MacBook Pro' }).click();
     await expect(machine).toHaveText('MacBook Pro');
-    // That machine runs its own default model, so the model picker steps aside.
-    await expect(composer.locator('.model-toggle')).toHaveCount(0);
-    await expect(composer.locator('.hint')).toContainText('on MacBook Pro');
+    // That machine's own models; nothing is picked, so its default runs.
+    const model = composer.locator('.model-toggle');
+    await expect(model).toHaveText('Default model');
+    await model.click();
+    await composer.getByRole('option', { name: 'Claude on the Mac' }).click();
+    await expect(model).toHaveText('Claude on the Mac');
+    await expect(composer.locator('.hint')).toHaveCount(0);
 
     const input = composer.locator('textarea');
     await input.fill('Make the heading bolder');
@@ -749,7 +753,10 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await machine.click();
     await composer.getByRole('option', { name: /^Studio/ }).click();
     await expect(machine).toHaveText('Studio');
-    await expect(composer.locator('.model-toggle')).toBeVisible();
+    // The Mac's pick isn't a model here, so this machine's default runs.
+    await expect(composer.locator('.model-toggle')).toHaveText('GPT Test');
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: /^Default/ }).click();
 });
 
 test('turns other machines off in settings', async ({ page }) => {
@@ -782,6 +789,60 @@ test('turns other machines off in settings', async ({ page }) => {
     await page.keyboard.press('c');
     await page.getByRole('heading', { level: 1 }).click();
     await expect(composer.locator('.machine-toggle')).toHaveText('Studio');
+});
+
+test('lets Auto balance start a pin here, and the next one elsewhere while that works', async ({
+    page,
+}) => {
+    await openPlayground(page);
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    const thread = overlay(page).locator('.thread');
+    const comment = async (text: string) => {
+        await page.keyboard.press('c');
+        await page.getByRole('heading', { level: 1 }).click();
+        const input = composer.locator('textarea');
+        await expect(input).toBeFocused();
+        await input.fill(text);
+        await input.press('Enter');
+        await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+            timeout: 15_000,
+        });
+    };
+
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: 'Auto balance' }).click();
+    await expect(machine).toHaveText('Auto balance');
+    // It may pick this machine, where the model picked here counts.
+    await expect(composer.locator('.model-toggle')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // This machine has the most room and no agent working yet: the first pin starts here.
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await composer.locator('textarea').fill('Take your time and make the heading bolder');
+    await composer.locator('textarea').press('Enter');
+    await expect(thread.getByTitle('Stop')).toBeVisible();
+    await expect(thread.locator('.machine-tag')).toHaveCount(0);
+    await thread.getByTitle('Close (Esc)').click();
+
+    // That agent still works here, so the next one goes to the machine without one.
+    await comment('Make the heading smaller');
+    await expect(thread.locator('.machine-tag')).toHaveText('MacBook Pro');
+    await thread.getByTitle('Close (Esc)').click();
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    const item = overlay(page).locator('.inbox-item', { hasText: 'Make the heading smaller' });
+    await expect(item.locator('.inbox-item-meta')).toContainText('On MacBook Pro');
+    await page.keyboard.press('Escape');
+
+    // Back to this machine for the tests after this one.
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
 });
 
 test('queues several comments and sends them as one thread', async ({ page }) => {
@@ -1400,4 +1461,82 @@ test('comments inside an open select without closing it', async ({ page }) => {
     await composer.press('Enter');
     await expect(overlay(page).locator('.thread .message-user')).toHaveText('Make this bold');
     await expect(list).toBeVisible();
+});
+
+test('hands your own comment to Tencil with Enter', async ({ page }) => {
+    // Comments are Tencil Cloud's: turn them on in the daemon's `ready`, with a comment of the viewer's.
+    const viewer = { id: '1', name: 'Ada', login: 'ada', access: 'write' };
+    const now = new Date().toISOString();
+    const comment = {
+        id: 'comment:1',
+        role: 'comment',
+        text: 'Stretch the period',
+        streaming: false,
+        createdAt: now,
+        author: { id: '1', name: 'Ada', login: 'ada' },
+    };
+    const sent: Array<Record<string, unknown>> = [];
+    await page.routeWebSocket(/:47391\//, ws => {
+        const server = ws.connectToServer();
+        server.onMessage(data => {
+            const message = JSON.parse(String(data));
+            if (message.type === 'ready') {
+                message.viewer = viewer;
+                message.comments = true;
+                message.members = [];
+                message.threads = [
+                    ...message.threads,
+                    {
+                        id: 'hand-off-pin',
+                        title: 'Stretch the period',
+                        status: 'idle',
+                        resolved: false,
+                        messages: [comment],
+                        provider: { id: 't3code' },
+                        createdAt: now,
+                        updatedAt: now,
+                    },
+                ];
+            }
+            ws.send(JSON.stringify(message));
+        });
+        ws.onMessage(data => {
+            const message = JSON.parse(String(data));
+            // The daemon doesn't know the made-up pin.
+            if (message.threadId === 'hand-off-pin') sent.push(message);
+            else server.send(data);
+        });
+    });
+    await openPlayground(page);
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    // Without an element it's on no page.
+    await overlay(page).getByRole('button', { name: 'All pins' }).click();
+    await overlay(page).locator('.inbox-item', { hasText: 'Stretch the period' }).click();
+
+    const thread = overlay(page).locator('.thread');
+    const yes = thread.locator('.hand-off-yes');
+    await expect(yes).toHaveText('Yes');
+    await expect(yes.locator('svg')).toBeVisible();
+
+    // With something typed, Enter still sends that.
+    const reply = thread.locator('.prompt-input textarea');
+    await reply.fill('Only on mobile');
+    await reply.press('Enter');
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: 'thread.reply', text: 'Only on mobile' });
+    expect(sent[0]).not.toHaveProperty('replaces');
+
+    // Empty, it answers Yes.
+    await expect(reply).toHaveValue('');
+    await reply.press('Enter');
+    await expect
+        .poll(() => sent.slice(1))
+        .toEqual([
+            {
+                type: 'thread.reply',
+                threadId: 'hand-off-pin',
+                text: '@tencil Stretch the period',
+                replaces: 'comment:1',
+            },
+        ]);
 });

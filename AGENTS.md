@@ -54,11 +54,19 @@ apps/
   inside the daemon through the Agent SDK. The SDK carries a ~250 MB binary, so it's
   an optional peer, never bundled: loaded from next to Tencil or installed into
   `~/.config/tencil/claude-code` on first use.
+- **A new thread works in the checkout or a new worktree.** The choice sits under the comment
+  box and is saved per project (`ProjectSettings.workspace`). Only a provider whose
+  `ProviderInfo.worktree` is available gets `worktree` (T3 Code on protocol v2, in a Git
+  repository: `workspaceStrategy: { type: 'worktree', baseRef }` from the page's branch); the
+  overlay hides the choice for the others. A worktree's edits don't show on the page until merged.
 - **T3 Code reaches other machines through its MCP.** Machines T3 Code links to (Labs →
   Linked environments) are only reachable through `/mcp`, so Tencil signs in there too, with a
   pairing code from the local `t3` CLI (`provider-t3code/src/mcp-client.ts`). A thread on another
   machine has the id `<environmentId>/<threadId>`, starts in the project with the same repository,
-  and is polled rather than streamed. Screenshots can't go along yet.
+  and is polled rather than streamed. Screenshots can't go along yet. The machine pick `auto`
+  (`AUTO_MACHINE`) is T3 Code's Auto balance: its chooser, copied in `load-balancing.ts`, with the
+  weights from T3 Code's `userdata/client-settings.json`, among the machines with no agent working
+  in the repository (here: in this checkout; worktrees don't count).
 - **Codex runs under the user's own install and login.** The daemon starts `codex app-server`
   (the CLI on the PATH, or the copy in the desktop app) when a project needs it and closes it
   when idle. Threads are Codex's own, so `codex resume <id>` and the app see them. At ~400 MB

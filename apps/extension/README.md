@@ -183,8 +183,12 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   token is spent (`invalid_grant`, `invalid_client`); a rate limit or an outage keeps you
   signed in.
 - Signing out in the popup forgets the tokens in this browser, and every tab Tencil Cloud
-  is on in drops its connection and asks to sign in again. It does not end the tokens at
-  Tencil Cloud: "Sign out of the extension" in Tencil Cloud's settings does that.
+  is on in drops its connection and asks to sign in again. Then it asks Tencil Cloud to end
+  them there too (`revokeUrl` from `/api/extension`, only on Tencil Cloud's own origin),
+  without waiting for the answer. When that can't be reached, or an older Tencil Cloud has
+  no `revokeUrl`, they run out there by themselves, or "Sign out of the extension" in Tencil
+  Cloud's settings ends them. Tokens a sign-in or refresh brings in after a sign out are
+  ended the same way.
 - A linked site that isn't on this computer is remembered once Chrome lets the extension
   into it by itself: Chrome offers "Allow" in its extensions menu. Sites on this computer
   are the daemon's: one linked from this browser loads the daemon while one runs, and

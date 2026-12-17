@@ -1,11 +1,13 @@
 import { signal } from '@preact/signals';
-import type {
-    Anchor,
-    ElementContext,
-    ImageAttachment,
-    ProviderMachine,
-    ProviderThreadSummary,
-    Thread,
+import {
+    type Anchor,
+    AUTO_MACHINE,
+    type ElementContext,
+    type ImageAttachment,
+    type ProviderMachine,
+    type ProviderThreadSummary,
+    type Thread,
+    type Workspace,
 } from '@tencildev/protocol';
 import { mentionsAgent } from '@tencildev/protocol/mentions';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -35,6 +37,7 @@ import {
 } from '../lib/connection.ts';
 import { buildSelector } from '../lib/element-context.ts';
 import { newId } from '../lib/id.ts';
+import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
@@ -53,19 +56,25 @@ import {
     queuedThreads,
     rulerOn,
     screenshotAvailable,
+    setWorkspace,
     startPicking,
+    type WorkspaceChoice,
+    workspaceChoice,
 } from '../lib/state.ts';
 import { useHeight } from '../lib/use-height.ts';
 import { AgentIcon } from './agent-icons.tsx';
 import { areaBox } from './area-selection.tsx';
 import {
+    AutoIcon,
     CameraIcon,
     ChevronIcon,
     CloseIcon,
     CloudIcon,
     CodeIcon,
+    FolderIcon,
     LayersIcon,
     MachineIcon,
+    WorktreeIcon,
 } from './icons.tsx';
 import { timeAgo } from './inbox.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
@@ -88,7 +97,7 @@ export function Composer() {
     // The point of dragging a box is often how it looks: attach it unless turned off.
     const [areaShot, setAreaShot] = useState(true);
     const [busy, setBusy] = useState(false);
-    const [menu, setMenu] = useState<'target' | 'model' | 'machine' | null>(null);
+    const [menu, setMenu] = useState<'target' | 'model' | 'machine' | 'workspace' | null>(null);
     /** A model picked for the continued thread, sent with this comment. */
     const [threadModel, setThreadModel] = useState<string | null>(null);
     // A new pick is a new composer: it starts beside its pin again.
@@ -102,8 +111,12 @@ export function Composer() {
     useEffect(() => {
         if (!pending || !providerReady) return;
         refreshProviderThreads();
-        refreshProviderModels();
     }, [pending, providerReady, providerId]);
+    // Each machine has models of its own.
+    const machineId = settings.value?.machine;
+    useEffect(() => {
+        if (pending && providerReady) refreshProviderModels();
+    }, [pending, providerReady, providerId, machineId]);
     useEffect(() => {
         if (pending && providerReady && otherMachines) refreshProviderMachines();
     }, [pending, providerReady, providerId, otherMachines]);
@@ -135,7 +148,9 @@ export function Composer() {
     const point =
         pointed ?? (lastPoint.current?.anchor === pending.anchor ? lastPoint.current.point : null);
     if (!point) return null;
-    const size = { width: WIDTH, height };
+    // A phone-wide window gets the box at its own width, less the margins.
+    const width = Math.min(WIDTH, window.innerWidth - 24);
+    const size = { width, height };
     const { left, top, origin } = drag.place(popoverPosition(point, size), size);
     const target = cloud ? side.provider : provider.value;
     const blocked = cloud ? cloudBlocked.value : null;
@@ -145,17 +160,22 @@ export function Composer() {
     // A continued thread keeps its own machine; only new threads can pick one. Tencil
     // Cloud runs on machines and a model of its own, so there is nothing to pick there.
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
-    // Models are this machine's; another machine runs its project's default.
-    const elsewhere = machines?.current && machines.current.id !== machines.fallback?.id;
+    // T3 Code can't send images to another machine yet, so none are offered there: not
+    // for a thread running on one, nor while it isn't known yet where a new one runs.
+    const imagesAllowed =
+        cloud ||
+        (existing
+            ? !onOtherMachine(target?.id, existing.id)
+            : newThreadTakesImages(target?.id, settings.value?.machine, providerMachines.value));
+    // A continued thread keeps the folder it works in; Tencil Cloud makes a pull request.
+    const workspace = cloud || existing ? null : workspaceChoice.value;
     const scope = commentScope(cloud ? 'cloud' : 'local');
     const comments = scope.on;
     const models = cloud
         ? undefined
         : existing
           ? continuedModelChoices(target?.id, existing.id, threadModel)
-          : elsewhere
-            ? undefined
-            : modelChoices(target?.id);
+          : modelChoices(target?.id);
     // Only a change goes with the comment; the thread otherwise keeps its model.
     const switchTo =
         existing &&
@@ -174,13 +194,14 @@ export function Composer() {
                 ? anchorElement(pending.anchor, pending.element)
                 : null;
             // Turned off in Settings meanwhile: nothing is attached.
-            if (withScreenshot && screenshotAvailable.value && element) {
+            if (withScreenshot && screenshotAvailable.value && imagesAllowed && element) {
                 const shot = area
                     ? await captureArea(element, areaBox(element, area.offset), getHost())
                     : await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
-            attachments.push(...images);
+            // Pasted before another machine was picked: they'd never arrive.
+            if (imagesAllowed) attachments.push(...images);
             const id = newId();
             const anchor = { ...pending.anchor, selector: context.selector };
             const runSide: RunSide = cloud ? 'cloud' : 'local';
@@ -256,7 +277,7 @@ export function Composer() {
             style={{
                 left: `${left}px`,
                 top: `${top}px`,
-                width: `${WIDTH}px`,
+                width: `${width}px`,
                 transformOrigin: origin,
             }}
         >
@@ -310,17 +331,6 @@ export function Composer() {
                     }}
                 />
             )}
-            {menu === 'model' && models && (
-                <ModelMenu
-                    choices={models}
-                    withDefault={!existing}
-                    onPick={model => {
-                        if (existing) setThreadModel(model);
-                        else send({ type: 'model.select', model });
-                        setMenu(null);
-                    }}
-                />
-            )}
             <PromptInput
                 scope={scope}
                 placeholder={
@@ -338,6 +348,7 @@ export function Composer() {
                 }
                 autoFocus
                 busy={busy}
+                pasteImages={imagesAllowed}
                 // Queued comments and discussions don't need the agent until it's tagged.
                 disabled={cloud ? blocked !== null : !ready && !batching && !comments}
                 onSubmit={submit}
@@ -345,55 +356,7 @@ export function Composer() {
                     draft.value = null;
                 }}
             >
-                {side ? (
-                    <RunOnSwitch
-                        on={cloud ? 'cloud' : 'local'}
-                        machines={machines}
-                        machineOpen={menu === 'machine'}
-                        onPick={next => {
-                            // "This computer" picked already: a press opens its machines.
-                            if (next === 'local' && !cloud && machines) {
-                                setMenu(menu === 'machine' ? null : 'machine');
-                                return;
-                            }
-                            setMenu(null);
-                            setRunOn(next);
-                        }}
-                        onMachine={machine => {
-                            send({ type: 'machine.select', machine });
-                            setMenu(null);
-                        }}
-                    />
-                ) : (
-                    machines && (
-                        // Its own popover, beside the toggle: the list never pushes the box around.
-                        <span class="menu-anchor">
-                            <button
-                                type="button"
-                                class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
-                                onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
-                                title="Machine the new thread runs on"
-                                aria-expanded={menu === 'machine'}
-                            >
-                                <MachineIcon />
-                                <span class="model-toggle-label">
-                                    {machines.current?.label ?? 'This machine'}
-                                </span>
-                                <ChevronIcon />
-                            </button>
-                            {menu === 'machine' && (
-                                <MachineMenu
-                                    choices={machines}
-                                    onPick={machine => {
-                                        send({ type: 'machine.select', machine });
-                                        setMenu(null);
-                                    }}
-                                />
-                            )}
-                        </span>
-                    )
-                )}
-                {screenshotAvailable.value && (
+                {screenshotAvailable.value && imagesAllowed && (
                     <button
                         type="button"
                         class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
@@ -436,14 +399,89 @@ export function Composer() {
                     />
                 )}
             </PromptInput>
+            {/* In the box, under its toggle: the box grows and stays on screen. */}
+            {menu === 'model' && models && (
+                <ModelMenu
+                    choices={models}
+                    withDefault={!existing}
+                    onPick={model => {
+                        if (existing) setThreadModel(model);
+                        else send({ type: 'model.select', model });
+                        setMenu(null);
+                    }}
+                />
+            )}
+            {/* Under the comment box, as in T3 Code: where the new thread runs and works. The
+                box itself keeps what goes along with the comment, and the model. */}
+            {(side || machines || workspace) && (
+                <div class="composer-footer">
+                    {side ? (
+                        <RunOnSwitch
+                            on={cloud ? 'cloud' : 'local'}
+                            machines={machines}
+                            machineOpen={menu === 'machine'}
+                            onPick={next => {
+                                // "This computer" picked already: a press opens its machines.
+                                if (next === 'local' && !cloud && machines) {
+                                    setMenu(menu === 'machine' ? null : 'machine');
+                                    return;
+                                }
+                                setMenu(null);
+                                setRunOn(next);
+                            }}
+                            onMachine={machine => {
+                                send({ type: 'machine.select', machine });
+                                setMenu(null);
+                            }}
+                        />
+                    ) : (
+                        machines && (
+                            // Its own popover, beside the toggle: the list never pushes the box around.
+                            <span class="menu-anchor">
+                                <button
+                                    type="button"
+                                    class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
+                                    onClick={() => setMenu(menu === 'machine' ? null : 'machine')}
+                                    title="Machine the new thread runs on"
+                                    aria-expanded={menu === 'machine'}
+                                >
+                                    {machines.current?.id === AUTO_MACHINE ? (
+                                        <AutoIcon />
+                                    ) : (
+                                        <MachineIcon />
+                                    )}
+                                    <span class="model-toggle-label">
+                                        {machines.current?.label ?? 'This machine'}
+                                    </span>
+                                    <ChevronIcon />
+                                </button>
+                                {menu === 'machine' && (
+                                    <MachineMenu
+                                        choices={machines}
+                                        onPick={machine => {
+                                            send({ type: 'machine.select', machine });
+                                            setMenu(null);
+                                        }}
+                                    />
+                                )}
+                            </span>
+                        )
+                    )}
+                    {workspace && (
+                        <WorkspacePicker
+                            choice={workspace}
+                            open={menu === 'workspace'}
+                            onToggle={() => setMenu(menu === 'workspace' ? null : 'workspace')}
+                            onPick={next => {
+                                setWorkspace(next);
+                                setMenu(null);
+                            }}
+                        />
+                    )}
+                </div>
+            )}
             {cloud && <CloudHint />}
             {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
-            {elsewhere && !batching && (
-                <p class="hint">
-                    Runs in this repository on {machines?.current?.label}, with its default model.
-                    Screenshots stay here.
-                </p>
-            )}
         </div>
     );
 }
@@ -511,6 +549,104 @@ function RunOnSwitch({
             </div>
             {machineOpen && machines && <MachineMenu choices={machines} onPick={onMachine} />}
         </span>
+    );
+}
+
+const WORKSPACES: Record<
+    Workspace,
+    { label: string; detail: string; Icon: () => preact.JSX.Element }
+> = {
+    checkout: {
+        label: 'Current checkout',
+        detail: 'Edits show on this page right away',
+        Icon: FolderIcon,
+    },
+    worktree: {
+        label: 'New worktree',
+        detail: 'Its own branch, from your last commit',
+        Icon: WorktreeIcon,
+    },
+};
+
+/**
+ * Under the comment box, as in T3 Code: where the new thread works. The project keeps the
+ * pick, so someone who always wants worktrees picks it once.
+ */
+function WorkspacePicker({
+    choice,
+    open,
+    onToggle,
+    onPick,
+}: {
+    choice: WorkspaceChoice;
+    open: boolean;
+    onToggle: () => void;
+    onPick: (workspace: Workspace) => void;
+}) {
+    const { label, Icon } = WORKSPACES[choice.current];
+    return (
+        <span class="menu-anchor workspace-anchor">
+            <button
+                type="button"
+                class={`toggle workspace-toggle${open ? ' open' : ''}`}
+                onClick={onToggle}
+                title="Where the agent works on this comment"
+                aria-haspopup="listbox"
+                aria-expanded={open}
+            >
+                <Icon />
+                <span class="model-toggle-label">{label}</span>
+                <ChevronIcon />
+            </button>
+            {open && <WorkspaceMenu choice={choice} onPick={onPick} />}
+        </span>
+    );
+}
+
+function WorkspaceMenu({
+    choice,
+    onPick,
+}: {
+    choice: WorkspaceChoice;
+    onPick: (workspace: Workspace) => void;
+}) {
+    return (
+        <div
+            class="target-menu menu-float menu-up workspace-menu"
+            role="listbox"
+            aria-label="Workspace"
+        >
+            <p class="menu-group">Workspace</p>
+            {(['checkout', 'worktree'] as const).map(id => {
+                const { label, detail, Icon } = WORKSPACES[id];
+                const selected = choice.current === id;
+                // The agent can't make one now: say why, where the option would be.
+                const blocked = id === 'worktree' && !choice.worktree.available;
+                return (
+                    <button
+                        key={id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        disabled={blocked}
+                        class={`target-option workspace-option${selected ? ' selected' : ''}`}
+                        onClick={() => onPick(id)}
+                    >
+                        <span class="target-option-icon">
+                            <Icon />
+                        </span>
+                        <span class="workspace-option-text">
+                            <span class="target-option-title">{label}</span>
+                            <span class="workspace-option-detail">
+                                {blocked
+                                    ? (choice.worktree.detail ?? "Can't start one now")
+                                    : detail}
+                            </span>
+                        </span>
+                    </button>
+                );
+            })}
+        </div>
     );
 }
 
@@ -611,6 +747,8 @@ function withSpacing(context: ElementContext, pending: Draft): ElementContext {
 function modelChoices(providerId: string | undefined): ModelChoices | undefined {
     const list = providerModels.value;
     if (!list || list.provider !== providerId || list.models.length === 0) return undefined;
+    // Asked for before the machine changed: another machine's models.
+    if ((list.machine ?? null) !== (settings.value?.machine ?? null)) return undefined;
     const find = (id: string | undefined) => list.models.find(model => model.id === id);
     // A pick whose agent went away falls back to the default, here and in the provider.
     const picked = find(settings.value?.model);
@@ -650,7 +788,13 @@ interface MachineChoices {
     current?: ProviderMachine;
     picked: string | null;
     fallback?: ProviderMachine;
+    /** Offer Auto: the provider picks the machine per thread. */
+    auto: boolean;
 }
+
+const AUTO_CHOICE: ProviderMachine = { id: AUTO_MACHINE, label: 'Auto balance', reachable: true };
+const AUTO_DETAIL =
+    "Picks the machine as T3 Code's Auto balance does, with your machine weights, leaving out machines where an agent is already working in this repository. Elsewhere it runs the picked model if that machine has it, else its default, and without screenshots.";
 
 /**
  * Offered when there's more than one machine, or when a machine is still picked
@@ -662,19 +806,29 @@ function machineChoices(providerId: string | undefined): MachineChoices | undefi
     const saved = settings.value?.machine;
     const fallback = list.machines.find(machine => machine.id === list.defaultMachine);
     const pickedId = saved && saved !== fallback?.id ? saved : null;
-    const missing = pickedId && !list.machines.some(machine => machine.id === pickedId);
+    // Auto stays changeable after the links are gone: it then just runs here.
+    const auto = list.auto === true || pickedId === AUTO_MACHINE;
+    const missing =
+        pickedId &&
+        pickedId !== AUTO_MACHINE &&
+        !list.machines.some(machine => machine.id === pickedId);
     const machines = missing
         ? [
               ...list.machines,
               { id: pickedId, label: 'Picked machine', reachable: false, detail: 'Not linked now' },
           ]
         : list.machines;
-    if (machines.length < 2) return undefined;
+    // Auto counts as a choice: a saved one stays changeable with only this machine left.
+    if (machines.length + (auto ? 1 : 0) < 2) return undefined;
     return {
         machines,
-        current: machines.find(machine => machine.id === pickedId) ?? fallback,
+        current:
+            (pickedId === AUTO_MACHINE && auto ? AUTO_CHOICE : undefined) ??
+            machines.find(machine => machine.id === pickedId) ??
+            fallback,
         picked: pickedId,
         fallback,
+        auto,
     };
 }
 
@@ -686,7 +840,22 @@ function MachineMenu({
     onPick: (machine: string | null) => void;
 }) {
     return (
-        <div class="target-menu menu-float" role="listbox">
+        <div class="target-menu menu-float menu-up" role="listbox">
+            {choices.auto && (
+                <button
+                    type="button"
+                    role="option"
+                    aria-selected={choices.picked === AUTO_MACHINE}
+                    title={AUTO_DETAIL}
+                    class={`target-option${choices.picked === AUTO_MACHINE ? ' selected' : ''}`}
+                    onClick={() => onPick(AUTO_MACHINE)}
+                >
+                    <span class="target-option-icon">
+                        <AutoIcon />
+                    </span>
+                    <span class="target-option-title">Auto balance</span>
+                </button>
+            )}
             {choices.machines.map(machine => {
                 const isDefault = machine.id === choices.fallback?.id;
                 const selected = isDefault

@@ -67,6 +67,37 @@ export function modelOptions(providers: WireServerProvider[]): ProviderModel[] {
     );
 }
 
+/** One agent in the answer of `orchestrator_capabilities`, which lists a linked machine's models. */
+export interface WireCapabilityProvider {
+    providerInstanceId: string;
+    driverKind?: string;
+    displayName?: string;
+    /** T3 Code's short list: the agent's main models, not every one it has. */
+    models: Array<{ id: string; label?: string }>;
+    /**
+     * Why the agent can't run a thread now. T3 Code's `providerConstraints` adds one for an
+     * agent that is disabled (or turned off for the project), not installed, in an error or
+     * disabled state (its own message), not signed in, whose driver is unavailable, or that
+     * has no V2 adapter. Its `canRunChildTask` is just "no constraints", and it refuses to
+     * delegate to an agent with any, so any entry hides the agent's models here too.
+     */
+    constraints?: string[];
+}
+
+/** The models of a linked machine's agents that can start a thread, in the same shape as here. */
+export function remoteModelOptions(providers: WireCapabilityProvider[]): ProviderModel[] {
+    return providers
+        .filter(provider => !provider.constraints?.length)
+        .flatMap(provider =>
+            provider.models.map(model => ({
+                id: modelId({ instanceId: provider.providerInstanceId, model: model.id }),
+                label: model.label ?? model.id,
+                group: provider.displayName ?? provider.providerInstanceId,
+                agent: provider.driverKind ?? provider.providerInstanceId,
+            })),
+        );
+}
+
 /** A picked model, if its agent can still start threads. */
 export function pickedSelection(
     providers: WireServerProvider[],
@@ -81,7 +112,7 @@ export function modelId(selection: ModelSelection): string {
     return `${selection.instanceId}/${selection.model}`;
 }
 
-function parseModelId(id: string): ModelSelection | undefined {
+export function parseModelId(id: string): ModelSelection | undefined {
     const slash = id.indexOf('/');
     if (slash <= 0 || slash === id.length - 1) return undefined;
     return { instanceId: id.slice(0, slash), model: id.slice(slash + 1) };

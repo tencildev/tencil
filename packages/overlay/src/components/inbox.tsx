@@ -250,6 +250,7 @@ function InboxItem({ thread }: { thread: Thread }) {
                     <SideTag threadId={thread.id} />
                     {!pinned && <span>Not pinned · </span>}
                     {pinned && !samePage && <span>{new URL(thread.pageUrl!).pathname} · </span>}
+                    {thread.provider.machine && <span>On {thread.provider.machine} · </span>}
                     {statusLabel(thread)} · {timeAgo(thread.updatedAt)}
                 </span>
                 {last && (

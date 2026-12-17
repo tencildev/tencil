@@ -1,5 +1,5 @@
 import type { ImageAttachment } from './context.ts';
-import type { ProviderInfo } from './messages.ts';
+import type { ProviderInfo, Workspace } from './messages.ts';
 import type {
     Delivery,
     MessageRole,
@@ -32,8 +32,11 @@ export interface Provider {
     pair?(): Promise<void>;
     /** Threads that already exist for this project, newest first. */
     listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }>;
-    /** Models new threads can run on, and the one they use by default. Optional. */
-    listModels?(): Promise<ProviderModels>;
+    /**
+     * Models new threads can run on, and the one they use by default. Optional. With
+     * `machine` (a `ProviderMachine.id`): the models of new threads on that machine.
+     */
+    listModels?(machine?: string): Promise<ProviderModels>;
     /**
      * Models an existing thread can switch to, with `defaultModel` the one it runs
      * on now. Only providers that can change a thread's model mid-way have it.
@@ -70,8 +73,14 @@ export interface CreateThreadInput {
     /**
      * A `ProviderMachine.id` the user picked; the provider's default when absent. One that
      * can't be reached fails, so a thread never runs on a machine the user didn't pick.
+     * `AUTO_MACHINE` lets the provider pick, where `ProviderMachines.auto` says it can.
      */
     machine?: string;
+    /**
+     * `worktree` only for a provider whose `info().worktree` is available: start the thread
+     * in a new worktree. The checkout when absent.
+     */
+    workspace?: Workspace;
 }
 
 export interface ProviderModels {
@@ -84,6 +93,8 @@ export interface ProviderMachines {
     machines: ProviderMachine[];
     /** `ProviderMachine.id` new threads use when none is picked. */
     defaultMachine?: string;
+    /** The provider can pick the machine itself (`AUTO_MACHINE`). */
+    auto?: boolean;
 }
 
 export interface CreatedThread {
@@ -91,6 +102,8 @@ export interface CreatedThread {
     url?: string;
     /** The provider started this thread for the pin alone, so resolving the pin may archive it. */
     archivable?: boolean;
+    /** The machine's name, when the thread runs on another one than this. */
+    machine?: string;
 }
 
 export interface SendMessageInput {

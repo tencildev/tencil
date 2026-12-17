@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
     ClientMessage,
+    type CreatedThread,
     dataUrlType,
     type ImageAttachment,
     type Member,
@@ -19,6 +20,7 @@ import {
     type ThreadStep,
     type UpdateStatus,
     type Viewer,
+    type Workspace,
 } from '@tencildev/protocol';
 import type { GlobalContextStore } from './global-context.ts';
 import { type ImageStore, MemoryImageStore } from './image-store.ts';
@@ -214,6 +216,7 @@ export class Bridge {
                     if (message.otherMachines !== undefined) {
                         await providers.setOtherMachines(message.otherMachines);
                     }
+                    if (message.workspace) await providers.setWorkspace(message.workspace);
                     if (message.context !== undefined) await providers.setContext(message.context);
                     if (message.globalContext !== undefined) {
                         const { globalContext } = this.#options;
@@ -225,7 +228,20 @@ export class Bridge {
                     return;
                 }
                 case 'provider.models': {
-                    client.send(await this.#models(message));
+                    if (message.threadId || message.providerThreadId) {
+                        client.send(await this.#models(message));
+                        return;
+                    }
+                    // Not waited for: another machine's models come over T3 Code's MCP, and
+                    // a comment sent meanwhile would wait behind them.
+                    void this.#models(message).then(
+                        answer => client.send(answer),
+                        (error: unknown) =>
+                            client.send({
+                                type: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            }),
+                    );
                     return;
                 }
                 case 'model.select': {
@@ -353,6 +369,7 @@ export class Bridge {
         this.#broadcastThread(thread, true);
 
         try {
+            const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
                 title: thread.title,
                 text: renderPrompt({
@@ -360,11 +377,15 @@ export class Bridge {
                     pageUrl: message.pageUrl,
                     context: message.context,
                     ...imageCounts(message.attachments),
-                    instructions: this.#instructions(),
+                    instructions: this.#instructions(
+                        workspace,
+                        this.#options.providers.machineFor(provider.id),
+                    ),
                 }),
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace,
             });
             this.#update(thread.id, current => ({
                 ...current,
@@ -374,10 +395,11 @@ export class Bridge {
                     threadId: created.providerThreadId,
                     url: created.url,
                     archivable: created.archivable,
+                    ...(created.machine ? { machine: created.machine } : {}),
                 },
             }));
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`Pin "${thread.title}" → ${provider.label}`);
+            this.#options.log?.(`Pin "${thread.title}" → ${provider.label}${onMachine(created)}`);
         } catch (error) {
             this.#update(thread.id, current => ({
                 ...current,
@@ -467,14 +489,24 @@ export class Bridge {
                 pastedImages,
             };
         });
+        const workspace = this.#options.providers.workspaceFor(provider);
         const text =
             drafts.length === 1
                 ? renderPrompt({
                       ...comments[0]!,
                       ...imageCounts(attachments),
-                      instructions: this.#instructions(),
+                      instructions: this.#instructions(
+                          workspace,
+                          this.#options.providers.machineFor(provider.id),
+                      ),
                   })
-                : renderBatchPrompt(comments, this.#instructions());
+                : renderBatchPrompt(
+                      comments,
+                      this.#instructions(
+                          workspace,
+                          this.#options.providers.machineFor(provider.id),
+                      ),
+                  );
         const now = new Date().toISOString();
         // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
         const echo = localMessage(stripContext(text), now);
@@ -497,6 +529,7 @@ export class Bridge {
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace,
             });
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
@@ -508,11 +541,14 @@ export class Bridge {
                         threadId: created.providerThreadId,
                         url: created.url,
                         archivable: created.archivable,
+                        ...(created.machine ? { machine: created.machine } : {}),
                     },
                 }));
             }
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`${drafts.length} queued pins → ${provider.label}`);
+            this.#options.log?.(
+                `${drafts.length} queued pins → ${provider.label}${onMachine(created)}`,
+            );
         } catch (error) {
             // Back in the queue, so nothing is lost and the batch can be sent again.
             for (const { thread } of drafts) {
@@ -565,6 +601,8 @@ export class Bridge {
                 threadId: providerThreadId,
                 url: provider.threadUrl(providerThreadId),
                 archivable: sibling?.provider.archivable,
+                // Runs where its thread runs.
+                ...(sibling?.provider.machine ? { machine: sibling.provider.machine } : {}),
             },
             createdAt: now,
             updatedAt: now,
@@ -774,6 +812,7 @@ export class Bridge {
         }));
 
         try {
+            const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
                 title: thread.title,
                 text: renderPrompt({
@@ -782,11 +821,15 @@ export class Bridge {
                     context,
                     ...imageCounts(attachments),
                     discussion,
-                    instructions: this.#instructions(),
+                    instructions: this.#instructions(
+                        workspace,
+                        this.#options.providers.machineFor(provider.id),
+                    ),
                 }),
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace,
             });
             this.#draftAttachments.delete(thread.id);
             this.#update(thread.id, current => ({
@@ -797,10 +840,13 @@ export class Bridge {
                     threadId: created.providerThreadId,
                     url: created.url,
                     archivable: created.archivable,
+                    ...(created.machine ? { machine: created.machine } : {}),
                 },
             }));
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`Discussion "${thread.title}" → ${provider.label}`);
+            this.#options.log?.(
+                `Discussion "${thread.title}" → ${provider.label}${onMachine(created)}`,
+            );
         } catch (error) {
             this.#update(thread.id, current => ({
                 ...current,
@@ -819,10 +865,12 @@ export class Bridge {
         const providerThreadId = pin ? pin.provider.threadId : message.providerThreadId;
         if (!providerThreadId) {
             if (pin) throw new Error('This pin has no agent thread yet');
+            const machine = this.#options.providers.machineFor(provider.id);
             return {
                 type: 'provider.models',
                 provider: provider.id,
-                ...((await provider.listModels?.()) ?? { models: [] }),
+                ...(machine ? { machine } : {}),
+                ...((await provider.listModels?.(machine)) ?? { models: [] }),
             };
         }
         // Opening a pin asks for these; an agent that's offline just offers no switch.
@@ -1073,6 +1121,7 @@ export class Bridge {
             ruler: providers.ruler,
             screenshot: providers.screenshot,
             otherMachines: providers.otherMachines,
+            workspace: providers.workspace,
             context: providers.context,
             ...(this.#options.globalContext && {
                 globalContext: this.#options.globalContext.get(),
@@ -1080,11 +1129,13 @@ export class Bridge {
         };
     }
 
-    /** What the user's settings say goes with every new pin. */
-    #instructions(): PinInstructions {
+    /** What the user's settings say goes with every new pin, and where a new thread works. */
+    #instructions(workspace: Workspace = 'checkout', machine?: string): PinInstructions {
         return {
             global: this.#options.globalContext?.get(),
             project: this.#options.providers.context,
+            // On another machine the checkout here means nothing: its worktree starts from its own.
+            ...(workspace === 'worktree' && !machine && { checkout: this.#options.project.root }),
         };
     }
 
@@ -1123,6 +1174,11 @@ export class Bridge {
     #broadcast(message: ServerMessage): void {
         for (const client of this.#clients) client.send(message);
     }
+}
+
+/** For the log: where a new thread runs, when that isn't this machine. */
+function onMachine(created: CreatedThread): string {
+    return created.machine ? ` on ${created.machine}` : '';
 }
 
 function watchKey(providerId: string, providerThreadId: string): string {

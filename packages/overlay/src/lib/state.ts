@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
-import type { Anchor, ElementContext } from '@tencildev/protocol';
+import type { Anchor, ElementContext, ProviderInfo, Workspace } from '@tencildev/protocol';
 import { pinBlocked } from './cloud-auth.ts';
-import { send, settings, threads } from './connection.ts';
+import { provider, send, settings, threads } from './connection.ts';
 import type { Point } from './position.ts';
 
 export type Mode = 'idle' | 'picking';
@@ -138,6 +138,29 @@ export function setOtherMachinesAvailable(on: boolean): void {
     const current = settings.value;
     if (!current || !send({ type: 'settings.update', otherMachines: on })) return;
     settings.value = { ...current, otherMachines: on };
+}
+
+export interface WorkspaceChoice {
+    /** Where the next new thread works: the pick, or the checkout while a worktree can't be made. */
+    current: Workspace;
+    worktree: NonNullable<ProviderInfo['worktree']>;
+}
+
+/**
+ * Where new threads of the project's agent work, picked under the comment box and kept per
+ * project. Null for an agent that only works in the checkout: there is nothing to pick.
+ */
+export const workspaceChoice = computed<WorkspaceChoice | null>(() => {
+    const worktree = provider.value?.worktree;
+    if (!worktree) return null;
+    const picked = settings.value?.workspace ?? 'checkout';
+    return { current: worktree.available ? picked : 'checkout', worktree };
+});
+
+export function setWorkspace(workspace: Workspace): void {
+    const current = settings.value;
+    if (!current || !send({ type: 'settings.update', workspace })) return;
+    settings.value = { ...current, workspace };
 }
 
 export function toggleRuler(): void {
