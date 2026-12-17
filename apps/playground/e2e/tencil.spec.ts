@@ -550,6 +550,52 @@ test('comments on a disabled button, which gets no click', async ({ page }) => {
     await expect(overlay(page).locator('.composer .chip')).toContainText('PricingCard');
 });
 
+test('comments on the selected text without picking', async ({ page }) => {
+    const sent: string[] = [];
+    page.on('websocket', socket =>
+        socket.on('framesent', frame => {
+            if (typeof frame.payload === 'string') sent.push(frame.payload);
+        }),
+    );
+    await openPlayground(page);
+    const commenting = overlay(page).locator('.tool-active', { hasText: 'Comment' });
+    // A triple-click selects the paragraph up to the start of the next block.
+    await page.getByText('Acme gives your team').click({ clickCount: 3 });
+    await overlay(page).locator('.toolbar .tool', { hasText: 'Comment' }).click();
+    await expect(overlay(page).locator('.composer textarea')).toBeFocused();
+    await expect(overlay(page).locator('.composer .chip')).toContainText('Hero · p');
+    await expect(commenting).toHaveCount(0);
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('');
+
+    // The selection was used up: the next comment picks.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await expect(commenting).toHaveCount(1);
+    await page.keyboard.press('Escape');
+
+    // The shortcut takes the selection too: the heading's last words, dragged
+    // backwards from the start of the paragraph below it.
+    await page.evaluate(() => {
+        const heading = document.querySelector('.hero h1')?.firstChild;
+        const below = document.querySelector('.hero p')?.firstChild;
+        if (!heading || !below) throw new Error('No hero');
+        window.getSelection()?.setBaseAndExtent(below, 0, heading, 5);
+    });
+    await page.keyboard.press('c');
+    await expect(overlay(page).locator('.composer .chip')).toContainText('Hero · h1');
+    await expect(commenting).toHaveCount(0);
+
+    // The agent gets the selected words with the element.
+    const composer = overlay(page).locator('.composer textarea');
+    await composer.fill('Make this bold');
+    await composer.press('Enter');
+    await expect
+        .poll(() =>
+            sent.map(text => JSON.parse(text)).find(message => message.type === 'thread.create'),
+        )
+        .toMatchObject({ context: { tagName: 'h1', selection: 'your product faster' } });
+});
+
 test('closes the thread once it is resolved', async ({ page }) => {
     await openPlayground(page);
     await overlay(page).locator('.pin .pin-body').first().click();
