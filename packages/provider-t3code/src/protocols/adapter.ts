@@ -42,6 +42,14 @@ export interface ThreadTracker {
     activeTurnId(): string | undefined;
 }
 
+/**
+ * Where a new thread works (V2's `workspaceStrategy`): the project's checkout, or a new
+ * worktree T3 Code makes from `baseRef`, with a branch of its own.
+ */
+export type WorkspaceStrategy =
+    | { type: 'root' }
+    | { type: 'worktree'; baseRef: string; startFromOrigin: false };
+
 export interface StartThreadInput {
     threadId: string;
     projectId: string;
@@ -51,6 +59,7 @@ export interface StartThreadInput {
     modelSelection: ModelSelection;
     runtimeMode: RuntimeMode;
     interactionMode: 'default' | 'plan';
+    workspace: WorkspaceStrategy;
 }
 
 export interface SendInput {
@@ -74,6 +83,8 @@ export interface ProtocolAdapter {
     readonly version: 1 | 2;
     /** A thread can move to another agent (Codex → Claude), not just another model of its own. */
     readonly switchesAgents: boolean;
+    /** A new thread can start in a new worktree. */
+    readonly worktrees: boolean;
     createProject(
         socket: RpcSocket,
         input: { projectId: string; title: string; workspaceRoot: string },

@@ -107,6 +107,13 @@ export const Preferences = z.object({
 });
 export type Preferences = z.infer<typeof Preferences>;
 
+/**
+ * Where a new thread works: the checkout the page is served from, whose edits show on the
+ * page straight away, or a new worktree of its own, so threads never edit the same files.
+ */
+export const Workspace = z.enum(['checkout', 'worktree']);
+export type Workspace = z.infer<typeof Workspace>;
+
 /* ----------------------------- overlay → bridge ----------------------------- */
 
 /** The longest instructions a user can save to go with every pin. */
@@ -230,6 +237,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
         ruler: z.boolean().optional(),
         screenshot: z.boolean().optional(),
         otherMachines: z.boolean().optional(),
+        /** Where new threads of the default provider work: the checkout, or a new worktree. */
+        workspace: Workspace.optional(),
         /** Instructions for every pin of this project; empty clears them. */
         context: z.string().max(CONTEXT_MAX).optional(),
         /** Instructions for every pin of every project (where the host keeps them). */
@@ -260,6 +269,11 @@ export const ProviderInfo = z.object({
     target: z.string().optional(),
     /** The overlay can fix `unauthorized` itself by sending `provider.pair`. */
     canPair: z.boolean().optional(),
+    /**
+     * New threads can start in a new worktree (`ProjectSettings.workspace`). Left out by a
+     * provider that only works in the checkout; `available: false` says why it can't now.
+     */
+    worktree: z.object({ available: z.boolean(), detail: z.string().optional() }).optional(),
 });
 export type ProviderInfo = z.infer<typeof ProviderInfo>;
 
@@ -290,6 +304,11 @@ export const ProjectSettings = z.object({
      * one and leaves the picker out. Older bridges leave it out: treat that as on.
      */
     otherMachines: z.boolean().optional(),
+    /**
+     * Where new threads work, for a provider with `worktree`: the checkout the page is served
+     * from, or a new worktree of their own. Unset (and older bridges) is the checkout.
+     */
+    workspace: Workspace.optional(),
     /** Instructions that go with every pin of this project; empty when there are none. */
     context: z.string(),
     /**

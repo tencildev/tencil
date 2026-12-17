@@ -54,6 +54,14 @@ export const ArrowUpIcon = () => (
     </Icon>
 );
 
+/** The Return key, next to what Enter does. */
+export const EnterIcon = () => (
+    <Icon size={12}>
+        <path d="m9 10-5 5 5 5" />
+        <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+    </Icon>
+);
+
 export const StopIcon = () => (
     <Icon size={12}>
         <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" />
@@ -123,6 +131,22 @@ export const AutoIcon = () => (
     <Icon size={12}>
         <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
         <path d="M7 21h10M12 3v18M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
+    </Icon>
+);
+
+export const FolderIcon = () => (
+    <Icon size={12}>
+        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    </Icon>
+);
+
+/** A folder with a branch on it: a worktree, a checkout on a branch of its own. */
+export const WorktreeIcon = () => (
+    <Icon size={12}>
+        <path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5" />
+        <circle cx="13" cy="12" r="2" />
+        <path d="M18 19c-2.8 0-5-2.2-5-5v8" />
+        <circle cx="20" cy="19" r="2" />
     </Icon>
 );
 
@@ -238,5 +262,12 @@ export const AgentIcon = () => (
 export const ToolIcon = () => (
     <Icon>
         <path d="M14.7 6.3a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.7-7.7a4 4 0 0 0-2-2Z" />
+    </Icon>
+);
+
+export const InfoIcon = () => (
+    <Icon size={14}>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 16v-4M12 8h.01" />
     </Icon>
 );

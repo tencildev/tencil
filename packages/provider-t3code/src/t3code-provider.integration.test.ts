@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -358,6 +359,115 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
     });
 });
 
+/** Makes `dir` a Git repository with one commit, on `branch`. */
+function gitRepo(dir: string, branch = 'main'): void {
+    const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: dir, stdio: 'pipe' }).toString().trim();
+    git('init', '-q', '-b', branch);
+    writeFileSync(join(dir, 'index.html'), '<h1>Hi</h1>\n');
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init');
+}
+
+describe('T3 Code provider, worktrees', () => {
+    it('needs a T3 Code that speaks protocol v2', async () => {
+        const { provider, root } = await setup(1);
+        gitRepo(root);
+        await provider.start();
+        await ready(provider);
+        expect(provider.info().worktree).toEqual({
+            available: false,
+            detail: 'Update T3 Code to start threads in a new worktree.',
+        });
+        // Never quietly works in the checkout instead.
+        await expect(
+            provider.createThread({
+                title: 'x',
+                text: 'x',
+                attachments: [],
+                workspace: 'worktree',
+            }),
+        ).rejects.toThrow('Update T3 Code');
+    });
+
+    it('needs a Git repository with a commit, and sees one made after connecting', async () => {
+        const { provider, root } = await setup(2);
+        await provider.start();
+        await ready(provider);
+        expect(provider.info().worktree).toEqual({
+            available: false,
+            detail: "This project isn't a Git repository.",
+        });
+
+        execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+        await provider.listThreads();
+        await waitFor(() => provider.info().worktree?.detail?.startsWith('Commit something'), {
+            message: 'no commit yet',
+        });
+
+        execFileSync(
+            'git',
+            [
+                '-c',
+                'user.name=Test',
+                '-c',
+                'user.email=test@example.com',
+                'commit',
+                '-q',
+                '--allow-empty',
+                '-m',
+                'init',
+            ],
+            { cwd: root },
+        );
+        await provider.listThreads();
+        await waitFor(() => provider.info().worktree?.available === true, {
+            message: 'worktrees available',
+        });
+    });
+
+    it('starts a thread in a new worktree from the branch the page is served from', async () => {
+        const { provider, root, server } = await setup(2);
+        gitRepo(root, 'feature/pricing');
+        await provider.start();
+        await ready(provider);
+        expect(provider.info().worktree).toEqual({ available: true });
+
+        await provider.createThread({ title: 'a', text: 'a', attachments: [] });
+        await provider.createThread({
+            title: 'b',
+            text: 'b',
+            attachments: [],
+            workspace: 'worktree',
+        });
+        const launches = server.callsOf('orchestration.launchThread');
+        expect(launches.map(launch => launch.workspaceStrategy)).toEqual([
+            { type: 'root' },
+            { type: 'worktree', baseRef: 'feature/pricing', startFromOrigin: false },
+        ]);
+    });
+
+    it('starts from the commit when no branch is checked out', async () => {
+        const { provider, root, server } = await setup(2);
+        gitRepo(root);
+        const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim();
+        execFileSync('git', ['checkout', '-q', '--detach'], { cwd: root });
+        await provider.start();
+        await ready(provider);
+        await provider.createThread({
+            title: 'a',
+            text: 'a',
+            attachments: [],
+            workspace: 'worktree',
+        });
+        expect(server.callsOf('orchestration.launchThread')[0]?.workspaceStrategy).toEqual({
+            type: 'worktree',
+            baseRef: sha,
+            startFromOrigin: false,
+        });
+    });
+});
+
 describe('pairing and recovery', () => {
     it('pairs automatically when no token is stored', async () => {
         let server: FakeT3Server | undefined;
@@ -555,6 +665,8 @@ describe('T3 Code provider, linked machines', () => {
             environmentId: 'env/mac',
             projectId: 'mac-site',
             message: expect.stringContaining("Screenshots can't be sent"),
+            // Said, so a project there that defaults to worktrees doesn't make one.
+            workspaceStrategy: { type: 'root' },
         });
         // Nothing went to this machine's T3 Code.
         expect(server.threads.size).toBe(0);
@@ -587,6 +699,22 @@ describe('T3 Code provider, linked machines', () => {
         expect(server.callsOf('mcp:t3_thread_interrupt')[0]).toMatchObject({
             environmentId: 'env/mac',
             threadId: remote!.id,
+        });
+    });
+
+    it("starts a new worktree from what that machine's checkout has", async () => {
+        const { provider, server } = await linked();
+        await provider.createThread({
+            title: 'Make it blue',
+            text: 'Make the button blue',
+            attachments: [],
+            machine: 'env/mac',
+            workspace: 'worktree',
+        });
+        expect(server.callsOf('mcp:t3_thread_launch')[0]?.workspaceStrategy).toEqual({
+            type: 'worktree',
+            baseRef: 'HEAD',
+            startFromOrigin: false,
         });
     });
 

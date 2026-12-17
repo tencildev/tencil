@@ -54,6 +54,11 @@ apps/
   inside the daemon through the Agent SDK. The SDK carries a ~250 MB binary, so it's
   an optional peer, never bundled: loaded from next to Tencil or installed into
   `~/.config/tencil/claude-code` on first use.
+- **A new thread works in the checkout or a new worktree.** The choice sits under the comment
+  box and is saved per project (`ProjectSettings.workspace`). Only a provider whose
+  `ProviderInfo.worktree` is available gets `worktree` (T3 Code on protocol v2, in a Git
+  repository: `workspaceStrategy: { type: 'worktree', baseRef }` from the page's branch); the
+  overlay hides the choice for the others. A worktree's edits don't show on the page until merged.
 - **T3 Code reaches other machines through its MCP.** Machines T3 Code links to (Labs →
   Linked environments) are only reachable through `/mcp`, so Tencil signs in there too, with a
   pairing code from the local `t3` CLI (`provider-t3code/src/mcp-client.ts`). A thread on another

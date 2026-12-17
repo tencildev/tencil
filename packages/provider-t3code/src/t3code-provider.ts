@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -48,6 +49,7 @@ import type {
     ProtocolAdapter,
     RuntimeMode,
     ThreadTracker,
+    WorkspaceStrategy,
 } from './protocols/adapter.ts';
 import { v1 } from './protocols/v1.ts';
 import { toolImageMessage, v2 } from './protocols/v2.ts';
@@ -297,6 +299,8 @@ export class T3CodeProvider implements Provider {
 
     async listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }> {
         const connection = this.#requireConnection();
+        // Asked for each time the comment box opens: a good moment to look at the repository again.
+        void this.#refreshWorktreeSupport(connection);
         const [shell, drivers, project] = await Promise.all([
             this.#fetchJson<{ threads: WireShellThread[] }>(
                 '/api/orchestration/shell',
@@ -563,8 +567,19 @@ export class T3CodeProvider implements Provider {
                 'T3 Code has no usable provider. Set one up in T3 Code → Settings → Providers.',
             );
         }
+        const workspace: WorkspaceStrategy =
+            input.workspace === 'worktree'
+                ? {
+                      type: 'worktree',
+                      baseRef: await currentRef(this.#options.projectRoot),
+                      // From the branch the page is served from, pushed or not.
+                      startFromOrigin: false,
+                  }
+                : { type: 'root' };
         const threadId = randomUUID();
-        this.#log(`New thread on ${modelId(modelSelection)}`);
+        this.#log(
+            `New thread on ${modelId(modelSelection)}${workspace.type === 'worktree' ? ` in a new worktree from ${workspace.baseRef}` : ''}`,
+        );
         await connection.protocol.startThread(connection.socket, {
             threadId,
             projectId: connection.project.id,
@@ -574,6 +589,7 @@ export class T3CodeProvider implements Provider {
             modelSelection,
             runtimeMode: this.#runtimeMode(),
             interactionMode: this.#options.interactionMode ?? 'default',
+            workspace,
         });
         return { providerThreadId: threadId, url: this.#threadUrl(connection, threadId) };
     }
@@ -672,7 +688,11 @@ export class T3CodeProvider implements Provider {
             const connection = await this.#establish();
             this.#connection = connection;
             this.#retryDelay = this.#timeouts.retryMinMs;
-            this.#setInfo({ state: 'ready', target: connection.project.title });
+            this.#setInfo({
+                state: 'ready',
+                target: connection.project.title,
+                worktree: await this.#worktreeSupport(connection),
+            });
             this.#log(
                 `Connected to T3 Code at ${this.#baseUrl} · project "${connection.project.title}" · protocol v${connection.protocol.version}`,
             );
@@ -928,6 +948,12 @@ export class T3CodeProvider implements Provider {
             message: withoutScreenshotNote(input.text, input.attachments.length),
             runtimeMode: this.#runtimeMode(),
             interactionMode: this.#options.interactionMode ?? 'default',
+            // Always said: a project there can default to worktrees. A worktree starts from
+            // what that machine's checkout has, whatever branch this one is on.
+            workspaceStrategy:
+                input.workspace === 'worktree'
+                    ? { type: 'worktree', baseRef: 'HEAD', startFromOrigin: false }
+                    : { type: 'root' },
         });
         const providerThreadId = remoteId(link.environmentId, launched.threadId);
         return {
@@ -1251,6 +1277,32 @@ export class T3CodeProvider implements Provider {
         return threadDeepLink(connection.environmentId, threadId);
     }
 
+    /** Whether new threads here can start in a new worktree, and why not when they can't. */
+    async #worktreeSupport(connection: Connection): Promise<NonNullable<ProviderInfo['worktree']>> {
+        if (!connection.protocol.worktrees) {
+            return {
+                available: false,
+                detail: 'Update T3 Code to start threads in a new worktree.',
+            };
+        }
+        if (!(await repositoryRoot(this.#options.projectRoot))) {
+            return { available: false, detail: "This project isn't a Git repository." };
+        }
+        if (!(await git(this.#options.projectRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']))) {
+            return {
+                available: false,
+                detail: 'Commit something first: a worktree starts from a commit.',
+            };
+        }
+        return { available: true };
+    }
+
+    /** A repository made or committed to since T3 Code connected changes what the picker offers. */
+    async #refreshWorktreeSupport(connection: Connection): Promise<void> {
+        const worktree = await this.#worktreeSupport(connection);
+        if (this.#connection === connection) this.#setInfo({ ...this.#info, worktree });
+    }
+
     #runtimeMode(): RuntimeMode {
         return this.#options.runtimeMode ?? 'full-access';
     }
@@ -1282,11 +1334,21 @@ export class T3CodeProvider implements Provider {
     }
 
     #setInfo(next: Omit<ProviderInfo, 'id' | 'label'>): void {
-        const info: ProviderInfo = { id: this.id, label: this.label, canPair: true, ...next };
+        // What a reconnect can't change stays, so the composer doesn't lose its choice meanwhile.
+        const worktree = next.worktree ?? this.#info.worktree;
+        const info: ProviderInfo = {
+            id: this.id,
+            label: this.label,
+            canPair: true,
+            ...next,
+            ...(worktree && { worktree }),
+        };
         if (
             info.state === this.#info.state &&
             info.detail === this.#info.detail &&
-            info.target === this.#info.target
+            info.target === this.#info.target &&
+            info.worktree?.available === this.#info.worktree?.available &&
+            info.worktree?.detail === this.#info.worktree?.detail
         ) {
             return;
         }
@@ -1389,6 +1451,29 @@ export async function repositoryRoot(dir: string): Promise<string | undefined> {
         if (await exists(join(current, '.git'))) return current;
         if (dirname(current) === current) return undefined;
     }
+}
+
+/** The branch checked out in `dir`, else its commit: where a new worktree starts from. */
+async function currentRef(dir: string): Promise<string> {
+    // A branch with no commit yet has a name, but nothing a worktree can start from.
+    const commit = await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    const ref =
+        commit && ((await git(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) ?? commit);
+    if (!ref) {
+        throw new Error(
+            "Couldn't read the project's current branch for the new worktree. Pick Current checkout, or commit something first.",
+        );
+    }
+    return ref;
+}
+
+/** A git command's trimmed output; undefined when it fails or prints nothing. */
+function git(cwd: string, args: string[]): Promise<string | undefined> {
+    return new Promise(resolve => {
+        execFile('git', args, { cwd, timeout: 5000 }, (error, stdout) => {
+            resolve(error ? undefined : stdout.trim() || undefined);
+        });
+    });
 }
 
 const exists = (path: string) =>

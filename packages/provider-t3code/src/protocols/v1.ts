@@ -16,6 +16,8 @@ export const v1: ProtocolAdapter = {
     version: 1,
     // A V1 session is bound to the agent it started on.
     switchesAgents: false,
+    // Its bootstrap can prepare a worktree, but no released build is known to accept it here.
+    worktrees: false,
 
     async createProject(socket, input) {
         await socket.request('orchestration.dispatchCommand', {
@@ -29,6 +31,9 @@ export const v1: ProtocolAdapter = {
     },
 
     async startThread(socket, input) {
+        if (input.workspace.type !== 'root') {
+            throw new Error('Update T3 Code to start threads in a new worktree.');
+        }
         const createdAt = now();
         await socket.request('orchestration.dispatchCommand', {
             type: 'thread.turn.start',

@@ -22,6 +22,8 @@ export interface FakeAgentProviderOptions {
     archivable?: boolean;
     /** Leave out `threadModels`, as a provider that can't change a thread's model. */
     fixedModels?: boolean;
+    /** Say new threads can (or now can't) start in a new worktree; left out by default. */
+    worktree?: ProviderInfo['worktree'];
 }
 
 /**
@@ -68,7 +70,8 @@ export class FakeAgentProvider implements Provider {
     }
 
     info(): ProviderInfo {
-        return { id: this.id, label: this.label, state: 'ready' };
+        const { worktree } = this.#options;
+        return { id: this.id, label: this.label, state: 'ready', ...(worktree && { worktree }) };
     }
 
     onInfoChange(): () => void {
