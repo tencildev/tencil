@@ -1,5 +1,16 @@
 # @tencildev/bridge
 
+## 0.12.0
+
+### Minor Changes
+
+- [#89](https://github.com/tencildev/tencil/pull/89) [`9097cfc`](https://github.com/tencildev/tencil/commit/9097cfce46ab7d18a49de4ceb53129535082da77) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Pick where the agent works on a comment, under the comment box: the current checkout, or a new worktree with a branch of its own, so comments sent at the same time never edit the same files. T3 Code only; the project remembers the pick. The project's screenshot setting is now kept across daemon restarts too.
+
+### Patch Changes
+
+- Updated dependencies [[`9097cfc`](https://github.com/tencildev/tencil/commit/9097cfce46ab7d18a49de4ceb53129535082da77)]:
+  - @tencildev/protocol@0.15.0
+
 ## 0.11.0
 
 ### Minor Changes

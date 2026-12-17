@@ -9,6 +9,11 @@ export interface PinInstructions {
     global?: string;
     /** For this project only. */
     project?: string;
+    /**
+     * Not the user's words: the thread works in a new worktree, and this is the checkout the
+     * page is served from, so the agent knows paths in the context are that checkout's.
+     */
+    checkout?: string;
 }
 
 /** A message people left on a pin, for the agent: who said what. */
@@ -150,6 +155,12 @@ function contextLines(pageUrl: string, context: ElementContext): string[] {
  */
 function instructionLines(instructions: PinInstructions = {}): string[] {
     const lines: string[] = [];
+    if (instructions.checkout) {
+        lines.push(
+            '',
+            `You work in a new Git worktree, on a branch of its own. The page is served from the checkout at ${page(instructions.checkout)}, so it won't show your changes until they're merged there. Source paths above that start with that folder point into the checkout: change the same files in your worktree (the same path from the repository root), never in the checkout.`,
+        );
+    }
     const sections = [
         ['The user asks this for every project:', instructions.global],
         ['The user asks this for this project:', instructions.project],

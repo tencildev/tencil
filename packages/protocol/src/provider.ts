@@ -1,5 +1,5 @@
 import type { ImageAttachment } from './context.ts';
-import type { ProviderInfo } from './messages.ts';
+import type { ProviderInfo, Workspace } from './messages.ts';
 import type {
     Delivery,
     MessageRole,
@@ -75,6 +75,11 @@ export interface CreateThreadInput {
      * can't be reached fails, so a thread never runs on a machine the user didn't pick.
      */
     machine?: string;
+    /**
+     * `worktree` only for a provider whose `info().worktree` is available: start the thread
+     * in a new worktree. The checkout when absent.
+     */
+    workspace?: Workspace;
 }
 
 export interface ProviderModels {

@@ -19,6 +19,7 @@ import {
     type ThreadStep,
     type UpdateStatus,
     type Viewer,
+    type Workspace,
 } from '@tencildev/protocol';
 import type { GlobalContextStore } from './global-context.ts';
 import { type ImageStore, MemoryImageStore } from './image-store.ts';
@@ -214,6 +215,7 @@ export class Bridge {
                     if (message.otherMachines !== undefined) {
                         await providers.setOtherMachines(message.otherMachines);
                     }
+                    if (message.workspace) await providers.setWorkspace(message.workspace);
                     if (message.context !== undefined) await providers.setContext(message.context);
                     if (message.globalContext !== undefined) {
                         const { globalContext } = this.#options;
@@ -366,6 +368,7 @@ export class Bridge {
         this.#broadcastThread(thread, true);
 
         try {
+            const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
                 title: thread.title,
                 text: renderPrompt({
@@ -373,11 +376,15 @@ export class Bridge {
                     pageUrl: message.pageUrl,
                     context: message.context,
                     ...imageCounts(message.attachments),
-                    instructions: this.#instructions(),
+                    instructions: this.#instructions(
+                        workspace,
+                        this.#options.providers.machineFor(provider.id),
+                    ),
                 }),
                 attachments: message.attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace,
             });
             this.#update(thread.id, current => ({
                 ...current,
@@ -480,14 +487,24 @@ export class Bridge {
                 pastedImages,
             };
         });
+        const workspace = this.#options.providers.workspaceFor(provider);
         const text =
             drafts.length === 1
                 ? renderPrompt({
                       ...comments[0]!,
                       ...imageCounts(attachments),
-                      instructions: this.#instructions(),
+                      instructions: this.#instructions(
+                          workspace,
+                          this.#options.providers.machineFor(provider.id),
+                      ),
                   })
-                : renderBatchPrompt(comments, this.#instructions());
+                : renderBatchPrompt(
+                      comments,
+                      this.#instructions(
+                          workspace,
+                          this.#options.providers.machineFor(provider.id),
+                      ),
+                  );
         const now = new Date().toISOString();
         // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
         const echo = localMessage(stripContext(text), now);
@@ -510,6 +527,7 @@ export class Bridge {
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace,
             });
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
@@ -787,6 +805,7 @@ export class Bridge {
         }));
 
         try {
+            const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
                 title: thread.title,
                 text: renderPrompt({
@@ -795,11 +814,15 @@ export class Bridge {
                     context,
                     ...imageCounts(attachments),
                     discussion,
-                    instructions: this.#instructions(),
+                    instructions: this.#instructions(
+                        workspace,
+                        this.#options.providers.machineFor(provider.id),
+                    ),
                 }),
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
                 machine: this.#options.providers.machineFor(provider.id),
+                workspace,
             });
             this.#draftAttachments.delete(thread.id);
             this.#update(thread.id, current => ({
@@ -1088,6 +1111,7 @@ export class Bridge {
             ruler: providers.ruler,
             screenshot: providers.screenshot,
             otherMachines: providers.otherMachines,
+            workspace: providers.workspace,
             context: providers.context,
             ...(this.#options.globalContext && {
                 globalContext: this.#options.globalContext.get(),
@@ -1095,11 +1119,13 @@ export class Bridge {
         };
     }
 
-    /** What the user's settings say goes with every new pin. */
-    #instructions(): PinInstructions {
+    /** What the user's settings say goes with every new pin, and where a new thread works. */
+    #instructions(workspace: Workspace = 'checkout', machine?: string): PinInstructions {
         return {
             global: this.#options.globalContext?.get(),
             project: this.#options.providers.context,
+            // On another machine the checkout here means nothing: its worktree starts from its own.
+            ...(workspace === 'worktree' && !machine && { checkout: this.#options.project.root }),
         };
     }
 
