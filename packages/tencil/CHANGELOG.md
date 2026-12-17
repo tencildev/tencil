@@ -1,5 +1,17 @@
 # tencil
 
+## 0.22.0
+
+### Minor Changes
+
+- [#89](https://github.com/tencildev/tencil/pull/89) [`9097cfc`](https://github.com/tencildev/tencil/commit/9097cfce46ab7d18a49de4ceb53129535082da77) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Pick where the agent works on a comment, under the comment box: the current checkout, or a new worktree with a branch of its own, so comments sent at the same time never edit the same files. T3 Code only; the project remembers the pick. The project's screenshot setting is now kept across daemon restarts too.
+
+### Patch Changes
+
+- [#87](https://github.com/tencildev/tencil/pull/87) [`47f9e66`](https://github.com/tencildev/tencil/commit/47f9e669c1cfb98418ce0b451773617df2bb6d12) Thanks [@Willem-Jaap](https://github.com/Willem-Jaap)! - Overlay: Enter in the empty reply box answers "Hand this to Tencil?" with Yes, and the Yes button shows the Enter key.
+
+- [#88](https://github.com/tencildev/tencil/pull/88) [`1299281`](https://github.com/tencildev/tencil/commit/1299281fcf4ddbf17b8a6df8ccd02963c7c387ec) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Tencil Cloud: a pin that was pushed can say why it is not live yet, such as a host that never tells GitHub about its deploys.
+
 ## 0.21.0
 
 ### Minor Changes
