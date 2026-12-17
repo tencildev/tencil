@@ -894,8 +894,9 @@ describe('T3 Code provider, linked machines', () => {
                 },
             ],
         });
-        // This machine's id is this machine's list.
+        // This machine's id is this machine's list, and so is Auto's: it may pick this one.
         expect((await provider.listModels('env-test')).defaultModel).toBeDefined();
+        expect((await provider.listModels(AUTO_MACHINE)).defaultModel).toBeDefined();
 
         const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
         await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });

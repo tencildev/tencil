@@ -421,8 +421,9 @@ export class T3CodeProvider implements Provider {
 
     async listModels(machine?: string): Promise<ProviderModels> {
         const connection = this.#requireConnection();
-        // A linked machine says which models it has, not which one it would pick.
-        if (machine && machine !== connection.environmentId) {
+        // A linked machine says which models it has, not which one it would pick. Auto
+        // balance may pick this machine, so it offers this one's.
+        if (machine && machine !== AUTO_MACHINE && machine !== connection.environmentId) {
             try {
                 return { models: (await this.#readRemoteModels(machine)) ?? [] };
             } catch (error) {

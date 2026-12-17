@@ -782,7 +782,7 @@ interface MachineChoices {
 
 const AUTO_CHOICE: ProviderMachine = { id: AUTO_MACHINE, label: 'Auto balance', reachable: true };
 const AUTO_DETAIL =
-    "Picks the machine as T3 Code's Auto balance does, with your machine weights, leaving out machines where an agent is already working in this repository. Elsewhere it runs with that machine's default model and without screenshots.";
+    "Picks the machine as T3 Code's Auto balance does, with your machine weights, leaving out machines where an agent is already working in this repository. Elsewhere it runs the picked model if that machine has it, else its default, and without screenshots.";
 
 /**
  * Offered when there's more than one machine, or when a machine is still picked
