@@ -3,6 +3,7 @@ import {
     type ModelSources,
     modelOptions,
     pickedSelection,
+    remoteModelOptions,
     resolveModelSelection,
     type WireServerProvider,
 } from './model-selection.ts';
@@ -167,5 +168,35 @@ describe('pickedSelection', () => {
         expect(pickedSelection([codex, cursor], 'cursor/auto')).toBeUndefined();
         expect(pickedSelection([codex], 'gpt-6-astra')).toBeUndefined();
         expect(pickedSelection([codex], undefined)).toBeUndefined();
+    });
+});
+
+describe('remoteModelOptions', () => {
+    const agent = (providerInstanceId: string, constraints?: string[]) => ({
+        providerInstanceId,
+        driverKind: 'codex',
+        displayName: providerInstanceId,
+        models: [{ id: 'gpt-6-astra', label: 'GPT-6 Astra' }],
+        ...(constraints ? { constraints } : {}),
+    });
+
+    it('lists only agents with no constraints, the ones T3 Code says can run a task', () => {
+        const models = remoteModelOptions([
+            agent('ready', []),
+            agent('older'),
+            agent('disabled', ['Provider instance is disabled.']),
+            agent('missing', ['Provider executable is not installed.']),
+            agent('failing', ['Codex CLI exited with code 1.']),
+            agent('signed-out', ['Provider is not authenticated.']),
+            agent('no-driver', ['Provider driver is unavailable.']),
+            agent('v1', ['No V2 provider adapter is registered.']),
+        ]);
+        expect(models.map(model => model.id)).toEqual(['ready/gpt-6-astra', 'older/gpt-6-astra']);
+        expect(models[0]).toEqual({
+            id: 'ready/gpt-6-astra',
+            label: 'GPT-6 Astra',
+            group: 'ready',
+            agent: 'codex',
+        });
     });
 });

@@ -86,7 +86,13 @@ export class FakeAgentProvider implements Provider {
         };
     }
 
-    async listModels(): Promise<ProviderModels> {
+    /** `<id>/fast` here; on another machine its one model is `<id>/on-<machine>`. */
+    async listModels(machine?: string): Promise<ProviderModels> {
+        if (machine) {
+            return {
+                models: [{ id: `${this.id}/on-${machine}`, label: machine, group: this.label }],
+            };
+        }
         return {
             models: [{ id: `${this.id}/fast`, label: 'Fast', group: this.label }],
             defaultModel: `${this.id}/fast`,

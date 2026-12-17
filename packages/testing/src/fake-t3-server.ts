@@ -68,6 +68,22 @@ export interface FakeLinkedMachine {
     label: string;
     status?: 'reachable' | 'unreachable' | 'expired';
     projects: FakeProject[];
+    /**
+     * Its agents, as `orchestrator_capabilities` lists them. Left out, T3 Code refuses
+     * the call as one from before the tool took `environmentId`.
+     */
+    agents?: FakeLinkedAgent[];
+    /** Set: `orchestrator_capabilities` fails with it, as when the machine can't answer now. */
+    agentsError?: string;
+}
+
+/** An agent on a linked machine, as `orchestrator_capabilities` lists it. */
+export interface FakeLinkedAgent {
+    providerInstanceId: string;
+    driverKind: string;
+    displayName: string;
+    models: Array<{ id: string; label?: string }>;
+    constraints: string[];
 }
 
 /** A thread on a linked machine, as `/mcp`'s `t3_thread_read` shows it. */
@@ -78,6 +94,8 @@ export interface FakeRemoteThread {
     title: string;
     items: Array<{ itemId: string; type: string; text: string; status: string }>;
     activeRunId: string | null;
+    /** What `t3_thread_launch` was asked to run it on, if anything. */
+    modelSelection?: { instanceId: string; model: string };
 }
 
 export interface FakeProvider {
@@ -139,6 +157,9 @@ const PNG_1PX = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
     'base64',
 );
+
+/** A `/mcp` tool this T3 Code doesn't have. */
+class UnknownToolError extends Error {}
 
 export class FakeT3Server {
     readonly environmentId = 'env-test';
@@ -396,21 +417,34 @@ export class FakeT3Server {
         }
         const { name, arguments: args } = message.params ?? { name: '', arguments: {} };
         this.calls.push({ tag: `mcp:${name}`, payload: args });
-        let result: Record<string, unknown>;
+        let answer: Record<string, unknown>;
         try {
-            result = {
-                isError: false,
-                structuredContent: this.#mcpTool(name, args),
-                content: [],
+            answer = {
+                result: {
+                    isError: false,
+                    structuredContent: this.#mcpTool(name, args),
+                    content: [],
+                },
             };
         } catch (error) {
-            const [code, text] = (error as Error).message.split(': ', 2);
-            result = {
-                isError: true,
-                content: [{ type: 'text', text: JSON.stringify({ code, message: text }) }],
-            };
+            const { message: failure } = error as Error;
+            const colon = failure.indexOf(': ');
+            const code = failure.slice(0, colon);
+            const text = failure.slice(colon + 2);
+            // Like T3 Code's MCP server: an unknown tool is a JSON-RPC error, not a tool failure.
+            answer =
+                error instanceof UnknownToolError
+                    ? { error: { code: -32602, message: failure } }
+                    : {
+                          result: {
+                              isError: true,
+                              content: [
+                                  { type: 'text', text: JSON.stringify({ code, message: text }) },
+                              ],
+                          },
+                      };
         }
-        const reply = JSON.stringify({ jsonrpc: '2.0', id: message.id, result });
+        const reply = JSON.stringify({ jsonrpc: '2.0', id: message.id, ...answer });
         await this.holdMcpReply?.(name);
         // T3 Code answers a call still running when first flushed as SSE; reads take that path.
         if (name === 't3_thread_read') {
@@ -451,6 +485,16 @@ export class FakeT3Server {
                 };
             case 't3_project_list':
                 return { projects: machine(args.environmentId).projects, nextCursor: null };
+            case 'orchestrator_capabilities': {
+                const { agents, agentsError } = machine(args.environmentId);
+                if (agentsError) throw new Error(agentsError);
+                if (!agents) {
+                    throw new Error(
+                        `invalid_request: Invalid parameters for tool '${name}': Unknown argument "environmentId". Accepted arguments: search.`,
+                    );
+                }
+                return { providers: agents };
+            }
             case 't3_thread_launch': {
                 const target = machine(args.environmentId);
                 if (!target.projects.some(p => p.id === args.projectId)) {
@@ -463,6 +507,12 @@ export class FakeT3Server {
                     title: String(args.title),
                     items: [],
                     activeRunId: null,
+                    ...(args.modelSelection
+                        ? {
+                              modelSelection:
+                                  args.modelSelection as FakeRemoteThread['modelSelection'],
+                          }
+                        : {}),
                 };
                 this.remoteThreads.set(remote.id, remote);
                 this.#runRemote(remote, String(args.message ?? ''));
@@ -519,7 +569,7 @@ export class FakeT3Server {
                 };
             }
             default:
-                throw new Error(`invalid_request: Unknown tool ${name}.`);
+                throw new UnknownToolError(`Tool '${name}' not found`);
         }
     }
 

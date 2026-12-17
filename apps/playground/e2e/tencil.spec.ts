@@ -684,9 +684,13 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await expect(composer.getByRole('option', { name: /VPS/ })).toBeDisabled();
     await composer.getByRole('option', { name: 'MacBook Pro' }).click();
     await expect(machine).toHaveText('MacBook Pro');
-    // That machine runs its own default model, so the model picker steps aside.
-    await expect(composer.locator('.model-toggle')).toHaveCount(0);
-    await expect(composer.locator('.hint')).toContainText('on MacBook Pro');
+    // That machine's own models; nothing is picked, so its default runs.
+    const model = composer.locator('.model-toggle');
+    await expect(model).toHaveText('Default model');
+    await model.click();
+    await composer.getByRole('option', { name: 'Claude on the Mac' }).click();
+    await expect(model).toHaveText('Claude on the Mac');
+    await expect(composer.locator('.hint')).toHaveCount(0);
 
     const input = composer.locator('textarea');
     await input.fill('Make the heading bolder');
@@ -703,7 +707,10 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await machine.click();
     await composer.getByRole('option', { name: /^Studio/ }).click();
     await expect(machine).toHaveText('Studio');
-    await expect(composer.locator('.model-toggle')).toBeVisible();
+    // The Mac's pick isn't a model here, so this machine's default runs.
+    await expect(composer.locator('.model-toggle')).toHaveText('GPT Test');
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: /^Default/ }).click();
 });
 
 test('turns other machines off in settings', async ({ page }) => {
