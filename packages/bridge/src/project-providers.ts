@@ -1,4 +1,4 @@
-import type { Provider, ProviderOption } from '@tencildev/protocol';
+import type { Provider, ProviderOption, Workspace } from '@tencildev/protocol';
 
 /** What a project picked in the overlay's settings. */
 export interface SavedProjectSettings {
@@ -16,6 +16,8 @@ export interface SavedProjectSettings {
     screenshot?: boolean;
     /** Offer other machines for new threads; on when unset. */
     otherMachines?: boolean;
+    /** Where new threads work, for providers that can start one in a worktree; the checkout when unset. */
+    workspace?: Workspace;
     /** Instructions that go with every pin of this project. */
     context?: string;
 }
@@ -63,6 +65,7 @@ export class ProjectProviders {
     #screenshot = false;
     /** On unless the project turns it off. */
     #otherMachines = true;
+    #workspace: Workspace = 'checkout';
     #context = '';
 
     constructor(options: ProjectProvidersOptions) {
@@ -98,6 +101,7 @@ export class ProjectProviders {
             this.#ruler = saved.ruler ?? true;
             this.#screenshot = saved.screenshot ?? false;
             this.#otherMachines = saved.otherMachines ?? true;
+            this.#workspace = saved.workspace ?? 'checkout';
             this.#context = saved.context ?? '';
         }
     }
@@ -212,6 +216,28 @@ export class ProjectProviders {
         for (const listener of this.#settingsListeners) listener();
     }
 
+    /**
+     * Where new threads work, as picked. Only a provider whose `info().worktree` is
+     * available gets `worktree`; see `workspaceFor`.
+     */
+    get workspace(): Workspace {
+        return this.#workspace;
+    }
+
+    /** Where a provider's new thread works: the pick, unless the provider can't do it now. */
+    workspaceFor(provider: Provider): Workspace {
+        return this.#workspace === 'worktree' && provider.info().worktree?.available
+            ? 'worktree'
+            : 'checkout';
+    }
+
+    async setWorkspace(workspace: Workspace): Promise<void> {
+        if (workspace === this.#workspace) return;
+        this.#workspace = workspace;
+        await this.#save();
+        for (const listener of this.#settingsListeners) listener();
+    }
+
     /** The project's instructions for every pin, empty when there are none. */
     get context(): string {
         return this.#context;
@@ -224,7 +250,7 @@ export class ProjectProviders {
         for (const listener of this.#settingsListeners) listener();
     }
 
-    /** Fires when a picked model or machine, batching, the ruler, the screenshot, other machines or the context changes. */
+    /** Fires when a picked model, machine or workspace, batching, the ruler, the screenshot, other machines or the context changes. */
     onSettingsChange(listener: () => void): () => void {
         this.#settingsListeners.add(listener);
         return () => this.#settingsListeners.delete(listener);
@@ -249,6 +275,7 @@ export class ProjectProviders {
             ruler: this.#ruler,
             screenshot: this.#screenshot,
             otherMachines: this.#otherMachines,
+            workspace: this.#workspace,
             ...(this.#context ? { context: this.#context } : {}),
         });
     }

@@ -1,5 +1,5 @@
-import type { ServerMessage } from '@tencildev/protocol';
-import { FakeAgentProvider } from '@tencildev/testing';
+import { AUTO_MACHINE, type ServerMessage } from '@tencildev/protocol';
+import { FakeAgentProvider, type FakeAgentProviderOptions } from '@tencildev/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Bridge, type BridgeClient } from './bridge.ts';
 import { type GlobalContextStore, MemoryGlobalContext } from './global-context.ts';
@@ -24,7 +24,10 @@ const pin = (id: string) => ({
     },
 });
 
-function setup(globalContext?: GlobalContextStore) {
+function setup(
+    globalContext?: GlobalContextStore,
+    worktrees: Record<string, FakeAgentProviderOptions['worktree']> = {},
+) {
     const fakes = new Map<string, FakeAgentProvider>();
     const providers = new ProjectProviders({
         choices: [
@@ -33,7 +36,11 @@ function setup(globalContext?: GlobalContextStore) {
         ],
         fallback: 't3code',
         create: id => {
-            const fake = new FakeAgentProvider({ id, label: LABELS[id] });
+            const fake = new FakeAgentProvider({
+                id,
+                label: LABELS[id],
+                worktree: worktrees[id],
+            });
             fakes.set(id, fake);
             return fake;
         },
@@ -108,12 +115,14 @@ describe('project settings', () => {
     it("starts new threads on the model picked for the project's provider", async () => {
         const { bridge, client, received, fakes } = setup();
         await bridge.handle(client, { type: 'provider.models' });
-        expect(received.at(-1)).toEqual({
-            type: 'provider.models',
-            provider: 't3code',
-            models: [{ id: 't3code/fast', label: 'Fast', group: 'T3 Code' }],
-            defaultModel: 't3code/fast',
-        });
+        await vi.waitFor(() =>
+            expect(received.at(-1)).toEqual({
+                type: 'provider.models',
+                provider: 't3code',
+                models: [{ id: 't3code/fast', label: 'Fast', group: 'T3 Code' }],
+                defaultModel: 't3code/fast',
+            }),
+        );
 
         await bridge.handle(client, { type: 'model.select', model: 't3code/fast' });
         expect(received.at(-1)).toEqual({
@@ -155,6 +164,16 @@ describe('project settings', () => {
         });
         await bridge.handle(client, pin('a'));
         expect(fakes.get('t3code')?.created.at(-1)?.machine).toBe('env-mac');
+        // New threads there offer that machine's models, marked as its.
+        await bridge.handle(client, { type: 'provider.models' });
+        await vi.waitFor(() =>
+            expect(received.at(-1)).toEqual({
+                type: 'provider.models',
+                provider: 't3code',
+                machine: 'env-mac',
+                models: [{ id: 't3code/on-env-mac', label: 'env-mac', group: 'T3 Code' }],
+            }),
+        );
 
         await bridge.handle(client, { type: 'settings.update', provider: 'claude-code' });
         await bridge.handle(client, pin('b'));
@@ -164,6 +183,59 @@ describe('project settings', () => {
         await bridge.handle(client, { type: 'machine.select', machine: null });
         await bridge.handle(client, pin('c'));
         expect(fakes.get('t3code')?.created.at(-1)?.machine).toBeUndefined();
+    });
+
+    it('starts new threads in a new worktree once the project picks one', async () => {
+        const { bridge, client, received, fakes } = setup(undefined, {
+            t3code: { available: true },
+        });
+        await bridge.handle(client, pin('a'));
+        expect(fakes.get('t3code')?.created.at(-1)?.workspace).toBe('checkout');
+
+        await bridge.handle(client, { type: 'settings.update', workspace: 'worktree' });
+        expect(received.at(-1)).toEqual({
+            type: 'settings',
+            settings: expect.objectContaining({ provider: 't3code', workspace: 'worktree' }),
+        });
+        await bridge.handle(client, pin('b'));
+        expect(fakes.get('t3code')?.created.at(-1)?.workspace).toBe('worktree');
+        // Paths in the context are the checkout's: the agent hears where it really works.
+        expect(fakes.get('t3code')?.created.at(-1)?.text).toContain(
+            'You work in a new Git worktree, on a branch of its own. The page is served from the checkout at /x,',
+        );
+        expect(fakes.get('t3code')?.created[0]?.text).not.toContain('worktree');
+
+        // On another machine the checkout here means nothing to the agent.
+        await bridge.handle(client, { type: 'machine.select', machine: 'env-mac' });
+        await bridge.handle(client, pin('remote'));
+        expect(fakes.get('t3code')?.created.at(-1)).toMatchObject({ workspace: 'worktree' });
+        expect(fakes.get('t3code')?.created.at(-1)?.text).not.toContain('/x');
+        await bridge.handle(client, { type: 'machine.select', machine: null });
+
+        // A batch is a new thread too.
+        await bridge.handle(client, { ...pin('c'), draft: true });
+        await bridge.handle(client, {
+            type: 'drafts.send',
+            drafts: [{ threadId: 'c', number: 1 }],
+        });
+        expect(fakes.get('t3code')?.created.at(-1)?.workspace).toBe('worktree');
+
+        // Continuing a thread keeps the folder it works in.
+        await bridge.handle(client, { ...pin('d'), providerThreadId: 't3code-1' });
+        expect(fakes.get('t3code')?.created).toHaveLength(4);
+    });
+
+    it('keeps new threads in the checkout for a provider that has no worktrees', async () => {
+        const { bridge, client, fakes } = setup(undefined, {
+            t3code: { available: false, detail: 'Update T3 Code' },
+        });
+        await bridge.handle(client, { type: 'settings.update', workspace: 'worktree' });
+        await bridge.handle(client, pin('a'));
+        expect(fakes.get('t3code')?.created.at(-1)?.workspace).toBe('checkout');
+
+        await bridge.handle(client, { type: 'settings.update', provider: 'claude-code' });
+        await bridge.handle(client, pin('b'));
+        expect(fakes.get('claude-code')?.created.at(-1)?.workspace).toBe('checkout');
     });
 
     it('keeps new threads on this machine while other machines are off', async () => {
@@ -237,6 +309,23 @@ describe('project settings', () => {
                 message: 'T3 Code is not connected yet',
             }),
         );
+    });
+
+    it('lets the provider pick the machine, and keeps where the pin runs', async () => {
+        const { bridge, client, store, fakes } = setup();
+        await bridge.handle(client, { type: 'machine.select', machine: AUTO_MACHINE });
+        await bridge.handle(client, pin('a'));
+        expect(fakes.get('t3code')?.created.at(-1)?.machine).toBe(AUTO_MACHINE);
+        // Here: nothing to say.
+        expect(store.get('a')?.provider.machine).toBeUndefined();
+
+        fakes.get('t3code')!.machine = 'MacBook';
+        await bridge.handle(client, pin('b'));
+        expect(store.get('b')?.provider).toMatchObject({ id: 't3code', machine: 'MacBook' });
+        // A pin added to that thread runs there too.
+        const threadId = store.get('b')!.provider.threadId!;
+        await bridge.handle(client, { ...pin('c'), providerThreadId: threadId });
+        expect(store.get('c')?.provider).toMatchObject({ threadId, machine: 'MacBook' });
     });
 
     it('turns batching on and off for the project', async () => {

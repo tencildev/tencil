@@ -27,9 +27,9 @@ export interface FakeT3Options {
     screenshot?: (text: string) => boolean;
     /**
      * V2 only: tool calls each turn makes before it replies, as turn items
-     * (`command_execution`, `file_change`…) that run for `durationMs`.
+     * (`command_execution`, `file_change`…) that run for `durationMs`. A function picks them per prompt.
      */
-    tools?: FakeToolCall[];
+    tools?: FakeToolCall[] | ((text: string) => FakeToolCall[]);
     /** Agents in `server.getConfig`; one Codex instance by default. */
     providers?: FakeProvider[];
     /** Server settings in `server.getConfig`, e.g. `defaultModelSelection`. */
@@ -40,6 +40,8 @@ export interface FakeT3Options {
     linkedMachines?: FakeLinkedMachine[];
     /** Machine name in `/.well-known/t3/environment`. */
     label?: string;
+    /** This machine's load in `t3_environment_read`; left out by default. */
+    load?: FakeMachineLoad;
     /** A pairing code that always works, for a stand-in `t3` CLI to print. */
     pairingCode?: string;
     port?: number;
@@ -68,6 +70,32 @@ export interface FakeLinkedMachine {
     label: string;
     status?: 'reachable' | 'unreachable' | 'expired';
     projects: FakeProject[];
+    /** Its load in `t3_environment_read`; left out, as an older T3 Code does. */
+    load?: FakeMachineLoad;
+    /**
+     * Its agents, as `orchestrator_capabilities` lists them. Left out, T3 Code refuses
+     * the call as one from before the tool took `environmentId`.
+     */
+    agents?: FakeLinkedAgent[];
+    /** Set: `orchestrator_capabilities` fails with it, as when the machine can't answer now. */
+    agentsError?: string;
+}
+
+/** A machine's CPU and memory, as `/mcp`'s `t3_environment_read` reports them. */
+export interface FakeMachineLoad {
+    cpuCount: number;
+    cpuUsedPercent: number;
+    memoryAvailableGb: number;
+    memoryTotalGb: number;
+}
+
+/** An agent on a linked machine, as `orchestrator_capabilities` lists it. */
+export interface FakeLinkedAgent {
+    providerInstanceId: string;
+    driverKind: string;
+    displayName: string;
+    models: Array<{ id: string; label?: string }>;
+    constraints: string[];
 }
 
 /** A thread on a linked machine, as `/mcp`'s `t3_thread_read` shows it. */
@@ -78,6 +106,8 @@ export interface FakeRemoteThread {
     title: string;
     items: Array<{ itemId: string; type: string; text: string; status: string }>;
     activeRunId: string | null;
+    /** What `t3_thread_launch` was asked to run it on, if anything. */
+    modelSelection?: { instanceId: string; model: string };
 }
 
 export interface FakeProvider {
@@ -123,6 +153,8 @@ export interface FakeThread {
     /** V2 tool calls (`dynamic_tool` turn items), with their full output. */
     toolItems?: Array<Record<string, unknown> & { id: string; output: unknown }>;
     sessionStatus: 'idle' | 'running' | 'ready' | 'interrupted' | 'error';
+    /** The worktree it runs in; null (the default) in the project's own checkout. */
+    worktreePath?: string | null;
 }
 
 interface RecordedCall {
@@ -140,6 +172,9 @@ const PNG_1PX = Buffer.from(
     'base64',
 );
 
+/** A `/mcp` tool this T3 Code doesn't have. */
+class UnknownToolError extends Error {}
+
 export class FakeT3Server {
     readonly environmentId = 'env-test';
     readonly calls: RecordedCall[] = [];
@@ -148,6 +183,8 @@ export class FakeT3Server {
     /** Threads started on linked machines, by thread id. */
     readonly remoteThreads = new Map<string, FakeRemoteThread>();
     linkedMachines: FakeLinkedMachine[];
+    /** This machine's load in `t3_environment_read`. */
+    load: FakeMachineLoad | undefined;
     providers: FakeProvider[];
     settings: Record<string, unknown>;
     stall: boolean;
@@ -181,6 +218,7 @@ export class FakeT3Server {
         this.stall = options.stall ?? false;
         this.projects = options.projects ?? [];
         this.linkedMachines = options.linkedMachines ?? [];
+        this.load = options.load;
         this.providers = options.providers ?? [CODEX_PROVIDER];
         this.settings = options.settings ?? { defaultModelSelection: null };
         this.#http = createServer((request, response) => void this.#route(request, response));
@@ -396,21 +434,34 @@ export class FakeT3Server {
         }
         const { name, arguments: args } = message.params ?? { name: '', arguments: {} };
         this.calls.push({ tag: `mcp:${name}`, payload: args });
-        let result: Record<string, unknown>;
+        let answer: Record<string, unknown>;
         try {
-            result = {
-                isError: false,
-                structuredContent: this.#mcpTool(name, args),
-                content: [],
+            answer = {
+                result: {
+                    isError: false,
+                    structuredContent: this.#mcpTool(name, args),
+                    content: [],
+                },
             };
         } catch (error) {
-            const [code, text] = (error as Error).message.split(': ', 2);
-            result = {
-                isError: true,
-                content: [{ type: 'text', text: JSON.stringify({ code, message: text }) }],
-            };
+            const { message: failure } = error as Error;
+            const colon = failure.indexOf(': ');
+            const code = failure.slice(0, colon);
+            const text = failure.slice(colon + 2);
+            // Like T3 Code's MCP server: an unknown tool is a JSON-RPC error, not a tool failure.
+            answer =
+                error instanceof UnknownToolError
+                    ? { error: { code: -32602, message: failure } }
+                    : {
+                          result: {
+                              isError: true,
+                              content: [
+                                  { type: 'text', text: JSON.stringify({ code, message: text }) },
+                              ],
+                          },
+                      };
         }
-        const reply = JSON.stringify({ jsonrpc: '2.0', id: message.id, result });
+        const reply = JSON.stringify({ jsonrpc: '2.0', id: message.id, ...answer });
         await this.holdMcpReply?.(name);
         // T3 Code answers a call still running when first flushed as SSE; reads take that path.
         if (name === 't3_thread_read') {
@@ -449,8 +500,52 @@ export class FakeT3Server {
                         lastError: null,
                     })),
                 };
+            case 't3_environment_read': {
+                // Without an id, or with its own, it's this machine.
+                if (args.environmentId === undefined || args.environmentId === this.environmentId) {
+                    return {
+                        environmentId: this.environmentId,
+                        label: this.#options.label ?? 'This machine',
+                        ...(this.load ? { machine: this.load } : {}),
+                    };
+                }
+                const target = machine(args.environmentId);
+                return {
+                    environmentId: target.environmentId,
+                    label: target.label,
+                    ...(target.load ? { machine: target.load } : {}),
+                };
+            }
+            case 't3_thread_list': {
+                const target = machine(args.environmentId);
+                const statuses = Array.isArray(args.statuses) ? args.statuses : undefined;
+                const threads = [...this.remoteThreads.values()]
+                    .filter(
+                        remote =>
+                            remote.environmentId === target.environmentId &&
+                            (args.projectId === undefined || remote.projectId === args.projectId),
+                    )
+                    .map(remote => ({
+                        threadId: remote.id,
+                        projectId: remote.projectId,
+                        title: remote.title,
+                        status: remote.activeRunId ? 'running' : 'completed',
+                    }))
+                    .filter(remote => !statuses || statuses.includes(remote.status));
+                return { projectId: args.projectId ?? null, threads, nextCursor: null };
+            }
             case 't3_project_list':
                 return { projects: machine(args.environmentId).projects, nextCursor: null };
+            case 'orchestrator_capabilities': {
+                const { agents, agentsError } = machine(args.environmentId);
+                if (agentsError) throw new Error(agentsError);
+                if (!agents) {
+                    throw new Error(
+                        `invalid_request: Invalid parameters for tool '${name}': Unknown argument "environmentId". Accepted arguments: search.`,
+                    );
+                }
+                return { providers: agents };
+            }
             case 't3_thread_launch': {
                 const target = machine(args.environmentId);
                 if (!target.projects.some(p => p.id === args.projectId)) {
@@ -463,6 +558,12 @@ export class FakeT3Server {
                     title: String(args.title),
                     items: [],
                     activeRunId: null,
+                    ...(args.modelSelection
+                        ? {
+                              modelSelection:
+                                  args.modelSelection as FakeRemoteThread['modelSelection'],
+                          }
+                        : {}),
                 };
                 this.remoteThreads.set(remote.id, remote);
                 this.#runRemote(remote, String(args.message ?? ''));
@@ -519,7 +620,7 @@ export class FakeT3Server {
                 };
             }
             default:
-                throw new Error(`invalid_request: Unknown tool ${name}.`);
+                throw new UnknownToolError(`Tool '${name}' not found`);
         }
     }
 
@@ -758,7 +859,13 @@ export class FakeT3Server {
         };
         thread.messages.push(assistant);
         let index = 0;
-        const tools = this.#options.protocol === 2 ? (this.#options.tools ?? []) : [];
+        const option = this.#options.tools ?? [];
+        const tools =
+            this.#options.protocol !== 2
+                ? []
+                : typeof option === 'function'
+                  ? option(text)
+                  : option;
         let tool = 0;
         const runTool = () => {
             if (this.#cancelled.has(runId)) return;
@@ -982,6 +1089,7 @@ export class FakeT3Server {
             projectId: thread.projectId,
             title: thread.title,
             branch: thread.branch,
+            worktreePath: thread.worktreePath ?? null,
             createdAt: thread.createdAt,
             updatedAt: thread.updatedAt,
             archivedAt: null,

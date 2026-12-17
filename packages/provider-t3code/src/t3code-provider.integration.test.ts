@@ -1,7 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ProviderMessage, ThreadSink, ThreadStatus } from '@tencildev/protocol';
+import {
+    AUTO_MACHINE,
+    type ProviderMessage,
+    type ThreadSink,
+    type ThreadStatus,
+} from '@tencildev/protocol';
 import { CODEX_PROVIDER, FakeT3Server, waitFor } from '@tencildev/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CredentialStore } from './auth.ts';
@@ -289,6 +295,19 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
             instanceId: 'claudeAgent',
             model: 'claude-test-mini',
         });
+
+        // A pick only a linked machine has, of an agent this one has too: the default runs,
+        // here the model of the newest thread.
+        const elsewhere = await provider.createThread({
+            title: 't',
+            text: 'hi',
+            attachments: [],
+            model: 'claudeAgent/claude-on-the-mac',
+        });
+        expect(server.threads.get(elsewhere.providerThreadId)?.modelSelection).toEqual({
+            instanceId: 'claudeAgent',
+            model: 'claude-test-mini',
+        });
     });
 
     it('switches a thread to another model from its next message on', async () => {
@@ -349,6 +368,115 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
         await provider.sendMessage({ providerThreadId, text: 'two', attachments: [] });
         await waitFor(() => [...messages.values()].some(m => m.text === 'Done: two'), {
             message: 'reply after reconnect',
+        });
+    });
+});
+
+/** Makes `dir` a Git repository with one commit, on `branch`. */
+function gitRepo(dir: string, branch = 'main'): void {
+    const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: dir, stdio: 'pipe' }).toString().trim();
+    git('init', '-q', '-b', branch);
+    writeFileSync(join(dir, 'index.html'), '<h1>Hi</h1>\n');
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init');
+}
+
+describe('T3 Code provider, worktrees', () => {
+    it('needs a T3 Code that speaks protocol v2', async () => {
+        const { provider, root } = await setup(1);
+        gitRepo(root);
+        await provider.start();
+        await ready(provider);
+        expect(provider.info().worktree).toEqual({
+            available: false,
+            detail: 'Update T3 Code to start threads in a new worktree.',
+        });
+        // Never quietly works in the checkout instead.
+        await expect(
+            provider.createThread({
+                title: 'x',
+                text: 'x',
+                attachments: [],
+                workspace: 'worktree',
+            }),
+        ).rejects.toThrow('Update T3 Code');
+    });
+
+    it('needs a Git repository with a commit, and sees one made after connecting', async () => {
+        const { provider, root } = await setup(2);
+        await provider.start();
+        await ready(provider);
+        expect(provider.info().worktree).toEqual({
+            available: false,
+            detail: "This project isn't a Git repository.",
+        });
+
+        execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+        await provider.listThreads();
+        await waitFor(() => provider.info().worktree?.detail?.startsWith('Commit something'), {
+            message: 'no commit yet',
+        });
+
+        execFileSync(
+            'git',
+            [
+                '-c',
+                'user.name=Test',
+                '-c',
+                'user.email=test@example.com',
+                'commit',
+                '-q',
+                '--allow-empty',
+                '-m',
+                'init',
+            ],
+            { cwd: root },
+        );
+        await provider.listThreads();
+        await waitFor(() => provider.info().worktree?.available === true, {
+            message: 'worktrees available',
+        });
+    });
+
+    it('starts a thread in a new worktree from the branch the page is served from', async () => {
+        const { provider, root, server } = await setup(2);
+        gitRepo(root, 'feature/pricing');
+        await provider.start();
+        await ready(provider);
+        expect(provider.info().worktree).toEqual({ available: true });
+
+        await provider.createThread({ title: 'a', text: 'a', attachments: [] });
+        await provider.createThread({
+            title: 'b',
+            text: 'b',
+            attachments: [],
+            workspace: 'worktree',
+        });
+        const launches = server.callsOf('orchestration.launchThread');
+        expect(launches.map(launch => launch.workspaceStrategy)).toEqual([
+            { type: 'root' },
+            { type: 'worktree', baseRef: 'feature/pricing', startFromOrigin: false },
+        ]);
+    });
+
+    it('starts from the commit when no branch is checked out', async () => {
+        const { provider, root, server } = await setup(2);
+        gitRepo(root);
+        const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim();
+        execFileSync('git', ['checkout', '-q', '--detach'], { cwd: root });
+        await provider.start();
+        await ready(provider);
+        await provider.createThread({
+            title: 'a',
+            text: 'a',
+            attachments: [],
+            workspace: 'worktree',
+        });
+        expect(server.callsOf('orchestration.launchThread')[0]?.workspaceStrategy).toEqual({
+            type: 'worktree',
+            baseRef: sha,
+            startFromOrigin: false,
         });
     });
 });
@@ -480,10 +608,19 @@ describe('project lifecycle', () => {
 describe('T3 Code provider, linked machines', () => {
     const REPO = 'github.com/acme/site';
 
+    /** T3 Code's own settings: Auto balance on, with these machine weights. */
+    function balancing(t3Home: string, settings: Record<string, unknown>) {
+        mkdirSync(join(t3Home, 'userdata'), { recursive: true });
+        writeFileSync(join(t3Home, 'userdata', 'client-settings.json'), JSON.stringify(settings));
+    }
+
     async function linked(options: { status?: 'reachable' | 'expired' } = {}) {
         let server: FakeT3Server | undefined;
+        const t3Home = projectDir();
+        balancing(t3Home, { loadBalancingEnabled: true, loadBalancingWeights: {} });
         const context = await setup(2, {
             createPairingCode: async () => server?.issuePairingCode(),
+            t3Home,
         });
         server = context.server;
         server.projects[0]!.repositoryIdentity = { canonicalKey: REPO };
@@ -503,7 +640,7 @@ describe('T3 Code provider, linked machines', () => {
         });
         await context.provider.start();
         await ready(context.provider);
-        return context;
+        return { ...context, t3Home };
     }
 
     it('lists this machine first, then the linked ones, signing in to MCP on its own', async () => {
@@ -514,6 +651,7 @@ describe('T3 Code provider, linked machines', () => {
                 { id: 'env/mac', label: 'MacBook', reachable: true },
             ],
             defaultMachine: 'env-test',
+            auto: true,
         });
         // The MCP token is kept apart; the WebSocket's pairing stays the last one.
         await expect(credentials.getMcp(server.url)).resolves.toMatchObject({
@@ -533,12 +671,15 @@ describe('T3 Code provider, linked machines', () => {
         const [remote] = server.remoteThreads.values();
         expect(remote).toMatchObject({ environmentId: 'env/mac', projectId: 'mac-site' });
         expect(created.providerThreadId).toBe(`env%2Fmac/${remote!.id}`);
+        expect(created.machine).toBe('MacBook');
         expect(created.url).toBe(`t3code://threads/env%2Fmac/${remote!.id}`);
         expect(provider.threadUrl(created.providerThreadId)).toBe(created.url);
         expect(server.callsOf('mcp:t3_thread_launch')[0]).toMatchObject({
             environmentId: 'env/mac',
             projectId: 'mac-site',
             message: expect.stringContaining("Screenshots can't be sent"),
+            // Said, so a project there that defaults to worktrees doesn't make one.
+            workspaceStrategy: { type: 'root' },
         });
         // Nothing went to this machine's T3 Code.
         expect(server.threads.size).toBe(0);
@@ -571,6 +712,22 @@ describe('T3 Code provider, linked machines', () => {
         expect(server.callsOf('mcp:t3_thread_interrupt')[0]).toMatchObject({
             environmentId: 'env/mac',
             threadId: remote!.id,
+        });
+    });
+
+    it("starts a new worktree from what that machine's checkout has", async () => {
+        const { provider, server } = await linked();
+        await provider.createThread({
+            title: 'Make it blue',
+            text: 'Make the button blue',
+            attachments: [],
+            machine: 'env/mac',
+            workspace: 'worktree',
+        });
+        expect(server.callsOf('mcp:t3_thread_launch')[0]?.workspaceStrategy).toEqual({
+            type: 'worktree',
+            baseRef: 'HEAD',
+            startFromOrigin: false,
         });
     });
 
@@ -700,6 +857,145 @@ describe('T3 Code provider, linked machines', () => {
         await expect(provider.createThread(input)).rejects.toThrow(/no T3 Code project/);
     });
 
+    it("lists a linked machine's models and starts its thread on the picked one", async () => {
+        const { provider, server } = await linked();
+        server.linkedMachines[0]!.agents = [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [
+                    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+                    { id: 'claude-haiku-5-5' },
+                ],
+                constraints: [],
+            },
+            {
+                providerInstanceId: 'opencode',
+                driverKind: 'opencode',
+                displayName: 'OpenCode',
+                models: [{ id: 'big' }],
+                constraints: ['Provider instance is disabled.'],
+            },
+        ];
+        await expect(provider.listModels('env/mac')).resolves.toEqual({
+            models: [
+                {
+                    id: 'claudeAgent/claude-opus-5-5',
+                    label: 'Claude Opus 5.5',
+                    group: 'Claude',
+                    agent: 'claudeAgent',
+                },
+                {
+                    id: 'claudeAgent/claude-haiku-5-5',
+                    label: 'claude-haiku-5-5',
+                    group: 'Claude',
+                    agent: 'claudeAgent',
+                },
+            ],
+        });
+        // This machine's id is this machine's list, and so is Auto's: it may pick this one.
+        expect((await provider.listModels('env-test')).defaultModel).toBeDefined();
+        expect((await provider.listModels(AUTO_MACHINE)).defaultModel).toBeDefined();
+
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });
+        // A pick only this machine has runs the linked machine's default.
+        await provider.createThread({ ...input, model: 'codex/gpt-5' });
+        expect([...server.remoteThreads.values()].map(remote => remote.modelSelection)).toEqual([
+            { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+            undefined,
+        ]);
+    });
+
+    it('offers no models for a linked machine whose T3 Code cannot list them', async () => {
+        const { provider, server } = await linked();
+        await expect(provider.listModels('env/mac')).resolves.toEqual({ models: [] });
+        // The composer offered no pick there, so a saved one runs that machine's default.
+        await provider.createThread({
+            title: 't',
+            text: 'x',
+            attachments: [],
+            machine: 'env/mac',
+            model: 'claudeAgent/claude-opus-5-5',
+        });
+        expect([...server.remoteThreads.values()][0]?.modelSelection).toBeUndefined();
+    });
+
+    it('reuses the model list the composer just read, for a while', async () => {
+        const { provider, server } = await linked();
+        server.linkedMachines[0]!.agents = [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [{ id: 'claude-haiku-5-5' }],
+                constraints: [],
+            },
+        ];
+        const asked = () =>
+            server.calls.filter(call => call.tag === 'mcp:orchestrator_capabilities').length;
+        const input = {
+            title: 't',
+            text: 'x',
+            attachments: [],
+            machine: 'env/mac',
+            model: 'claudeAgent/claude-haiku-5-5',
+        };
+        await provider.listModels('env/mac');
+        await provider.createThread(input);
+        expect(asked()).toBe(1);
+        // The composer asks again each time it opens.
+        await provider.listModels('env/mac');
+        expect(asked()).toBe(2);
+
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(Date.now() + 61_000);
+            await provider.createThread(input);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(asked()).toBe(3);
+        expect([...server.remoteThreads.values()].map(remote => remote.modelSelection)).toEqual([
+            { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+            { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+        ]);
+    });
+
+    it("fails a picked model when the linked machine's models can't be read now", async () => {
+        const { provider, server } = await linked();
+        server.linkedMachines[0]!.agentsError = 'orchestration_error: MacBook did not answer.';
+        await expect(provider.listModels('env/mac')).resolves.toEqual({ models: [] });
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        await expect(
+            provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' }),
+        ).rejects.toThrow(
+            "Couldn't check that MacBook has the picked model, so no thread was started: MacBook did not answer.",
+        );
+        expect(server.remoteThreads.size).toBe(0);
+        // Without a pick there is nothing to check.
+        await provider.createThread(input);
+        expect(server.remoteThreads.size).toBe(1);
+
+        // A failure isn't kept: the next launch asks again.
+        delete server.linkedMachines[0]!.agentsError;
+        server.linkedMachines[0]!.agents = [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [{ id: 'claude-haiku-5-5' }],
+                constraints: [],
+            },
+        ];
+        await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });
+        expect([...server.remoteThreads.values()].at(-1)?.modelSelection).toEqual({
+            instanceId: 'claudeAgent',
+            model: 'claude-haiku-5-5',
+        });
+    });
+
     it('never falls back to this machine when the picked one is gone', async () => {
         const { provider, server } = await linked();
         const input = { title: 't', text: 'x', attachments: [], machine: 'env-gone' };
@@ -765,5 +1061,176 @@ describe('T3 Code provider, linked machines', () => {
             })
             .catch(() => undefined);
         await waitFor(isGone, { message: 'gone' });
+    });
+
+    describe('Auto balance', () => {
+        const auto = { title: 't', text: 'x', attachments: [], machine: AUTO_MACHINE };
+        /** CPU cores, share of CPU in use, free memory in GB (of 16). */
+        const load = (cpuCount: number, cpuUsedPercent: number, memoryAvailableGb: number) => ({
+            cpuCount,
+            cpuUsedPercent,
+            memoryAvailableGb,
+            memoryTotalGb: 16,
+        });
+        /** An agent at work in this machine's checkout of the project. */
+        const busyHere = (server: FakeT3Server, worktreePath?: string) =>
+            server.addThread({
+                projectId: 'proj-1',
+                title: 'busy',
+                sessionStatus: 'running',
+                ...(worktreePath ? { worktreePath } : {}),
+            });
+        /** This machine at half load, the MacBook with more room to spare. */
+        async function balanced() {
+            const context = await linked();
+            context.server.load = load(8, 50, 8);
+            context.server.linkedMachines[0]!.load = load(12, 10, 12);
+            return context;
+        }
+
+        it('picks the machine with the most room, as T3 Code does', async () => {
+            const { provider, server } = await balanced();
+            const created = await provider.createThread(auto);
+            const [remote] = server.remoteThreads.values();
+            expect(remote).toMatchObject({ environmentId: 'env/mac', projectId: 'mac-site' });
+            expect(created).toMatchObject({
+                providerThreadId: `env%2Fmac/${remote!.id}`,
+                machine: 'MacBook',
+            });
+            expect(server.callsOf('mcp:t3_environment_read')).toEqual(
+                expect.arrayContaining([{}, { environmentId: 'env/mac' }]),
+            );
+        });
+
+        it("weighs machines with the user's weights from T3 Code", async () => {
+            const { provider, server, t3Home } = await balanced();
+            balancing(t3Home, {
+                loadBalancingEnabled: true,
+                loadBalancingWeights: { 'env-test': 100, 'env/mac': 10 },
+            });
+            const created = await provider.createThread(auto);
+            expect(created.machine).toBeUndefined();
+            expect(server.threads.has(created.providerThreadId)).toBe(true);
+        });
+
+        it('leaves out a machine where an agent works in the checkout, not in a worktree', async () => {
+            const { provider, server } = await balanced();
+            server.load = load(16, 0, 16);
+            // An agent in a worktree of its own doesn't touch these files.
+            busyHere(server, '/worktrees/acme-other');
+            const first = await provider.createThread(auto);
+            expect(first.machine).toBeUndefined();
+            // That agent works in the checkout now, so the next one goes elsewhere.
+            const second = await provider.createThread(auto);
+            expect(second.machine).toBe('MacBook');
+            expect(server.callsOf('mcp:t3_thread_list')[0]).toMatchObject({
+                environmentId: 'env/mac',
+                projectId: 'mac-site',
+            });
+        });
+
+        it('spreads comments sent together, roomiest first', async () => {
+            const { provider, server } = await balanced();
+            server.load = load(4, 50, 4);
+            server.linkedMachines.push({
+                environmentId: 'env/box',
+                label: 'Box',
+                load: load(32, 10, 16),
+                projects: [
+                    {
+                        id: 'box-site',
+                        title: 'site',
+                        workspaceRoot: '/home/me/site',
+                        repositoryIdentity: { canonicalKey: REPO },
+                    },
+                ],
+            });
+            const created = await Promise.all([
+                provider.createThread(auto),
+                provider.createThread(auto),
+                provider.createThread(auto),
+                provider.createThread(auto),
+            ]);
+            // Each takes the roomiest machine without an agent; then all have one.
+            expect(created.map(thread => thread.machine)).toEqual([
+                'Box',
+                'MacBook',
+                undefined,
+                'Box',
+            ]);
+        });
+
+        it('counts a thread just started on a picked machine as working there', async () => {
+            const { provider, server } = await balanced();
+            await provider.createThread({ ...auto, machine: 'env/mac' });
+            busyHere(server);
+            // Both have an agent now, so it picks among all: this one has more room.
+            server.load = load(16, 0, 16);
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(1);
+        });
+
+        it('stops counting a thread T3 Code lists as done', async () => {
+            const { provider, server } = await balanced();
+            await provider.createThread({ ...auto, machine: 'env/mac' });
+            const [remote] = server.remoteThreads.values();
+            await vi.waitFor(() => expect(remote?.activeRunId).toBeNull());
+            busyHere(server);
+            expect((await provider.createThread(auto)).machine).toBe('MacBook');
+        });
+
+        it('picks among all machines when T3 Code would pick none of the free ones', async () => {
+            const { provider, server } = await balanced();
+            busyHere(server);
+            // The only free machine is nearly out of CPU, which T3 Code never picks.
+            server.linkedMachines[0]!.load = load(12, 97, 12);
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+        });
+
+        it('stays here when Auto balance is off in T3 Code, and offers it only when on', async () => {
+            const { provider, server, t3Home } = await balanced();
+            await expect(provider.listMachines()).resolves.toMatchObject({ auto: true });
+            balancing(t3Home, { loadBalancingEnabled: false });
+            await expect(provider.listMachines()).resolves.not.toHaveProperty('auto');
+            const created = await provider.createThread(auto);
+            expect(created.machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(0);
+        });
+
+        it('stays here when no machine reports its load, or the weights rule them all out', async () => {
+            const { provider, server, t3Home } = await linked();
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+
+            server.linkedMachines[0]!.load = load(12, 10, 12);
+            balancing(t3Home, {
+                loadBalancingEnabled: true,
+                loadBalancingWeights: { 'env/mac': 0 },
+            });
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(0);
+        });
+
+        it("skips a machine that's offline or lacks the repository", async () => {
+            const { provider, server } = await linked({ status: 'expired' });
+            server.load = load(8, 50, 8);
+            server.linkedMachines[0]!.load = load(12, 10, 12);
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+
+            server.linkedMachines[0]!.status = 'reachable';
+            server.linkedMachines[0]!.projects.pop();
+            expect((await provider.createThread(auto)).machine).toBeUndefined();
+            expect(server.remoteThreads.size).toBe(0);
+        });
+
+        it('never retries here a launch that failed there, as it may have started', async () => {
+            const { provider, server } = await balanced();
+            await provider.createThread(auto);
+            // The project goes away after Tencil found it: the launch itself fails.
+            server.linkedMachines[0]!.projects.pop();
+            busyHere(server);
+            await expect(provider.createThread(auto)).rejects.toThrow(/Unknown project/);
+            expect(server.threads.size).toBe(1);
+            expect(server.remoteThreads.size).toBe(1);
+        });
     });
 });

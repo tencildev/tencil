@@ -32,6 +32,8 @@ const server = await FakeT3Server.start({
     // The orchestration protocol current T3 Code builds speak: it has the agent's screenshots.
     protocol: 2,
     label: 'Studio',
+    // Roomier than the MacBook, so Auto balance starts here while no agent works here.
+    load: { cpuCount: 16, cpuUsedPercent: 10, memoryAvailableGb: 24, memoryTotalGb: 32 },
     // What the stand-in `t3` CLI prints, so Tencil signs in to `/mcp` as it would for real.
     pairingCode: process.env.FAKE_T3_PAIRING_CODE,
     projects: [
@@ -46,6 +48,7 @@ const server = await FakeT3Server.start({
         {
             environmentId: 'env-macbook',
             label: 'MacBook Pro',
+            load: { cpuCount: 8, cpuUsedPercent: 40, memoryAvailableGb: 8, memoryTotalGb: 16 },
             projects: [
                 {
                     id: 'tencil-mac',
@@ -54,10 +57,24 @@ const server = await FakeT3Server.start({
                     repositoryIdentity: { canonicalKey: REPO },
                 },
             ],
+            agents: [
+                {
+                    providerInstanceId: 'claudeAgent',
+                    driverKind: 'claudeAgent',
+                    displayName: 'Claude',
+                    models: [{ id: 'claude-mac', label: 'Claude on the Mac' }],
+                    constraints: [],
+                },
+            ],
         },
         { environmentId: 'env-vps', label: 'VPS', status: 'expired', projects: [] },
     ],
     chunkDelayMs: 25,
+    // A prompt that says so keeps its agent busy a while, for Auto balance to see it working.
+    tools: text =>
+        /take your time/i.test(text)
+            ? [{ type: 'file_change', durationMs: 3000, fields: { fileName: 'src/app.tsx' } }]
+            : [],
     ...(demo ? { protocol: 2 as const, tools: DEMO_TOOLS } : {}),
     providers: [
         CODEX_PROVIDER,

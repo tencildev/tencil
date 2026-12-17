@@ -1,18 +1,21 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import type {
-    CreatedThread,
-    CreateThreadInput,
-    Provider,
-    ProviderInfo,
-    ProviderMachines,
-    ProviderMessage,
-    ProviderModels,
-    ProviderProject,
-    ProviderThreadSummary,
-    SendMessageInput,
-    ThreadSink,
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import {
+    AUTO_MACHINE,
+    type CreatedThread,
+    type CreateThreadInput,
+    type Provider,
+    type ProviderInfo,
+    type ProviderMachines,
+    type ProviderMessage,
+    type ProviderModel,
+    type ProviderModels,
+    type ProviderProject,
+    type ProviderThreadSummary,
+    type SendMessageInput,
+    type ThreadSink,
 } from '@tencildev/protocol';
 import {
     CredentialStore,
@@ -24,13 +27,24 @@ import {
     resolveT3Url,
     UnauthorizedError,
 } from './auth.ts';
-import { McpClient, McpToolError } from './mcp-client.ts';
+import {
+    chooseLoadBalancedEnvironment,
+    DEFAULT_WEIGHT,
+    hostResources,
+    type LoadBalancingSettings,
+    readLoadBalancingSettings,
+    type WireMachine,
+} from './load-balancing.ts';
+import { isTooOld, McpClient, McpToolError } from './mcp-client.ts';
 import {
     type ModelSources,
     modelId,
     modelOptions,
+    parseModelId,
     pickedSelection,
+    remoteModelOptions,
     resolveModelSelection,
+    type WireCapabilityProvider,
     type WireModelSettings,
     type WireServerProvider,
 } from './model-selection.ts';
@@ -39,6 +53,7 @@ import type {
     ProtocolAdapter,
     RuntimeMode,
     ThreadTracker,
+    WorkspaceStrategy,
 } from './protocols/adapter.ts';
 import { v1 } from './protocols/v1.ts';
 import { toolImageMessage, v2 } from './protocols/v2.ts';
@@ -62,6 +77,8 @@ export interface T3CodeProviderOptions {
     createProjectIfMissing?: boolean;
     /** Pair with a local T3 Code on its own when no token is stored. Defaults to true. */
     autoPair?: boolean;
+    /** T3 Code's data folder, for its Auto balance settings. Defaults to `$T3CODE_HOME` or `~/.t3`. */
+    t3Home?: string;
     /** Mints a pairing code. Defaults to running the `t3` CLI matching the server version. */
     createPairingCode?: (baseUrl: string) => Promise<string | undefined>;
     timeouts?: {
@@ -72,6 +89,8 @@ export interface T3CodeProviderOptions {
         /** How often a thread on a linked machine is read while it works, and once idle. */
         remoteBusyMs?: number;
         remoteIdleMs?: number;
+        /** How long a linked machine's model list is reused by the launch after it. */
+        remoteModelsMs?: number;
     };
     log?: (message: string) => void;
 }
@@ -108,8 +127,12 @@ interface WireShellThread {
     latestTurn?: { state?: string } | null;
     hasPendingApprovals?: boolean;
     hasPendingUserInput?: boolean;
+    /** V2: an approval or question the agent waits on, mid-task. */
+    pendingRuntimeRequest?: unknown;
     status?: string;
     branch?: string | null;
+    /** The worktree it runs in; null in the project's own checkout. */
+    worktreePath?: string | null;
     linkedPullRequest?: { number: number; url: string } | null;
     branchPullRequest?: { number: number; url: string } | null;
     backgroundLiveness?: 'working' | 'monitoring' | null;
@@ -167,6 +190,19 @@ interface WireRead {
     hasMore: boolean;
 }
 
+/** A thread started here, counted as working on its machine until T3 Code lists it. */
+interface RecentStart {
+    environmentId: string;
+    /** Set once it launched; until then it's still being started. */
+    threadId?: string;
+    at: number;
+}
+
+/** Thread states in which an agent is (about to be) changing files. */
+const WORKING_STATUSES = ['preparing', 'queued', 'starting', 'running'];
+/** A thread just started counts as working this long, until T3 Code lists it as such. */
+const START_GRACE_MS = 15_000;
+
 /** Item states that don't change any more. */
 const FINISHED_ITEMS = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 
@@ -178,6 +214,7 @@ const DEFAULT_TIMEOUTS = {
     // A linked machine's thread is polled: quickly while it works, slower once idle.
     remoteBusyMs: 2_000,
     remoteIdleMs: 15_000,
+    remoteModelsMs: 60_000,
 };
 
 export class T3CodeProvider implements Provider {
@@ -195,6 +232,12 @@ export class T3CodeProvider implements Provider {
     #mcp: McpClient | undefined;
     /** Linked machine → its project for this repository. */
     #remoteProjects = new Map<string, string>();
+    /** Auto picks one at a time, so comments sent together see each other's threads. */
+    #autoPicks: Promise<unknown> = Promise.resolve();
+    /** Threads started lately (or being started), per machine, for until T3 Code lists them. */
+    #recentStarts: RecentStart[] = [];
+    /** Linked machine → the models it listed (none when it's too old to), and when. */
+    #remoteModelLists = new Map<string, { models: ProviderModel[] | undefined; at: number }>();
     /** Tool calls being read with `getTurnItem`, and those that had no images. */
     readonly #toolImages = new Map<string, Promise<ProviderMessage | undefined>>();
     readonly #timeouts: typeof DEFAULT_TIMEOUTS;
@@ -265,6 +308,8 @@ export class T3CodeProvider implements Provider {
 
     async listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }> {
         const connection = this.#requireConnection();
+        // Asked for each time the comment box opens: a good moment to look at the repository again.
+        void this.#refreshWorktreeSupport(connection);
         const [shell, drivers, project] = await Promise.all([
             this.#fetchJson<{ threads: WireShellThread[] }>(
                 '/api/orchestration/shell',
@@ -374,8 +419,18 @@ export class T3CodeProvider implements Provider {
         return this.#connection ? this.#threadUrl(this.#connection, providerThreadId) : undefined;
     }
 
-    async listModels(): Promise<ProviderModels> {
+    async listModels(machine?: string): Promise<ProviderModels> {
         const connection = this.#requireConnection();
+        // A linked machine says which models it has, not which one it would pick. Auto
+        // balance may pick this machine, so it offers this one's.
+        if (machine && machine !== AUTO_MACHINE && machine !== connection.environmentId) {
+            try {
+                return { models: (await this.#readRemoteModels(machine)) ?? [] };
+            } catch (error) {
+                this.#log(`No models for a linked machine: ${errorMessage(error)}`);
+                return { models: [] };
+            }
+        }
         const sources = await this.#modelSources(connection);
         const fallback = this.#options.modelSelection ?? resolveModelSelection(sources);
         return {
@@ -386,7 +441,7 @@ export class T3CodeProvider implements Provider {
 
     async threadModels(providerThreadId: string): Promise<ProviderModels> {
         const connection = this.#requireConnection();
-        // A thread on a linked machine runs that machine's models; it isn't switched from here.
+        // A thread on a linked machine isn't switched from here: T3 Code's MCP has no way to.
         if (parseRemoteId(providerThreadId)) return { models: [] };
         const [config, shell] = await Promise.all([
             connection.socket.request<{ providers: WireServerProvider[] }>('server.getConfig', {}),
@@ -435,11 +490,44 @@ export class T3CodeProvider implements Provider {
                 })),
             ],
             defaultMachine: here.id,
+            // Offered where T3 Code offers its Auto balance: turned on, with machines to pick.
+            ...(links.some(link => link.status === 'reachable') &&
+            (await this.#loadBalancing()).enabled
+                ? { auto: true }
+                : {}),
         };
     }
 
     async createThread(input: CreateThreadInput): Promise<CreatedThread> {
         const connection = this.#requireConnection();
+        if (input.machine === AUTO_MACHINE) {
+            // One pick at a time, each counting the ones before it; launching runs alongside.
+            const picked = this.#autoPicks.then(async () => {
+                const link = await this.#pickMachine(this.#requireConnection()).catch(
+                    (error: unknown) => {
+                        // Auto promised no machine in particular: this one will do.
+                        this.#log(`Auto balance keeps this thread here: ${errorMessage(error)}`);
+                        return undefined;
+                    },
+                );
+                const current = this.#requireConnection();
+                return {
+                    link,
+                    connection: current,
+                    start: this.#reserve(link?.environmentId ?? current.environmentId),
+                };
+            });
+            this.#autoPicks = picked.catch(() => undefined);
+            const { link, connection: current, start } = await picked;
+            // A launch that failed there may still have started (a reply lost on the way), so
+            // it's never retried here: that could put two agents on the same comment.
+            return this.#started(
+                start,
+                link
+                    ? this.#createRemoteThread(current, link, input)
+                    : this.#createLocalThread(current, input),
+            );
+        }
         if (input.machine && input.machine !== connection.environmentId) {
             // Never quietly run somewhere else than the machine the user picked.
             const links = await this.#links().catch((error: unknown) => {
@@ -453,11 +541,46 @@ export class T3CodeProvider implements Provider {
                     'The machine picked for new threads is no longer linked in T3 Code. Pick another one in the composer.',
                 );
             }
-            return this.#createRemoteThread(connection, link, input);
+            return this.#started(
+                this.#reserve(link.environmentId),
+                this.#createRemoteThread(connection, link, input),
+            );
         }
+        return this.#started(
+            this.#reserve(connection.environmentId),
+            this.#createLocalThread(connection, input),
+        );
+    }
+
+    /** Counts a thread being started as working on its machine, so Auto balance sees it. */
+    #reserve(environmentId: string): RecentStart {
+        const start: RecentStart = { environmentId, at: Date.now() };
+        this.#recentStarts.push(start);
+        return start;
+    }
+
+    async #started(start: RecentStart, creating: Promise<CreatedThread>): Promise<CreatedThread> {
+        try {
+            const created = await creating;
+            start.threadId =
+                parseRemoteId(created.providerThreadId)?.threadId ?? created.providerThreadId;
+            start.at = Date.now();
+            return created;
+        } catch (error) {
+            this.#recentStarts = this.#recentStarts.filter(other => other !== start);
+            throw error;
+        }
+    }
+
+    async #createLocalThread(
+        connection: Connection,
+        input: CreateThreadInput,
+    ): Promise<CreatedThread> {
         const sources = await this.#modelSources(connection);
+        // A pick made for a linked machine may be a model this one doesn't list.
+        const listed = modelOptions(sources.providers).some(model => model.id === input.model);
         const modelSelection =
-            pickedSelection(sources.providers, input.model) ??
+            (listed ? pickedSelection(sources.providers, input.model) : undefined) ??
             this.#options.modelSelection ??
             resolveModelSelection(sources);
         if (!modelSelection) {
@@ -465,8 +588,19 @@ export class T3CodeProvider implements Provider {
                 'T3 Code has no usable provider. Set one up in T3 Code → Settings → Providers.',
             );
         }
+        const workspace: WorkspaceStrategy =
+            input.workspace === 'worktree'
+                ? {
+                      type: 'worktree',
+                      baseRef: await currentRef(this.#options.projectRoot),
+                      // From the branch the page is served from, pushed or not.
+                      startFromOrigin: false,
+                  }
+                : { type: 'root' };
         const threadId = randomUUID();
-        this.#log(`New thread on ${modelId(modelSelection)}`);
+        this.#log(
+            `New thread on ${modelId(modelSelection)}${workspace.type === 'worktree' ? ` in a new worktree from ${workspace.baseRef}` : ''}`,
+        );
         await connection.protocol.startThread(connection.socket, {
             threadId,
             projectId: connection.project.id,
@@ -476,6 +610,7 @@ export class T3CodeProvider implements Provider {
             modelSelection,
             runtimeMode: this.#runtimeMode(),
             interactionMode: this.#options.interactionMode ?? 'default',
+            workspace,
         });
         return { providerThreadId: threadId, url: this.#threadUrl(connection, threadId) };
     }
@@ -574,7 +709,11 @@ export class T3CodeProvider implements Provider {
             const connection = await this.#establish();
             this.#connection = connection;
             this.#retryDelay = this.#timeouts.retryMinMs;
-            this.#setInfo({ state: 'ready', target: connection.project.title });
+            this.#setInfo({
+                state: 'ready',
+                target: connection.project.title,
+                worktree: await this.#worktreeSupport(connection),
+            });
             this.#log(
                 `Connected to T3 Code at ${this.#baseUrl} · project "${connection.project.title}" · protocol v${connection.protocol.version}`,
             );
@@ -793,6 +932,7 @@ export class T3CodeProvider implements Provider {
         // Same server as the WebSocket; rebuilt if pairing moved to another one.
         if (this.#mcp?.baseUrl !== this.#baseUrl) {
             this.#remoteProjects.clear();
+            this.#remoteModelLists.clear();
             this.#mcp = new McpClient({
                 baseUrl: this.#baseUrl,
                 credentials: this.#credentials,
@@ -821,7 +961,22 @@ export class T3CodeProvider implements Provider {
             throw new Error(`${link.label} can't be reached: ${linkDetail(link)}`);
         }
         const projectId = await this.#remoteProject(connection, link);
-        this.#log(`New thread on ${link.label}`);
+        // The pick is per provider, not per machine: one this machine doesn't have runs its
+        // default. So does every pick on a T3 Code too old to list its models, where the
+        // composer offers none. A list that can't be read now fails rather than run another.
+        const models = input.model
+            ? await this.#remoteModels(link.environmentId).catch((error: unknown) => {
+                  throw new Error(
+                      `Couldn't check that ${link.label} has the picked model, so no thread was started: ${errorMessage(error)}`,
+                  );
+              })
+            : [];
+        const modelSelection = models?.some(model => model.id === input.model)
+            ? parseModelId(input.model ?? '')
+            : undefined;
+        this.#log(
+            `New thread on ${link.label}${modelSelection ? `, ${modelId(modelSelection)}` : ''}`,
+        );
         const launched = await this.#requireMcp().call<{ threadId: string }>('t3_thread_launch', {
             environmentId: link.environmentId,
             projectId,
@@ -830,12 +985,188 @@ export class T3CodeProvider implements Provider {
             message: withoutScreenshotNote(input.text, input.attachments.length),
             runtimeMode: this.#runtimeMode(),
             interactionMode: this.#options.interactionMode ?? 'default',
+            ...(modelSelection ? { modelSelection } : {}),
+            // Always said: a project there can default to worktrees. A worktree starts from
+            // what that machine's checkout has, whatever branch this one is on.
+            workspaceStrategy:
+                input.workspace === 'worktree'
+                    ? { type: 'worktree', baseRef: 'HEAD', startFromOrigin: false }
+                    : { type: 'root' },
         });
         const providerThreadId = remoteId(link.environmentId, launched.threadId);
         return {
             providerThreadId,
             url: this.#remoteThreadUrl(link.environmentId, launched.threadId),
+            machine: link.label,
         };
+    }
+
+    /**
+     * Auto balance: the linked machine T3 Code's own Auto balance would pick, or undefined for
+     * this one. Its chooser and the user's weights from T3 Code decide, among the machines
+     * where no agent works in this repository yet (two agents editing the same files get in
+     * each other's way). Here, threads in a worktree of their own don't count, as they don't
+     * share files. When none of those can be picked, it picks among all machines.
+     */
+    async #pickMachine(connection: Connection): Promise<WireLink | undefined> {
+        if (!connection.peerLinks) {
+            this.#log("This T3 Code can't link machines; starting here");
+            return undefined;
+        }
+        const settings = await this.#loadBalancing();
+        if (!settings.enabled) {
+            this.#log('Auto balance is off in T3 Code; starting here');
+            return undefined;
+        }
+        const links = (await this.#links()).filter(link => link.status === 'reachable');
+        const [here, ...there] = await Promise.all([
+            Promise.all([this.#workingHere(connection), this.#resources()]).then(
+                ([working, resources]) => ({ link: undefined, working, resources }),
+            ),
+            ...links.map(async link => {
+                try {
+                    const projectId = await this.#remoteProject(connection, link);
+                    const [working, resources] = await Promise.all([
+                        this.#workingThere(link, projectId),
+                        this.#resources(link),
+                    ]);
+                    return { link, working, resources };
+                } catch (error) {
+                    this.#log(`Auto balance skips ${link.label}: ${errorMessage(error)}`);
+                    return undefined;
+                }
+            }),
+        ]);
+        const candidates = [here!, ...there.flatMap(candidate => candidate ?? [])];
+        const now = Date.now();
+        const environmentId = (candidate: (typeof candidates)[number]) =>
+            candidate.link?.environmentId ?? connection.environmentId;
+        const choose = (pool: typeof candidates) => {
+            const picked = chooseLoadBalancedEnvironment(
+                pool.map(candidate => ({
+                    environmentId: environmentId(candidate),
+                    resources: candidate.resources,
+                    receivedAt: now,
+                    weight: settings.weights[environmentId(candidate)] ?? DEFAULT_WEIGHT,
+                })),
+                now,
+            );
+            return pool.find(candidate => environmentId(candidate) === picked);
+        };
+        const free = choose(candidates.filter(candidate => candidate.working === 0));
+        const picked = free ?? choose(candidates);
+        this.#log(
+            `Auto balance: ${picked?.link?.label ?? 'this machine'}${free ? '' : ' (no free machine it can pick)'}`,
+        );
+        return picked?.link;
+    }
+
+    /** Agents working in this machine's checkout of the project, not in worktrees of it. */
+    async #workingHere(connection: Connection): Promise<number> {
+        const shell = await this.#fetchJson<{ threads: WireShellThread[] }>(
+            '/api/orchestration/shell',
+            connection.token,
+        );
+        const { id, workspaceRoot } = connection.project;
+        const working = shell.threads
+            .filter(
+                thread =>
+                    thread.projectId === id &&
+                    !thread.archivedAt &&
+                    (!thread.worktreePath ||
+                        resolve(thread.worktreePath) === resolve(workspaceRoot)) &&
+                    isWorking(thread),
+            )
+            .map(thread => thread.id);
+        return this.#workingCount(
+            connection.environmentId,
+            working,
+            shell.threads.map(thread => thread.id),
+        );
+    }
+
+    /** A machine's CPU and memory, as T3 Code's Auto balance weighs them; this one without a link. */
+    async #resources(link?: WireLink) {
+        const read = await this.#requireMcp()
+            .call<{ machine?: WireMachine }>(
+                't3_environment_read',
+                link ? { environmentId: link.environmentId } : {},
+            )
+            .catch(() => undefined);
+        return hostResources(read?.machine);
+    }
+
+    #loadBalancing(): Promise<LoadBalancingSettings> {
+        return readLoadBalancingSettings(this.#options.t3Home);
+    }
+
+    /** Agents working in a linked machine's project. T3 Code doesn't say which in a worktree. */
+    async #workingThere(link: WireLink, projectId: string): Promise<number> {
+        const listed = await this.#requireMcp().call<{
+            threads: Array<{ threadId: string; status?: string; waitingForInput?: boolean }>;
+        }>('t3_thread_list', {
+            environmentId: link.environmentId,
+            projectId,
+            // Every status, newest first: a thread started here that's listed is T3 Code's to judge.
+            limit: 50,
+        });
+        return this.#workingCount(
+            link.environmentId,
+            listed.threads
+                .filter(
+                    thread =>
+                        WORKING_STATUSES.includes(thread.status ?? '') ||
+                        // `waiting` is mostly idle (watching a pull request); only one waiting on an answer counts.
+                        thread.waitingForInput === true,
+                )
+                .map(thread => thread.threadId),
+            listed.threads.map(thread => thread.threadId),
+        );
+    }
+
+    /** The threads T3 Code lists as working, plus those started there that it doesn't list yet. */
+    #workingCount(environmentId: string, working: string[], known: string[]): number {
+        const now = Date.now();
+        // Still launching: kept however long that takes.
+        this.#recentStarts = this.#recentStarts.filter(
+            started => !started.threadId || now - started.at < START_GRACE_MS,
+        );
+        const listed = new Set(known);
+        const starting = this.#recentStarts.filter(
+            started =>
+                started.environmentId === environmentId &&
+                !(started.threadId && listed.has(started.threadId)),
+        );
+        return working.length + starting.length;
+    }
+
+    /** For a launch: the list the composer just read, else a fresh one. */
+    async #remoteModels(environmentId: string): Promise<ProviderModel[] | undefined> {
+        const known = this.#remoteModelLists.get(environmentId);
+        if (known && Date.now() - known.at < this.#timeouts.remoteModelsMs) return known.models;
+        return this.#readRemoteModels(environmentId);
+    }
+
+    /**
+     * The models a linked machine can start threads on, kept briefly for the launch that
+     * follows. Undefined when its T3 Code is too old to list them; throws when it can't now.
+     */
+    async #readRemoteModels(environmentId: string): Promise<ProviderModel[] | undefined> {
+        let models: ProviderModel[] | undefined;
+        try {
+            const result = await this.#requireMcp().call<{ providers?: WireCapabilityProvider[] }>(
+                'orchestrator_capabilities',
+                { environmentId },
+            );
+            models = remoteModelOptions(result.providers ?? []);
+        } catch (error) {
+            if (!isTooOld(error, 'orchestrator_capabilities', 'environmentId')) throw error;
+            this.#log(
+                `T3 Code is too old to list a linked machine's models: ${errorMessage(error)}`,
+            );
+        }
+        this.#remoteModelLists.set(environmentId, { models, at: Date.now() });
+        return models;
     }
 
     /** The linked machine's project for the same repository as this one. */
@@ -1013,6 +1344,32 @@ export class T3CodeProvider implements Provider {
         return threadDeepLink(connection.environmentId, threadId);
     }
 
+    /** Whether new threads here can start in a new worktree, and why not when they can't. */
+    async #worktreeSupport(connection: Connection): Promise<NonNullable<ProviderInfo['worktree']>> {
+        if (!connection.protocol.worktrees) {
+            return {
+                available: false,
+                detail: 'Update T3 Code to start threads in a new worktree.',
+            };
+        }
+        if (!(await repositoryRoot(this.#options.projectRoot))) {
+            return { available: false, detail: "This project isn't a Git repository." };
+        }
+        if (!(await git(this.#options.projectRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']))) {
+            return {
+                available: false,
+                detail: 'Commit something first: a worktree starts from a commit.',
+            };
+        }
+        return { available: true };
+    }
+
+    /** A repository made or committed to since T3 Code connected changes what the picker offers. */
+    async #refreshWorktreeSupport(connection: Connection): Promise<void> {
+        const worktree = await this.#worktreeSupport(connection);
+        if (this.#connection === connection) this.#setInfo({ ...this.#info, worktree });
+    }
+
     #runtimeMode(): RuntimeMode {
         return this.#options.runtimeMode ?? 'full-access';
     }
@@ -1044,11 +1401,21 @@ export class T3CodeProvider implements Provider {
     }
 
     #setInfo(next: Omit<ProviderInfo, 'id' | 'label'>): void {
-        const info: ProviderInfo = { id: this.id, label: this.label, canPair: true, ...next };
+        // What a reconnect can't change stays, so the composer doesn't lose its choice meanwhile.
+        const worktree = next.worktree ?? this.#info.worktree;
+        const info: ProviderInfo = {
+            id: this.id,
+            label: this.label,
+            canPair: true,
+            ...next,
+            ...(worktree && { worktree }),
+        };
         if (
             info.state === this.#info.state &&
             info.detail === this.#info.detail &&
-            info.target === this.#info.target
+            info.target === this.#info.target &&
+            info.worktree?.available === this.#info.worktree?.available &&
+            info.worktree?.detail === this.#info.worktree?.detail
         ) {
             return;
         }
@@ -1128,6 +1495,14 @@ function remoteStatus(thread: WireRead['thread']): 'working' | 'waiting' | 'idle
     return 'idle';
 }
 
+/** An agent is changing files in this thread, or waits on an answer to go on; as on other machines. */
+function isWorking(thread: WireShellThread): boolean {
+    if (WORKING_STATUSES.includes(thread.status ?? '')) return true;
+    if (thread.pendingRuntimeRequest) return true;
+    const status = summaryStatus(thread);
+    return status === 'working' || status === 'waiting';
+}
+
 function summaryStatus(thread: WireShellThread): ProviderThreadSummary['status'] {
     if (thread.hasPendingApprovals || thread.hasPendingUserInput) return 'waiting';
     const session = thread.session?.status ?? thread.status;
@@ -1143,6 +1518,29 @@ export async function repositoryRoot(dir: string): Promise<string | undefined> {
         if (await exists(join(current, '.git'))) return current;
         if (dirname(current) === current) return undefined;
     }
+}
+
+/** The branch checked out in `dir`, else its commit: where a new worktree starts from. */
+async function currentRef(dir: string): Promise<string> {
+    // A branch with no commit yet has a name, but nothing a worktree can start from.
+    const commit = await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    const ref =
+        commit && ((await git(dir, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) ?? commit);
+    if (!ref) {
+        throw new Error(
+            "Couldn't read the project's current branch for the new worktree. Pick Current checkout, or commit something first.",
+        );
+    }
+    return ref;
+}
+
+/** A git command's trimmed output; undefined when it fails or prints nothing. */
+function git(cwd: string, args: string[]): Promise<string | undefined> {
+    return new Promise(resolve => {
+        execFile('git', args, { cwd, timeout: 5000 }, (error, stdout) => {
+            resolve(error ? undefined : stdout.trim() || undefined);
+        });
+    });
 }
 
 const exists = (path: string) =>

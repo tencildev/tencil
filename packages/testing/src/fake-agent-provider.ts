@@ -22,6 +22,8 @@ export interface FakeAgentProviderOptions {
     archivable?: boolean;
     /** Leave out `threadModels`, as a provider that can't change a thread's model. */
     fixedModels?: boolean;
+    /** Say new threads can (or now can't) start in a new worktree; left out by default. */
+    worktree?: ProviderInfo['worktree'];
 }
 
 /**
@@ -44,6 +46,8 @@ export class FakeAgentProvider implements Provider {
     watchCount = 0;
     /** Make `createThread` throw, as if the agent were offline. */
     failCreate = false;
+    /** The machine new threads report running on, as a provider does for another machine. */
+    machine: string | undefined;
     readonly #options: FakeAgentProviderOptions;
 
     constructor(options: FakeAgentProviderOptions = {}) {
@@ -66,7 +70,8 @@ export class FakeAgentProvider implements Provider {
     }
 
     info(): ProviderInfo {
-        return { id: this.id, label: this.label, state: 'ready' };
+        const { worktree } = this.#options;
+        return { id: this.id, label: this.label, state: 'ready', ...(worktree && { worktree }) };
     }
 
     onInfoChange(): () => void {
@@ -83,7 +88,13 @@ export class FakeAgentProvider implements Provider {
         };
     }
 
-    async listModels(): Promise<ProviderModels> {
+    /** `<id>/fast` here; on another machine its one model is `<id>/on-<machine>`. */
+    async listModels(machine?: string): Promise<ProviderModels> {
+        if (machine) {
+            return {
+                models: [{ id: `${this.id}/on-${machine}`, label: machine, group: this.label }],
+            };
+        }
         return {
             models: [{ id: `${this.id}/fast`, label: 'Fast', group: this.label }],
             defaultModel: `${this.id}/fast`,
@@ -104,6 +115,7 @@ export class FakeAgentProvider implements Provider {
         return {
             providerThreadId: `${this.id}-${this.created.length}`,
             archivable: this.#options.archivable,
+            ...(this.machine ? { machine: this.machine } : {}),
         };
     }
 

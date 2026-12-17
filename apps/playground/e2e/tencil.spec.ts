@@ -684,9 +684,13 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await expect(composer.getByRole('option', { name: /VPS/ })).toBeDisabled();
     await composer.getByRole('option', { name: 'MacBook Pro' }).click();
     await expect(machine).toHaveText('MacBook Pro');
-    // That machine runs its own default model, so the model picker steps aside.
-    await expect(composer.locator('.model-toggle')).toHaveCount(0);
-    await expect(composer.locator('.hint')).toContainText('on MacBook Pro');
+    // That machine's own models; nothing is picked, so its default runs.
+    const model = composer.locator('.model-toggle');
+    await expect(model).toHaveText('Default model');
+    await model.click();
+    await composer.getByRole('option', { name: 'Claude on the Mac' }).click();
+    await expect(model).toHaveText('Claude on the Mac');
+    await expect(composer.locator('.hint')).toHaveCount(0);
 
     const input = composer.locator('textarea');
     await input.fill('Make the heading bolder');
@@ -703,7 +707,10 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await machine.click();
     await composer.getByRole('option', { name: /^Studio/ }).click();
     await expect(machine).toHaveText('Studio');
-    await expect(composer.locator('.model-toggle')).toBeVisible();
+    // The Mac's pick isn't a model here, so this machine's default runs.
+    await expect(composer.locator('.model-toggle')).toHaveText('GPT Test');
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: /^Default/ }).click();
 });
 
 test('turns other machines off in settings', async ({ page }) => {
@@ -736,6 +743,60 @@ test('turns other machines off in settings', async ({ page }) => {
     await page.keyboard.press('c');
     await page.getByRole('heading', { level: 1 }).click();
     await expect(composer.locator('.machine-toggle')).toHaveText('Studio');
+});
+
+test('lets Auto balance start a pin here, and the next one elsewhere while that works', async ({
+    page,
+}) => {
+    await openPlayground(page);
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    const thread = overlay(page).locator('.thread');
+    const comment = async (text: string) => {
+        await page.keyboard.press('c');
+        await page.getByRole('heading', { level: 1 }).click();
+        const input = composer.locator('textarea');
+        await expect(input).toBeFocused();
+        await input.fill(text);
+        await input.press('Enter');
+        await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+            timeout: 15_000,
+        });
+    };
+
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: 'Auto balance' }).click();
+    await expect(machine).toHaveText('Auto balance');
+    // It may pick this machine, where the model picked here counts.
+    await expect(composer.locator('.model-toggle')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // This machine has the most room and no agent working yet: the first pin starts here.
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await composer.locator('textarea').fill('Take your time and make the heading bolder');
+    await composer.locator('textarea').press('Enter');
+    await expect(thread.getByTitle('Stop')).toBeVisible();
+    await expect(thread.locator('.machine-tag')).toHaveCount(0);
+    await thread.getByTitle('Close (Esc)').click();
+
+    // That agent still works here, so the next one goes to the machine without one.
+    await comment('Make the heading smaller');
+    await expect(thread.locator('.machine-tag')).toHaveText('MacBook Pro');
+    await thread.getByTitle('Close (Esc)').click();
+    await overlay(page).locator('.tool[title="Pins"]').click();
+    const item = overlay(page).locator('.inbox-item', { hasText: 'Make the heading smaller' });
+    await expect(item.locator('.inbox-item-meta')).toContainText('On MacBook Pro');
+    await page.keyboard.press('Escape');
+
+    // Back to this machine for the tests after this one.
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
 });
 
 test('queues several comments and sends them as one thread', async ({ page }) => {
