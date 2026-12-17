@@ -32,8 +32,11 @@ export interface Provider {
     pair?(): Promise<void>;
     /** Threads that already exist for this project, newest first. */
     listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }>;
-    /** Models new threads can run on, and the one they use by default. Optional. */
-    listModels?(): Promise<ProviderModels>;
+    /**
+     * Models new threads can run on, and the one they use by default. Optional. With
+     * `machine` (a `ProviderMachine.id`): the models of new threads on that machine.
+     */
+    listModels?(machine?: string): Promise<ProviderModels>;
     /**
      * Models an existing thread can switch to, with `defaultModel` the one it runs
      * on now. Only providers that can change a thread's model mid-way have it.

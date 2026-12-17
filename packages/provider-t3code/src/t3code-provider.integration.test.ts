@@ -295,6 +295,19 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
             instanceId: 'claudeAgent',
             model: 'claude-test-mini',
         });
+
+        // A pick only a linked machine has, of an agent this one has too: the default runs,
+        // here the model of the newest thread.
+        const elsewhere = await provider.createThread({
+            title: 't',
+            text: 'hi',
+            attachments: [],
+            model: 'claudeAgent/claude-on-the-mac',
+        });
+        expect(server.threads.get(elsewhere.providerThreadId)?.modelSelection).toEqual({
+            instanceId: 'claudeAgent',
+            model: 'claude-test-mini',
+        });
     });
 
     it('switches a thread to another model from its next message on', async () => {
@@ -842,6 +855,144 @@ describe('T3 Code provider, linked machines', () => {
         server.linkedMachines[0]!.status = 'reachable';
         server.linkedMachines[0]!.projects.pop();
         await expect(provider.createThread(input)).rejects.toThrow(/no T3 Code project/);
+    });
+
+    it("lists a linked machine's models and starts its thread on the picked one", async () => {
+        const { provider, server } = await linked();
+        server.linkedMachines[0]!.agents = [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [
+                    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+                    { id: 'claude-haiku-5-5' },
+                ],
+                constraints: [],
+            },
+            {
+                providerInstanceId: 'opencode',
+                driverKind: 'opencode',
+                displayName: 'OpenCode',
+                models: [{ id: 'big' }],
+                constraints: ['Provider instance is disabled.'],
+            },
+        ];
+        await expect(provider.listModels('env/mac')).resolves.toEqual({
+            models: [
+                {
+                    id: 'claudeAgent/claude-opus-5-5',
+                    label: 'Claude Opus 5.5',
+                    group: 'Claude',
+                    agent: 'claudeAgent',
+                },
+                {
+                    id: 'claudeAgent/claude-haiku-5-5',
+                    label: 'claude-haiku-5-5',
+                    group: 'Claude',
+                    agent: 'claudeAgent',
+                },
+            ],
+        });
+        // This machine's id is this machine's list.
+        expect((await provider.listModels('env-test')).defaultModel).toBeDefined();
+
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });
+        // A pick only this machine has runs the linked machine's default.
+        await provider.createThread({ ...input, model: 'codex/gpt-5' });
+        expect([...server.remoteThreads.values()].map(remote => remote.modelSelection)).toEqual([
+            { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+            undefined,
+        ]);
+    });
+
+    it('offers no models for a linked machine whose T3 Code cannot list them', async () => {
+        const { provider, server } = await linked();
+        await expect(provider.listModels('env/mac')).resolves.toEqual({ models: [] });
+        // The composer offered no pick there, so a saved one runs that machine's default.
+        await provider.createThread({
+            title: 't',
+            text: 'x',
+            attachments: [],
+            machine: 'env/mac',
+            model: 'claudeAgent/claude-opus-5-5',
+        });
+        expect([...server.remoteThreads.values()][0]?.modelSelection).toBeUndefined();
+    });
+
+    it('reuses the model list the composer just read, for a while', async () => {
+        const { provider, server } = await linked();
+        server.linkedMachines[0]!.agents = [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [{ id: 'claude-haiku-5-5' }],
+                constraints: [],
+            },
+        ];
+        const asked = () =>
+            server.calls.filter(call => call.tag === 'mcp:orchestrator_capabilities').length;
+        const input = {
+            title: 't',
+            text: 'x',
+            attachments: [],
+            machine: 'env/mac',
+            model: 'claudeAgent/claude-haiku-5-5',
+        };
+        await provider.listModels('env/mac');
+        await provider.createThread(input);
+        expect(asked()).toBe(1);
+        // The composer asks again each time it opens.
+        await provider.listModels('env/mac');
+        expect(asked()).toBe(2);
+
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(Date.now() + 61_000);
+            await provider.createThread(input);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(asked()).toBe(3);
+        expect([...server.remoteThreads.values()].map(remote => remote.modelSelection)).toEqual([
+            { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+            { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+        ]);
+    });
+
+    it("fails a picked model when the linked machine's models can't be read now", async () => {
+        const { provider, server } = await linked();
+        server.linkedMachines[0]!.agentsError = 'orchestration_error: MacBook did not answer.';
+        await expect(provider.listModels('env/mac')).resolves.toEqual({ models: [] });
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        await expect(
+            provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' }),
+        ).rejects.toThrow(
+            "Couldn't check that MacBook has the picked model, so no thread was started: MacBook did not answer.",
+        );
+        expect(server.remoteThreads.size).toBe(0);
+        // Without a pick there is nothing to check.
+        await provider.createThread(input);
+        expect(server.remoteThreads.size).toBe(1);
+
+        // A failure isn't kept: the next launch asks again.
+        delete server.linkedMachines[0]!.agentsError;
+        server.linkedMachines[0]!.agents = [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [{ id: 'claude-haiku-5-5' }],
+                constraints: [],
+            },
+        ];
+        await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });
+        expect([...server.remoteThreads.values()].at(-1)?.modelSelection).toEqual({
+            instanceId: 'claudeAgent',
+            model: 'claude-haiku-5-5',
+        });
     });
 
     it('never falls back to this machine when the picked one is gone', async () => {

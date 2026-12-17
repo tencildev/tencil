@@ -37,6 +37,7 @@ import {
 } from '../lib/connection.ts';
 import { buildSelector } from '../lib/element-context.ts';
 import { newId } from '../lib/id.ts';
+import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
@@ -107,8 +108,12 @@ export function Composer() {
     useEffect(() => {
         if (!pending || !providerReady) return;
         refreshProviderThreads();
-        refreshProviderModels();
     }, [pending, providerReady, providerId]);
+    // Each machine has models of its own.
+    const machineId = settings.value?.machine;
+    useEffect(() => {
+        if (pending && providerReady) refreshProviderModels();
+    }, [pending, providerReady, providerId, machineId]);
     useEffect(() => {
         if (pending && providerReady && otherMachines) refreshProviderMachines();
     }, [pending, providerReady, providerId, otherMachines]);
@@ -149,12 +154,13 @@ export function Composer() {
     // A continued thread keeps its own machine; only new threads can pick one. Tencil
     // Cloud runs on machines and a model of its own, so there is nothing to pick there.
     const machines = cloud || existing || !otherMachines ? undefined : machineChoices(target?.id);
-    // Models are this machine's; another machine runs its project's default.
-    // Auto balance may pick this machine, where the model picked here counts.
-    const elsewhere =
-        machines?.current &&
-        machines.current.id !== machines.fallback?.id &&
-        machines.current.id !== AUTO_MACHINE;
+    // T3 Code can't send images to another machine yet, so none are offered there: not
+    // for a thread running on one, nor while it isn't known yet where a new one runs.
+    const imagesAllowed =
+        cloud ||
+        (existing
+            ? !onOtherMachine(target?.id, existing.id)
+            : newThreadTakesImages(target?.id, settings.value?.machine, providerMachines.value));
     // A continued thread keeps the folder it works in; Tencil Cloud makes a pull request.
     const workspace = cloud || existing ? null : workspaceChoice.value;
     const scope = commentScope(cloud ? 'cloud' : 'local');
@@ -163,9 +169,7 @@ export function Composer() {
         ? undefined
         : existing
           ? continuedModelChoices(target?.id, existing.id, threadModel)
-          : elsewhere
-            ? undefined
-            : modelChoices(target?.id);
+          : modelChoices(target?.id);
     // Only a change goes with the comment; the thread otherwise keeps its model.
     const switchTo =
         existing &&
@@ -184,11 +188,12 @@ export function Composer() {
                 ? anchorElement(pending.anchor, pending.element)
                 : null;
             // Turned off in Settings meanwhile: nothing is attached.
-            if (withScreenshot && screenshotAvailable.value && element) {
+            if (withScreenshot && screenshotAvailable.value && imagesAllowed && element) {
                 const shot = await captureElement(element, getHost());
                 if (shot) attachments.push(shot);
             }
-            attachments.push(...images);
+            // Pasted before another machine was picked: they'd never arrive.
+            if (imagesAllowed) attachments.push(...images);
             const id = newId();
             const anchor = { ...pending.anchor, selector: context.selector };
             const runSide: RunSide = cloud ? 'cloud' : 'local';
@@ -335,6 +340,7 @@ export function Composer() {
                 }
                 autoFocus
                 busy={busy}
+                pasteImages={imagesAllowed}
                 // Queued comments and discussions don't need the agent until it's tagged.
                 disabled={cloud ? blocked !== null : !ready && !batching && !comments}
                 onSubmit={submit}
@@ -342,7 +348,7 @@ export function Composer() {
                     draft.value = null;
                 }}
             >
-                {screenshotAvailable.value && (
+                {screenshotAvailable.value && imagesAllowed && (
                     <button
                         type="button"
                         class={`toggle${withScreenshot ? ' toggle-on' : ''}`}
@@ -468,12 +474,6 @@ export function Composer() {
             )}
             {cloud && <CloudHint />}
             {!cloud && !ready && target?.detail && <p class="hint">{target.detail}</p>}
-            {elsewhere && !batching && (
-                <p class="hint">
-                    Runs in this repository on {machines?.current?.label}, with its default model.
-                    Screenshots stay here.
-                </p>
-            )}
         </div>
     );
 }
@@ -735,6 +735,8 @@ function withSpacing(context: ElementContext, pending: Draft): ElementContext {
 function modelChoices(providerId: string | undefined): ModelChoices | undefined {
     const list = providerModels.value;
     if (!list || list.provider !== providerId || list.models.length === 0) return undefined;
+    // Asked for before the machine changed: another machine's models.
+    if ((list.machine ?? null) !== (settings.value?.machine ?? null)) return undefined;
     const find = (id: string | undefined) => list.models.find(model => model.id === id);
     // A pick whose agent went away falls back to the default, here and in the provider.
     const picked = find(settings.value?.model);

@@ -228,7 +228,20 @@ export class Bridge {
                     return;
                 }
                 case 'provider.models': {
-                    client.send(await this.#models(message));
+                    if (message.threadId || message.providerThreadId) {
+                        client.send(await this.#models(message));
+                        return;
+                    }
+                    // Not waited for: another machine's models come over T3 Code's MCP, and
+                    // a comment sent meanwhile would wait behind them.
+                    void this.#models(message).then(
+                        answer => client.send(answer),
+                        (error: unknown) =>
+                            client.send({
+                                type: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            }),
+                    );
                     return;
                 }
                 case 'model.select': {
@@ -852,10 +865,12 @@ export class Bridge {
         const providerThreadId = pin ? pin.provider.threadId : message.providerThreadId;
         if (!providerThreadId) {
             if (pin) throw new Error('This pin has no agent thread yet');
+            const machine = this.#options.providers.machineFor(provider.id);
             return {
                 type: 'provider.models',
                 provider: provider.id,
-                ...((await provider.listModels?.()) ?? { models: [] }),
+                ...(machine ? { machine } : {}),
+                ...((await provider.listModels?.(machine)) ?? { models: [] }),
             };
         }
         // Opening a pin asks for these; an agent that's offline just offers no switch.

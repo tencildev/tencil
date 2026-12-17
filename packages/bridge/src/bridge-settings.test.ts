@@ -115,12 +115,14 @@ describe('project settings', () => {
     it("starts new threads on the model picked for the project's provider", async () => {
         const { bridge, client, received, fakes } = setup();
         await bridge.handle(client, { type: 'provider.models' });
-        expect(received.at(-1)).toEqual({
-            type: 'provider.models',
-            provider: 't3code',
-            models: [{ id: 't3code/fast', label: 'Fast', group: 'T3 Code' }],
-            defaultModel: 't3code/fast',
-        });
+        await vi.waitFor(() =>
+            expect(received.at(-1)).toEqual({
+                type: 'provider.models',
+                provider: 't3code',
+                models: [{ id: 't3code/fast', label: 'Fast', group: 'T3 Code' }],
+                defaultModel: 't3code/fast',
+            }),
+        );
 
         await bridge.handle(client, { type: 'model.select', model: 't3code/fast' });
         expect(received.at(-1)).toEqual({
@@ -162,6 +164,16 @@ describe('project settings', () => {
         });
         await bridge.handle(client, pin('a'));
         expect(fakes.get('t3code')?.created.at(-1)?.machine).toBe('env-mac');
+        // New threads there offer that machine's models, marked as its.
+        await bridge.handle(client, { type: 'provider.models' });
+        await vi.waitFor(() =>
+            expect(received.at(-1)).toEqual({
+                type: 'provider.models',
+                provider: 't3code',
+                machine: 'env-mac',
+                models: [{ id: 't3code/on-env-mac', label: 'env-mac', group: 'T3 Code' }],
+            }),
+        );
 
         await bridge.handle(client, { type: 'settings.update', provider: 'claude-code' });
         await bridge.handle(client, pin('b'));

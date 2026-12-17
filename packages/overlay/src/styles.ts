@@ -342,6 +342,8 @@ kbd {
   padding: 8px 8px 3px; color: var(--n-500); font-size: 11px; font-weight: 500;
 }
 .model-toggle, .machine-toggle { min-width: 0; max-width: 150px; font-size: 12px; }
+/* It gives up room when the toolbar is full, so it can take what's free. */
+.model-toggle { max-width: 200px; }
 .composer-batch { color: var(--accent-text); }
 /* Where the comment runs: Tencil Cloud, or this computer. Round icons in the toolbar; the
    picked "This computer" grows to name its machine, cut at about eight characters. */
