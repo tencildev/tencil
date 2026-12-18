@@ -811,6 +811,69 @@ test('closes the workspace and machine menus on a press outside them', async ({ 
     await expect(workspace).toHaveText('Current checkout');
 });
 
+test('closes an open menu of the comment box with Escape, not the box', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    await input.fill('Make the heading bolder');
+    const menu = composer.getByRole('listbox');
+    // An Escape that closes a menu never gets to the page.
+    await page.evaluate(() => {
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') document.body.dataset.escaped = 'true';
+        });
+    });
+
+    for (const name of [
+        'composer-provider',
+        'model-toggle',
+        'machine-toggle',
+        'workspace-toggle',
+    ]) {
+        const toggle = composer.locator(`.${name}`);
+        // Focus moves without a press, which would close some of the menus by itself.
+        const focuses = {
+            toggle: () => expect(toggle).toBeFocused(),
+            field: async () => {
+                await input.focus();
+                await expect(input).toBeFocused();
+            },
+            page: async () => {
+                await toggle.evaluate((button: HTMLElement) => button.blur());
+                expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
+            },
+        };
+        for (const [where, focus] of Object.entries(focuses)) {
+            await test.step(`${name}, focus on the ${where}`, async () => {
+                await toggle.click();
+                await focus();
+                await expect(menu).toBeVisible();
+                await page.keyboard.press('Escape');
+                await expect(menu).toHaveCount(0);
+                await expect(input).toHaveValue('Make the heading bolder');
+            });
+        }
+    }
+    await expect(page.locator('body')).not.toHaveAttribute('data-escaped');
+
+    // Settings opened over the box takes its own Escape first.
+    await composer.locator('.model-toggle').click();
+    await overlay(page).locator('.tool[title="Settings"]').click();
+    const settings = overlay(page).locator('.settings-panel');
+    await settings.getByRole('button').first().focus();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(menu).toBeVisible();
+
+    // With the menu closed, the next Escape cancels the comment as before.
+    await input.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await input.press('Escape');
+    await expect(composer).toHaveCount(0);
+});
+
 test('closes the workspace menu where no press is heard, and before the next comment', async ({
     page,
 }) => {
@@ -854,9 +917,10 @@ test('closes the workspace menu where no press is heard, and before the next com
     // Left open while the comment box closes: the next one starts without it.
     await toggle.click();
     await expect(menu).toBeVisible();
-    await input.press('Escape');
-    await expect(composer).toHaveCount(0);
+    // Escape would close the menu first: pick again with the shortcut, from the page.
+    await toggle.evaluate((button: HTMLElement) => button.blur());
     await page.keyboard.press('c');
+    await expect(composer).toHaveCount(0);
     await heading.click();
     await expect(composer).toBeVisible();
     await expect(menu).toHaveCount(0);

@@ -8,6 +8,7 @@ import { offsetsIn } from './position.ts';
 import { selectionTarget } from './selection.ts';
 import { holding, matches, recording, shortcuts } from './shortcuts.ts';
 import {
+    composerMenu,
     currentPage,
     dockHidden,
     draft,
@@ -321,7 +322,10 @@ export function installPicker(host: HTMLElement): () => void {
                 cancelDrag();
                 swallowClick = true;
             } else if (mode.value === 'picking') stopPicking();
-            else if (draft.value) draft.value = null;
+            else if (draft.value && composerMenu.value) {
+                composerMenu.value = null;
+                event.stopImmediatePropagation();
+            } else if (draft.value) draft.value = null;
             else if (rulerAnchor.value) rulerAnchor.value = null;
             else if (openThreadId.value) openThreadId.value = null;
             else if (inboxOpen.value) inboxOpen.value = false;
