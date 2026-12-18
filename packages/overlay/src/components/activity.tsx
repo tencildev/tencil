@@ -1,8 +1,8 @@
 import { signal } from '@preact/signals';
-import { CLONE_STEP, type StepKind, type Thread, type ThreadStep } from '@tencildev/protocol';
+import type { StepKind, Thread, ThreadStep } from '@tencildev/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { send } from '../lib/connection.ts';
-import { clock, duration, elapsed, summary } from '../lib/steps.ts';
+import { clock, duration, elapsed, summary, turnStart } from '../lib/steps.ts';
 import {
     AgentIcon,
     CheckIcon,
@@ -269,16 +269,4 @@ function useNow(active: boolean): number {
         return () => clearInterval(timer);
     }, [active]);
     return active ? now : Date.now();
-}
-
-/**
- * When this turn began: the latest comment or reply, else its first step. A pin that waited
- * for its project began with the clone, which may be long after its comment.
- */
-function turnStart(thread: Thread, steps: ThreadStep[]): number | undefined {
-    const clone = steps.find(step => step.id.startsWith(CLONE_STEP));
-    if (clone) return Date.parse(clone.startedAt);
-    const ask = thread.messages.findLast(message => message.role === 'user');
-    const at = ask?.createdAt ?? steps[0]?.startedAt;
-    return at ? Date.parse(at) : undefined;
 }

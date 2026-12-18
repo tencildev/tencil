@@ -142,6 +142,8 @@ export const MissingProject = z.object({
     repository: z.string(),
     /** Where the project could go there; the user can change it. */
     folder: z.string().optional(),
+    /** Set while it's cloned for a queued comment: that goes back in the queue if it's cut short. */
+    queued: z.boolean().optional(),
 });
 export type MissingProject = z.infer<typeof MissingProject>;
 

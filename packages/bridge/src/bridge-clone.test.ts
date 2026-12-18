@@ -25,12 +25,14 @@ const missing = {
     folder: '/home/me/Code/site',
 };
 
-async function setup(options: { comments?: boolean; viewer?: Viewer } = {}) {
+async function setup(
+    options: { comments?: boolean; viewer?: Viewer; other?: FakeAgentProvider } = {},
+) {
     const provider = new FakeAgentProvider();
     provider.missingProject = missing;
     const store = new MemoryThreadStore();
     const bridge = new Bridge({
-        providers: ProjectProviders.of(provider),
+        providers: ProjectProviders.of(options.other ? [provider, options.other] : provider),
         store,
         project: { name: 'x', root: '/x' },
         version: '0',
@@ -177,6 +179,80 @@ describe('cloning the project onto a machine that lacks it', () => {
         expect(provider.created[0]?.text).toContain('Make it big');
         expect(thread('p1').provider.threadId).toBe(thread('p2').provider.threadId);
         expect(thread('p1').missingProject).toBeUndefined();
+    });
+
+    it('sends the batch with the agent it was cloned for, whatever is picked since', async () => {
+        const other = new FakeAgentProvider({ id: 'other' });
+        const { provider, bridge, client, pin, clone, thread } = await setup({ other });
+        await pin('p1', 'Make it red', { draft: true });
+        const drafts = [{ threadId: 'p1', number: 1 }];
+        await bridge.handle(client, { type: 'drafts.send', drafts });
+        await bridge.handle(client, { type: 'provider.select', provider: 'other' });
+        await clone('p1', { drafts });
+        await waitFor(() => thread('p1').status === 'working');
+        expect(provider.created).toMatchObject([{ machine: 'env-mini' }]);
+        expect(other.created).toHaveLength(0);
+    });
+
+    it('starts no agent for what was resolved while cloning', async () => {
+        const { provider, bridge, client, pin, clone, thread } = await setup();
+        const resolve = (threadId: string, resolved: boolean) =>
+            bridge.handle(client, { type: 'thread.resolve', threadId, resolved });
+        await pin('p1', 'Make it red');
+        let release = () => {};
+        provider.onClone = () => new Promise(done => (release = done));
+        await clone('p1');
+        await resolve('p1', true);
+        release();
+        await waitFor(() => thread('p1').status === 'error');
+        expect(provider.created).toHaveLength(0);
+
+        // Reopened, the offer is still there and starts it.
+        provider.onClone = undefined;
+        await resolve('p1', false);
+        await clone('p1');
+        await waitFor(() => thread('p1').status === 'working');
+
+        provider.missingProject = missing;
+        await pin('p2', 'Make it big', { draft: true });
+        await pin('p3', 'Make it bold', { draft: true });
+        const drafts = [
+            { threadId: 'p2', number: 2 },
+            { threadId: 'p3', number: 3 },
+        ];
+        await bridge.handle(client, { type: 'drafts.send', drafts });
+        provider.onClone = () => new Promise(done => (release = done));
+        await clone('p2', { drafts });
+        expect(thread('p2').missingProject?.queued).toBe(true);
+        await resolve('p2', true);
+        release();
+        await waitFor(() => thread('p3').status === 'working');
+        expect(thread('p2').status).toBe('draft');
+        expect(provider.created.at(-1)?.text).toContain('Make it bold');
+        expect(provider.created.at(-1)?.text).not.toContain('Make it big');
+    });
+
+    it('keeps an image a teammate adds while the pin tries to start', async () => {
+        const ada: Viewer = { name: 'Ada', access: 'write' };
+        const { provider, bridge, client, pin, clone, thread } = await setup({
+            comments: true,
+            viewer: ada,
+        });
+        const reply = (text: string, attachments = [pasted]) =>
+            bridge.handle(client, { type: 'thread.reply', threadId: 'p1', text, attachments });
+        await pin('p1', 'This looks off');
+        const create = provider.createThread.bind(provider);
+        const extra = { ...pasted, name: 'extra.png' };
+        provider.createThread = async input => {
+            provider.createThread = create;
+            await reply('Like this', [extra]);
+            return create(input);
+        };
+        await reply('@tencil make it red');
+        expect(thread('p1').missingProject).toEqual(missing);
+        await clone('p1');
+        await waitFor(() => thread('p1').status === 'working');
+        expect(provider.created[0]?.attachments).toEqual([pasted, extra]);
     });
 
     it('hands over the discussion too, and only for who can start the agent', async () => {

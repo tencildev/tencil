@@ -50,11 +50,21 @@ export class MemoryThreadStore implements ThreadStore {
  */
 export function settleInterrupted(thread: Thread): Thread {
     if (thread.status !== 'starting' || thread.provider.threadId) return thread;
+    if (thread.missingProject) {
+        // Its project was being cloned: that can be asked for again, for a whole batch too.
+        const { queued, ...missingProject } = thread.missingProject;
+        return {
+            ...thread,
+            status: queued ? 'draft' : 'error',
+            statusDetail: 'Tencil stopped while the project was being cloned',
+            missingProject,
+            steps: undefined,
+        };
+    }
     return {
         ...thread,
         status: 'error',
         statusDetail: 'Bridge stopped before the thread was created',
-        // A clone of the project that was under way; it can be asked for again.
         steps: undefined,
     };
 }

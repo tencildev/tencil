@@ -242,9 +242,9 @@ export class T3CodeProvider implements Provider {
     /** Linked machine → its project for this repository. */
     #remoteProjects = new Map<string, string>();
     /** Clones under way, by machine: pins that wait for the same one share it. */
-    readonly #clones = new Map<string, Promise<void>>();
-    /** Cloned there but not added to its T3 Code yet, so a retry doesn't clone again. */
-    readonly #clonedFolders = new Map<string, string>();
+    readonly #clones = new Map<string, { folder: string; done: Promise<void> }>();
+    /** Cloned there but not added to its T3 Code yet: a retry finds the folder in use, and uses it. */
+    readonly #clonedFolders = new Map<string, { folder: string; cwd: string }>();
     /** Auto picks one at a time, so comments sent together see each other's threads. */
     #autoPicks: Promise<unknown> = Promise.resolve();
     /** Threads started lately (or being started), per machine, for until T3 Code lists them. */
@@ -991,21 +991,28 @@ export class T3CodeProvider implements Provider {
         this.#log(
             `New thread on ${link.label}${modelSelection ? `, ${modelId(modelSelection)}` : ''}`,
         );
-        const launched = await this.#requireMcp().call<{ threadId: string }>('t3_thread_launch', {
-            environmentId: link.environmentId,
-            projectId,
-            title: input.title,
-            // T3 Code can't send attachments to another machine yet.
-            message: withoutScreenshotNote(input.text, input.attachments.length),
-            runtimeMode: this.#runtimeMode(),
-            interactionMode: this.#options.interactionMode ?? 'default',
-            ...(modelSelection ? { modelSelection } : {}),
-            // Always said: a project there can default to worktrees. A worktree starts from
-            // what that machine's checkout has, whatever branch this one is on.
-            workspaceStrategy:
-                input.workspace === 'worktree'
-                    ? { type: 'worktree', baseRef: 'HEAD', startFromOrigin: false }
-                    : { type: 'root' },
+        const launch = (projectId: string) =>
+            this.#requireMcp().call<{ threadId: string }>('t3_thread_launch', {
+                environmentId: link.environmentId,
+                projectId,
+                title: input.title,
+                // T3 Code can't send attachments to another machine yet.
+                message: withoutScreenshotNote(input.text, input.attachments.length),
+                runtimeMode: this.#runtimeMode(),
+                interactionMode: this.#options.interactionMode ?? 'default',
+                ...(modelSelection ? { modelSelection } : {}),
+                // Always said: a project there can default to worktrees. A worktree starts from
+                // what that machine's checkout has, whatever branch this one is on.
+                workspaceStrategy:
+                    input.workspace === 'worktree'
+                        ? { type: 'worktree', baseRef: 'HEAD', startFromOrigin: false }
+                        : { type: 'root' },
+            });
+        const launched = await launch(projectId).catch(async (error: unknown) => {
+            if (!/project was not found/i.test(errorMessage(error))) throw error;
+            // Removed there since Tencil last looked: find it again, or offer to clone it.
+            this.#remoteProjects.delete(link.environmentId);
+            return launch(await this.#remoteProject(connection, link));
         });
         const providerThreadId = remoteId(link.environmentId, launched.threadId);
         return {
@@ -1185,10 +1192,15 @@ export class T3CodeProvider implements Provider {
 
     cloneProject({ machine, folder }: CloneProjectInput): Promise<void> {
         const running = this.#clones.get(machine);
-        if (running) return running;
-        const clone = this.#cloneTo(machine, folder).finally(() => this.#clones.delete(machine));
-        this.#clones.set(machine, clone);
-        return clone;
+        if (running?.folder === folder) return running.done;
+        if (running) {
+            return Promise.reject(
+                new Error(`The project is being cloned to ${running.folder} there already.`),
+            );
+        }
+        const done = this.#cloneTo(machine, folder).finally(() => this.#clones.delete(machine));
+        this.#clones.set(machine, { folder, done });
+        return done;
     }
 
     async #cloneTo(environmentId: string, folder: string): Promise<void> {
@@ -1211,21 +1223,22 @@ export class T3CodeProvider implements Provider {
         const remoteUrl = cloneUrl(connection.project);
         if (!remoteUrl) throw new Error(`"${connection.project.title}" has no git remote to clone`);
 
-        let cwd = this.#clonedFolders.get(environmentId);
-        if (!cwd) {
-            this.#log(`Cloning ${repositoryKey(connection.project)} to ${folder} on ${link.label}`);
-            const cloned = await this.#requireMcp()
-                .call<{ cwd: string }>(
-                    't3_project_clone',
-                    { environmentId, remoteUrl, destinationPath: folder },
-                    { timeoutMs: this.#timeouts.cloneMs },
-                )
-                .catch((error: unknown) => {
-                    throw cloneFailure(error, link);
-                });
-            cwd = cloned.cwd;
-            this.#clonedFolders.set(environmentId, cwd);
-        }
+        this.#log(`Cloning ${repositoryKey(connection.project)} to ${folder} on ${link.label}`);
+        const { cwd } = await this.#requireMcp()
+            .call<{ cwd: string }>(
+                't3_project_clone',
+                { environmentId, remoteUrl, destinationPath: folder },
+                { timeoutMs: this.#timeouts.cloneMs },
+            )
+            .catch((error: unknown) => {
+                // Full of the clone from an earlier try, when only adding it failed.
+                const before = this.#clonedFolders.get(environmentId);
+                if (before?.folder === folder && /is not empty/i.test(errorMessage(error))) {
+                    return before;
+                }
+                throw cloneFailure(error, link);
+            });
+        this.#clonedFolders.set(environmentId, { folder, cwd });
         const project = await this.#requireMcp().call<{ id: string }>('t3_project_create', {
             environmentId,
             title: identity?.name ?? connection.project.title,

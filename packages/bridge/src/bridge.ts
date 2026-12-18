@@ -413,6 +413,11 @@ export class Bridge {
         },
     ): Promise<void> {
         const { title } = this.#require(threadId);
+        /** Images added to the pin while it was starting. */
+        const added = () =>
+            (this.#draftAttachments.get(threadId) ?? []).filter(
+                image => !attachments.includes(image),
+            );
         try {
             const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
@@ -430,7 +435,7 @@ export class Bridge {
                 machine,
                 workspace,
             });
-            this.#draftAttachments.delete(threadId);
+            this.#keepImages(threadId, added());
             this.#update(threadId, current => ({
                 ...current,
                 status: 'working',
@@ -448,7 +453,7 @@ export class Bridge {
         } catch (error) {
             const failure = startFailure(error);
             // It can start after all once the project is cloned there, with its images.
-            if (failure.missingProject) this.#draftAttachments.set(threadId, attachments);
+            if (failure.missingProject) this.#keepImages(threadId, [...attachments, ...added()]);
             this.#update(threadId, current => ({ ...current, status: 'error', ...failure }));
         }
     }
@@ -482,34 +487,51 @@ export class Bridge {
             detail: message.folder,
             startedAt: new Date().toISOString(),
         };
-        const all = (change: Partial<Thread>) => {
-            for (const id of pins) this.#update(id, current => ({ ...current, ...change }));
+        const all = (change: Partial<Thread>, ids = pins) => {
+            for (const id of ids) this.#update(id, current => ({ ...current, ...change }));
         };
-        all({ status: 'starting', statusDetail: undefined, steps: [step] });
+        /** Nothing started: back to the offer, with the folder as it was typed. */
+        const offerAgain = (statusDetail: string, ids = pins) =>
+            all(
+                {
+                    status: queued ? 'draft' : 'error',
+                    statusDetail,
+                    missingProject: { ...missingProject, folder: message.folder },
+                    steps: undefined,
+                },
+                ids,
+            );
+        all({
+            status: 'starting',
+            statusDetail: undefined,
+            missingProject: { ...missingProject, ...(queued && { queued }) },
+            steps: [step],
+        });
 
         try {
             await provider.cloneProject({ machine: machine.id, folder: message.folder });
         } catch (error) {
-            all({
-                status: queued ? 'draft' : 'error',
-                statusDetail: error instanceof Error ? error.message : String(error),
-                // Kept as it was typed, to fix and try again.
-                missingProject: { ...missingProject, folder: message.folder },
-                steps: undefined,
-            });
+            offerAgain(error instanceof Error ? error.message : String(error));
             return;
         }
         this.#options.log?.(`Cloned ${repository} onto ${machine.label}`);
+        // Resolved while it was cloning: no agent, unless it's reopened and asked for again.
+        const resolved = pins.filter(id => this.#options.store.get(id)?.resolved);
+        offerAgain('Resolved while the project was being cloned, so no agent started', resolved);
+        const open = pins.filter(id => !resolved.includes(id));
         if (queued) {
-            all({ status: 'draft', missingProject: undefined, steps: undefined });
-            await this.#sendDrafts(drafts, machine.id);
+            all({ status: 'draft', missingProject: undefined, steps: undefined }, open);
+            await this.#sendDrafts(
+                drafts.filter(draft => open.includes(draft.threadId)),
+                { provider, machine: machine.id },
+            );
             return;
         }
         const done: ThreadStep = { ...step, status: 'done', endedAt: new Date().toISOString() };
-        all({ missingProject: undefined, steps: [done] });
-        // Deleted while it was cloning: nothing to start any more.
+        all({ missingProject: undefined, steps: [done] }, open);
+        // Deleted while it was cloning: nothing to start either.
         const current = this.#options.store.get(thread.id);
-        if (!current) return;
+        if (!current || current.resolved) return;
         const { context, pageUrl, messages } = current;
         const ask = messages.findLast(m => m.role === 'user');
         if (!ask || !context || !pageUrl) throw new Error('This pin has no element to work on');
@@ -572,10 +594,13 @@ export class Bridge {
         this.#broadcastThread(store.get(message.id)!, true);
     }
 
-    /** Queued comments go out together: one message, one new provider thread, shared by their pins. */
+    /**
+     * Queued comments go out together: one message, one new provider thread, shared by their
+     * pins. `on` is where, instead of what's picked for new threads.
+     */
     async #sendDrafts(
         entries: Extract<ClientMessage, { type: 'drafts.send' }>['drafts'],
-        pickedMachine?: string,
+        on?: { provider: Provider; machine: string },
     ): Promise<void> {
         const drafts = entries.flatMap(({ threadId, number }) => {
             const thread = this.#options.store.get(threadId);
@@ -584,7 +609,7 @@ export class Bridge {
                 : [];
         });
         if (drafts.length === 0) return;
-        const provider = this.#provider();
+        const provider = on?.provider ?? this.#provider();
         const attachments: ImageAttachment[] = [];
         const comments = drafts.map(({ thread, number, context, pageUrl }) => {
             const own = this.#draftAttachments.get(thread.id) ?? [];
@@ -605,7 +630,7 @@ export class Bridge {
             };
         });
         const workspace = this.#options.providers.workspaceFor(provider);
-        const machine = pickedMachine ?? this.#options.providers.machineFor(provider.id);
+        const machine = on?.machine ?? this.#options.providers.machineFor(provider.id);
         const text =
             drafts.length === 1
                 ? renderPrompt({
@@ -621,6 +646,7 @@ export class Bridge {
             this.#update(thread.id, current => ({
                 ...current,
                 status: 'starting',
+                missingProject: undefined,
                 messages: [echo],
                 provider: { id: provider.id },
             }));
@@ -1030,6 +1056,15 @@ export class Bridge {
         this.#draftAttachments.set(threadId, held.slice(-MAX_HELD_ATTACHMENTS));
     }
 
+    /** The images a pin still has to send, if it's still there. */
+    #keepImages(threadId: string, images: ImageAttachment[]): void {
+        if (images.length > 0 && this.#options.store.get(threadId)) {
+            this.#draftAttachments.set(threadId, images);
+        } else {
+            this.#draftAttachments.delete(threadId);
+        }
+    }
+
     /**
      * A thread the provider started for its pins is archived once every pin on it is
      * resolved, and reopened when one is reopened. It isn't watched while archived.
@@ -1251,7 +1286,6 @@ export class Bridge {
     }
 }
 
-/** For the log: where a new thread runs, when that isn't this machine. */
 /** What a pin says when its agent thread didn't start. */
 function startFailure(error: unknown): Pick<Thread, 'statusDetail' | 'missingProject'> {
     return {
@@ -1267,6 +1301,7 @@ function teamComments(messages: ThreadMessage[]): Array<{ name: string; text: st
         .map(m => ({ name: m.author?.name ?? 'Someone', text: m.text }));
 }
 
+/** For the log: where a new thread runs, when that isn't this machine. */
 function onMachine(created: CreatedThread): string {
     return created.machine ? ` on ${created.machine}` : '';
 }

@@ -590,7 +590,7 @@ export class FakeT3Server {
             case 't3_thread_launch': {
                 const target = machine(args.environmentId);
                 if (!target.projects.some(p => p.id === args.projectId)) {
-                    throw new Error('invalid_request: Unknown project.');
+                    throw new Error('invalid_request: The project was not found.');
                 }
                 const remote: FakeRemoteThread = {
                     id: randomUUID(),

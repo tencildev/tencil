@@ -925,15 +925,61 @@ describe('T3 Code provider, linked machines', () => {
             });
         });
 
-        it("doesn't clone again when only adding it failed", async () => {
-            const { provider, mac, calls } = await lacking();
+        it('uses the clone it made when only adding it failed', async () => {
+            const { provider, mac } = await lacking();
             mac.createError = 'orchestration_error: Busy.';
             const clone = { machine: 'env/mac', folder: '/Users/me/Code/site' };
             await expect(provider.cloneProject(clone)).rejects.toThrow('Busy.');
             mac.createError = undefined;
             await provider.cloneProject(clone);
-            expect(calls('t3_project_clone')).toHaveLength(1);
             expect(mac.projects.at(-1)?.workspaceRoot).toBe(clone.folder);
+        });
+
+        it('clones to the folder asked for now, and again once the first is gone', async () => {
+            const { provider, mac } = await lacking();
+            mac.createError = 'orchestration_error: Busy.';
+            const clone = (folder: string) => provider.cloneProject({ machine: 'env/mac', folder });
+            await expect(clone('/Users/me/a')).rejects.toThrow('Busy.');
+            await expect(clone('/Users/me/b')).rejects.toThrow('Busy.');
+            // Not the one of an earlier try: that's in use like any other.
+            await expect(clone('/Users/me/a')).rejects.toThrow(/is not empty/);
+
+            mac.createError = undefined;
+            mac.folders = [];
+            await clone('/Users/me/b');
+            expect(mac.folders).toEqual(['/Users/me/b']);
+            expect(mac.projects.at(-1)?.workspaceRoot).toBe('/Users/me/b');
+        });
+
+        it('refuses another folder while a clone is under way', async () => {
+            const { provider, calls } = await lacking();
+            const clone = (folder: string) => provider.cloneProject({ machine: 'env/mac', folder });
+            const first = clone('/Users/me/a');
+            await expect(clone('/Users/me/b')).rejects.toThrow('being cloned to /Users/me/a');
+            await first;
+            expect(calls('t3_project_clone')).toHaveLength(1);
+        });
+
+        it('offers it again for a project removed there since', async () => {
+            const { provider, mac, server } = await lacking();
+            const clone = { machine: 'env/mac', folder: '/Users/me/Code/site' };
+            await provider.cloneProject(clone);
+            await provider.createThread(input);
+            mac.projects.pop();
+            await expect(provider.createThread(input)).rejects.toMatchObject({
+                name: 'MissingProjectError',
+            });
+
+            // Added again by hand: found, and started at the first try.
+            await provider.createThread(input).catch(() => {});
+            mac.projects.push({
+                id: 'again',
+                title: 'site',
+                workspaceRoot: '/Users/me/again',
+                repositoryIdentity: { canonicalKey: REPO },
+            });
+            await provider.createThread(input);
+            expect([...server.remoteThreads.values()].at(-1)?.projectId).toBe('again');
         });
 
         it('clones nothing when the project was added there meanwhile', async () => {
@@ -1360,7 +1406,7 @@ describe('T3 Code provider, linked machines', () => {
             // The project goes away after Tencil found it: the launch itself fails.
             server.linkedMachines[0]!.projects.pop();
             busyHere(server);
-            await expect(provider.createThread(auto)).rejects.toThrow(/Unknown project/);
+            await expect(provider.createThread(auto)).rejects.toThrow(/no T3 Code project/);
             expect(server.threads.size).toBe(1);
             expect(server.remoteThreads.size).toBe(1);
         });
