@@ -934,7 +934,12 @@ test('clones the project for a whole batch, then sends it', async ({ page }) => 
     await expect(queued).toHaveCount(2);
     const thread = overlay(page).locator('.thread');
     await expect(thread.locator('.status-queued')).toContainText('Workshop has no T3 Code project');
-    await expect(thread.getByLabel('New folder on Workshop')).toHaveValue('~/tencil');
+    const folder = thread.getByLabel('New folder on Workshop');
+    await expect(folder).toHaveValue('~/tencil');
+    await folder.fill('tencil');
+    await folder.press('Enter');
+    await expect(thread.locator('.status-queued')).toContainText('Give the whole path');
+    await folder.fill('~/tencil');
     await thread.getByRole('button', { name: 'Clone it there' }).click();
     await expect(thread.locator('.activity-title')).toContainText('Cloning tencil onto Workshop');
     await expect(thread.locator('.message-user')).toContainText(

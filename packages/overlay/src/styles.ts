@@ -725,7 +725,7 @@ kbd {
 .status-waiting { color: var(--warn); }
 .status-queued { height: auto; min-height: 1.25rem; margin-top: 12px; }
 .status-queued .stop { margin-left: auto; flex: none; }
-.status-queued .status-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-queued .status-error { min-width: 0; overflow-wrap: anywhere; }
 .status-error { color: var(--error); }
 /* Why a run didn't start can be a few sentences (no credits, with where to get them): the line grows with it. */
 .status-long { height: auto; min-height: 1.25rem; overflow-wrap: anywhere; }

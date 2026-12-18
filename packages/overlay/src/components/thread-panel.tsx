@@ -89,11 +89,13 @@ export function ThreadPanel() {
             : thread.anchor
               ? resolveAnchor(thread.anchor)
               : null;
-    const size = { width: WIDTH, height };
+    // Narrower on a phone.
+    const width = Math.min(WIDTH, window.innerWidth - 24);
+    const size = { width, height };
     const placement = point
         ? popoverPosition(point, size)
         : {
-              left: window.innerWidth - WIDTH - (inboxOpen.value ? 372 : 16),
+              left: window.innerWidth - width - (inboxOpen.value ? 372 : 16),
               top: 16,
               origin: 'top right',
           };
@@ -106,7 +108,7 @@ export function ThreadPanel() {
             style={{
                 left: `${left}px`,
                 top: `${top}px`,
-                width: `${WIDTH}px`,
+                width: `${width}px`,
                 transformOrigin: origin,
             }}
         >
@@ -286,7 +288,10 @@ function QueuedComment({ thread }: { thread: Thread }) {
         <>
             <div class="status-line status-queued">
                 {thread.statusDetail ? (
-                    <span class="status-error">Couldn't send: {thread.statusDetail}</span>
+                    <span class="status-error">
+                        {thread.missingProject ? '' : "Couldn't send: "}
+                        {thread.statusDetail}
+                    </span>
                 ) : (
                     `Queued with ${count === 1 ? 'no other comments' : `${count - 1} other ${count === 2 ? 'comment' : 'comments'}`}`
                 )}
