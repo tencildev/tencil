@@ -1005,7 +1005,8 @@ test('lets Auto balance start a pin here, and the next one elsewhere while that 
     const thread = overlay(page).locator('.thread');
     const comment = async (text: string) => {
         await page.keyboard.press('c');
-        await page.getByRole('heading', { level: 1 }).click();
+        // Off the middle, where the pin of the agent that still works sits.
+        await page.getByRole('heading', { level: 1 }).click({ position: { x: 20, y: 20 } });
         const input = composer.locator('textarea');
         await expect(input).toBeFocused();
         await input.fill(text);
