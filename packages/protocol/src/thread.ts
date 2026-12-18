@@ -132,6 +132,30 @@ export const ThreadStep = z.object({
 });
 export type ThreadStep = z.infer<typeof ThreadStep>;
 
+/** Starts the `ThreadStep.id` of the bridge's own step: cloning the project (`project.clone`). */
+export const CLONE_STEP = 'clone:';
+
+/** Why a pin couldn't start: the machine it was meant for doesn't have the project yet. */
+export const MissingProject = z.object({
+    machine: z.object({ id: z.string(), label: z.string() }),
+    /** The repository it lacks, e.g. `github.com/owner/name`. */
+    repository: z.string(),
+    /** Where the project could go there; the user can change it. */
+    folder: z.string().optional(),
+});
+export type MissingProject = z.infer<typeof MissingProject>;
+
+/** `Provider.createThread` throws this when `Provider.cloneProject` can fix it. */
+export class MissingProjectError extends Error {
+    readonly missing: MissingProject;
+
+    constructor(message: string, missing: MissingProject) {
+        super(message);
+        this.name = 'MissingProjectError';
+        this.missing = missing;
+    }
+}
+
 /**
  * A conversation Tencil tracks, backed by one provider thread. Owned and
  * persisted by the bridge. Pinned threads sit on an element of a page;
@@ -146,6 +170,8 @@ export const Thread = z.object({
     context: ElementContext.optional(),
     status: ThreadStatus,
     statusDetail: z.string().optional(),
+    /** It couldn't start for want of the project on its machine; `project.clone` puts it there. */
+    missingProject: MissingProject.optional(),
     resolved: z.boolean().default(false),
     messages: z.array(ThreadMessage),
     provider: z.object({

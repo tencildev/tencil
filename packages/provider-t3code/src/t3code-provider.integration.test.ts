@@ -8,10 +8,10 @@ import {
     type ThreadSink,
     type ThreadStatus,
 } from '@tencildev/protocol';
-import { CODEX_PROVIDER, FakeT3Server, waitFor } from '@tencildev/testing';
+import { CODEX_PROVIDER, type FakeProject, FakeT3Server, waitFor } from '@tencildev/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CredentialStore } from './auth.ts';
-import { T3CodeProvider, type T3CodeProviderOptions } from './t3code-provider.ts';
+import { suggestFolder, T3CodeProvider, type T3CodeProviderOptions } from './t3code-provider.ts';
 
 const FAST = {
     httpMs: 300,
@@ -20,6 +20,7 @@ const FAST = {
     retryMaxMs: 100,
     remoteBusyMs: 50,
     remoteIdleMs: 200,
+    cloneMs: 2_000,
 };
 const PNG =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -614,7 +615,12 @@ describe('T3 Code provider, linked machines', () => {
         writeFileSync(join(t3Home, 'userdata', 'client-settings.json'), JSON.stringify(settings));
     }
 
-    async function linked(options: { status?: 'reachable' | 'expired' } = {}) {
+    async function linked(
+        options: {
+            status?: 'reachable' | 'expired';
+            repository?: FakeProject['repositoryIdentity'];
+        } = {},
+    ) {
         let server: FakeT3Server | undefined;
         const t3Home = projectDir();
         balancing(t3Home, { loadBalancingEnabled: true, loadBalancingWeights: {} });
@@ -623,7 +629,7 @@ describe('T3 Code provider, linked machines', () => {
             t3Home,
         });
         server = context.server;
-        server.projects[0]!.repositoryIdentity = { canonicalKey: REPO };
+        server.projects[0]!.repositoryIdentity = options.repository ?? { canonicalKey: REPO };
         server.linkedMachines.push({
             environmentId: 'env/mac',
             label: 'MacBook',
@@ -855,6 +861,132 @@ describe('T3 Code provider, linked machines', () => {
         server.linkedMachines[0]!.status = 'reachable';
         server.linkedMachines[0]!.projects.pop();
         await expect(provider.createThread(input)).rejects.toThrow(/no T3 Code project/);
+    });
+
+    describe('cloning the project onto a machine that lacks it', () => {
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        const remoteUrl = 'git@github.com:acme/site.git';
+
+        async function lacking(origin?: { canonicalKey: string; remoteUrl: string }) {
+            const context = await linked({
+                repository: {
+                    canonicalKey: REPO,
+                    locator: { remoteUrl },
+                    ...(origin && { origin }),
+                },
+            });
+            const mac = context.server.linkedMachines[0]!;
+            mac.projects = ['blog', 'shop'].map(name => ({
+                id: name,
+                title: name,
+                workspaceRoot: `/Users/me/Code/${name}`,
+                repositoryIdentity: { canonicalKey: `github.com/acme/${name}` },
+            }));
+            const calls = (tool: string) =>
+                context.server.calls.filter(call => call.tag === `mcp:${tool}`);
+            return { ...context, mac, calls };
+        }
+
+        it('says what is missing, then clones it, adds it and starts there', async () => {
+            const { provider, server, mac, calls } = await lacking();
+            await expect(provider.createThread(input)).rejects.toMatchObject({
+                name: 'MissingProjectError',
+                missing: {
+                    machine: { id: 'env/mac', label: 'MacBook' },
+                    repository: REPO,
+                    folder: '/Users/me/Code/site',
+                },
+            });
+
+            // Two pins waiting for the same clone share it.
+            const folder = '/Users/me/Code/site';
+            await Promise.all([
+                provider.cloneProject({ machine: 'env/mac', folder }),
+                provider.cloneProject({ machine: 'env/mac', folder }),
+            ]);
+            expect(calls('t3_project_clone').map(call => call.payload)).toEqual([
+                { environmentId: 'env/mac', remoteUrl, destinationPath: folder },
+            ]);
+            expect(mac.projects.at(-1)).toMatchObject({ workspaceRoot: folder });
+
+            // T3 Code hasn't read the new project's remote yet, and it starts there anyway.
+            await provider.createThread(input);
+            expect([...server.remoteThreads.values()][0]?.projectId).toBe(mac.projects.at(-1)?.id);
+        });
+
+        it("clones the user's fork, not the repository it came from", async () => {
+            const { provider, calls } = await lacking({
+                canonicalKey: 'github.com/me/site',
+                remoteUrl: 'git@github.com:me/site.git',
+            });
+            await provider.cloneProject({ machine: 'env/mac', folder: '/Users/me/site' });
+            expect(calls('t3_project_clone')[0]?.payload).toMatchObject({
+                remoteUrl: 'git@github.com:me/site.git',
+            });
+        });
+
+        it("doesn't clone again when only adding it failed", async () => {
+            const { provider, mac, calls } = await lacking();
+            mac.createError = 'orchestration_error: Busy.';
+            const clone = { machine: 'env/mac', folder: '/Users/me/Code/site' };
+            await expect(provider.cloneProject(clone)).rejects.toThrow('Busy.');
+            mac.createError = undefined;
+            await provider.cloneProject(clone);
+            expect(calls('t3_project_clone')).toHaveLength(1);
+            expect(mac.projects.at(-1)?.workspaceRoot).toBe(clone.folder);
+        });
+
+        it('clones nothing when the project was added there meanwhile', async () => {
+            const { provider, mac, calls } = await lacking();
+            mac.projects.push({
+                id: 'mac-site',
+                title: 'site',
+                workspaceRoot: '/Users/me/elsewhere',
+                repositoryIdentity: { canonicalKey: REPO },
+            });
+            await provider.cloneProject({ machine: 'env/mac', folder: '/Users/me/Code/site' });
+            expect(calls('t3_project_clone')).toHaveLength(0);
+        });
+
+        it('waits longer for a clone than for other calls, but not forever', async () => {
+            const { provider, server } = await lacking();
+            server.holdMcpReply = tool =>
+                tool === 't3_project_clone'
+                    ? new Promise(resolve => setTimeout(resolve, FAST.rpcMs + 300))
+                    : undefined;
+            await provider.cloneProject({ machine: 'env/mac', folder: '/Users/me/Code/site' });
+
+            const slow = await lacking();
+            slow.server.holdMcpReply = tool =>
+                tool === 't3_project_clone'
+                    ? new Promise(resolve => setTimeout(resolve, FAST.cloneMs + 300))
+                    : undefined;
+            await expect(
+                slow.provider.cloneProject({ machine: 'env/mac', folder: '/Users/me/Code/site' }),
+            ).rejects.toThrow(/took too long/);
+        });
+
+        it('says why it could not clone', async () => {
+            const { provider, mac } = await lacking();
+            const clone = (folder: string) => provider.cloneProject({ machine: 'env/mac', folder });
+            await expect(clone('Code/site')).rejects.toThrow(/whole path/);
+            await expect(clone('/Users/me/Code/blog')).rejects.toThrow(
+                "Couldn't clone onto MacBook: Destination path already exists and is not empty.",
+            );
+            mac.cloneError =
+                'invalid_request: Invalid parameters for tool \'t3_project_clone\': Unknown argument "environmentId". Accepted arguments: remoteUrl.';
+            await expect(clone('/Users/me/Code/site')).rejects.toThrow(/too old to clone/);
+            mac.status = 'unreachable';
+            await expect(clone('/Users/me/Code/site')).rejects.toThrow(/can't be reached/);
+        });
+
+        it('suggests a folder next to most repositories there', () => {
+            expect(suggestFolder(['/home/a/x', '/home/a/Code/y', '/home/a/Code/z'], 'site')).toBe(
+                '/home/a/Code/site',
+            );
+            expect(suggestFolder(['C:\\code\\x'], 'site')).toBe('C:\\code\\site');
+            expect(suggestFolder([], 'site')).toBe('~/site');
+        });
     });
 
     it("lists a linked machine's models and starts its thread on the picked one", async () => {

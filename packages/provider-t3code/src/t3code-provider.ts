@@ -4,8 +4,10 @@ import { access, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
     AUTO_MACHINE,
+    type CloneProjectInput,
     type CreatedThread,
     type CreateThreadInput,
+    MissingProjectError,
     type Provider,
     type ProviderInfo,
     type ProviderMachines,
@@ -91,6 +93,8 @@ export interface T3CodeProviderOptions {
         remoteIdleMs?: number;
         /** How long a linked machine's model list is reused by the launch after it. */
         remoteModelsMs?: number;
+        /** How long cloning the project onto a linked machine may take. */
+        cloneMs?: number;
     };
     log?: (message: string) => void;
 }
@@ -102,7 +106,10 @@ interface WireProject {
     defaultModelSelection?: ModelSelection | null;
     repositoryIdentity?: {
         canonicalKey?: string;
-        origin?: { canonicalKey?: string };
+        /** The remote `canonicalKey` is of, without credentials. */
+        locator?: { remoteUrl?: string };
+        /** The user's own fork, when the remote above is the repository it was forked from. */
+        origin?: { canonicalKey?: string; remoteUrl?: string };
         owner?: string;
         name?: string;
         displayName?: string;
@@ -215,6 +222,8 @@ const DEFAULT_TIMEOUTS = {
     remoteBusyMs: 2_000,
     remoteIdleMs: 15_000,
     remoteModelsMs: 60_000,
+    // Just under the 5 minutes after which Node's fetch gives up on a silent server itself.
+    cloneMs: 290_000,
 };
 
 export class T3CodeProvider implements Provider {
@@ -232,6 +241,10 @@ export class T3CodeProvider implements Provider {
     #mcp: McpClient | undefined;
     /** Linked machine → its project for this repository. */
     #remoteProjects = new Map<string, string>();
+    /** Clones under way, by machine: pins that wait for the same one share it. */
+    readonly #clones = new Map<string, Promise<void>>();
+    /** Cloned there but not added to its T3 Code yet, so a retry doesn't clone again. */
+    readonly #clonedFolders = new Map<string, string>();
     /** Auto picks one at a time, so comments sent together see each other's threads. */
     #autoPicks: Promise<unknown> = Promise.resolve();
     /** Threads started lately (or being started), per machine, for until T3 Code lists them. */
@@ -932,6 +945,7 @@ export class T3CodeProvider implements Provider {
         // Same server as the WebSocket; rebuilt if pairing moved to another one.
         if (this.#mcp?.baseUrl !== this.#baseUrl) {
             this.#remoteProjects.clear();
+            this.#clonedFolders.clear();
             this.#remoteModelLists.clear();
             this.#mcp = new McpClient({
                 baseUrl: this.#baseUrl,
@@ -1169,6 +1183,59 @@ export class T3CodeProvider implements Provider {
         return models;
     }
 
+    cloneProject({ machine, folder }: CloneProjectInput): Promise<void> {
+        const running = this.#clones.get(machine);
+        if (running) return running;
+        const clone = this.#cloneTo(machine, folder).finally(() => this.#clones.delete(machine));
+        this.#clones.set(machine, clone);
+        return clone;
+    }
+
+    async #cloneTo(environmentId: string, folder: string): Promise<void> {
+        if (!isWholePath(folder)) {
+            throw new Error('Give the whole path of the new folder, e.g. /home/me/code/app.');
+        }
+        const connection = this.#requireConnection();
+        const link = (await this.#links()).find(known => known.environmentId === environmentId);
+        if (!link) throw new Error('That machine is no longer linked in T3 Code.');
+        if (link.status !== 'reachable') {
+            throw new Error(`${link.label} can't be reached: ${linkDetail(link)}`);
+        }
+        // Another pin, or the user on that machine, may have added it since.
+        const found = await this.#remoteProject(connection, link).catch((error: unknown) => {
+            if (error instanceof MissingProjectError) return undefined;
+            throw error;
+        });
+        if (found) return;
+        const identity = connection.project.repositoryIdentity;
+        const remoteUrl = cloneUrl(connection.project);
+        if (!remoteUrl) throw new Error(`"${connection.project.title}" has no git remote to clone`);
+
+        let cwd = this.#clonedFolders.get(environmentId);
+        if (!cwd) {
+            this.#log(`Cloning ${repositoryKey(connection.project)} to ${folder} on ${link.label}`);
+            const cloned = await this.#requireMcp()
+                .call<{ cwd: string }>(
+                    't3_project_clone',
+                    { environmentId, remoteUrl, destinationPath: folder },
+                    { timeoutMs: this.#timeouts.cloneMs },
+                )
+                .catch((error: unknown) => {
+                    throw cloneFailure(error, link);
+                });
+            cwd = cloned.cwd;
+            this.#clonedFolders.set(environmentId, cwd);
+        }
+        const project = await this.#requireMcp().call<{ id: string }>('t3_project_create', {
+            environmentId,
+            title: identity?.name ?? connection.project.title,
+            workspaceRoot: cwd,
+        });
+        // Its id, not another look in the list: T3 Code may not have read the git remote yet.
+        this.#remoteProjects.set(environmentId, project.id);
+        this.#clonedFolders.delete(environmentId);
+    }
+
     /** The linked machine's project for the same repository as this one. */
     async #remoteProject(connection: Connection, link: WireLink): Promise<string> {
         const known = this.#remoteProjects.get(link.environmentId);
@@ -1179,6 +1246,7 @@ export class T3CodeProvider implements Provider {
                 `"${connection.project.title}" has no git remote, so Tencil can't find it on ${link.label}.`,
             );
         }
+        const folders: string[] = [];
         for (let cursor: number | null = 0; cursor !== null; ) {
             const page: { projects: WireProject[]; nextCursor: number | null } =
                 await this.#requireMcp().call('t3_project_list', {
@@ -1191,9 +1259,20 @@ export class T3CodeProvider implements Provider {
                 this.#remoteProjects.set(link.environmentId, match.id);
                 return match.id;
             }
+            folders.push(
+                ...page.projects
+                    .filter(project => repositoryKey(project))
+                    .map(project => project.workspaceRoot),
+            );
             cursor = page.nextCursor ?? null;
         }
-        throw new Error(`${link.label} has no T3 Code project for ${key}. Add it there first.`);
+        const missing = `${link.label} has no T3 Code project for ${key}.`;
+        if (!cloneUrl(connection.project)) throw new Error(`${missing} Add it there first.`);
+        throw new MissingProjectError(missing, {
+            machine: { id: link.environmentId, label: link.label },
+            repository: key,
+            folder: suggestFolder(folders, key.slice(key.lastIndexOf('/') + 1)),
+        });
     }
 
     /** The repository of this machine's project, as T3 Code reads it from the git remote. */
@@ -1461,6 +1540,44 @@ export function parseRemoteId(
 function repositoryKey(project: WireProject): string | undefined {
     const identity = project.repositoryIdentity;
     return identity?.origin?.canonicalKey ?? identity?.canonicalKey;
+}
+
+/** The URL of the remote `repositoryKey` is of: a fork's own, not the one it came from. */
+function cloneUrl(project: WireProject): string | undefined {
+    const identity = project.repositoryIdentity;
+    return identity?.origin ? identity.origin.remoteUrl : identity?.locator?.remoteUrl;
+}
+
+/** A new folder next to most of that machine's repositories, else in its home folder. */
+export function suggestFolder(folders: string[], name: string): string {
+    const counts = new Map<string, number>();
+    for (const folder of folders) {
+        const end = Math.max(folder.lastIndexOf('/'), folder.lastIndexOf('\\'));
+        // With its separator: that machine may run Windows.
+        const parent = folder.slice(0, end + 1);
+        if (parent) counts.set(parent, (counts.get(parent) ?? 0) + 1);
+    }
+    const [most] = [...counts].sort(([, a], [, b]) => b - a);
+    return `${most?.[0] ?? '~/'}${name}`;
+}
+
+/** On the other machine, so by shape alone: `/…`, `~/…`, or Windows' `C:\…` and `\\…`. */
+function isWholePath(folder: string): boolean {
+    return /^(~?\/|[a-z]:[\\/]|\\\\)./i.test(folder);
+}
+
+function cloneFailure(error: unknown, link: WireLink): Error {
+    if (isTooOld(error, 't3_project_clone', 'environmentId')) {
+        return new Error(
+            `T3 Code is too old to clone onto ${link.label}. Update it, or add the project there yourself.`,
+        );
+    }
+    if (error instanceof Error && error.name === 'TimeoutError') {
+        return new Error(
+            `Cloning onto ${link.label} took too long. Clone it there yourself, then add it in T3 Code.`,
+        );
+    }
+    return new Error(`Couldn't clone onto ${link.label}: ${errorMessage(error)}`);
 }
 
 function linkDetail(link: WireLink): string {

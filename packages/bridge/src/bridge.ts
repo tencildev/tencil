@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import {
+    CLONE_STEP,
     ClientMessage,
     type CreatedThread,
     dataUrlType,
+    type ElementContext,
     type ImageAttachment,
     type Member,
     type MessageAuthor,
     type MessageImage,
+    MissingProjectError,
     mentionsAgent,
     PROTOCOL_VERSION,
     type ProjectSettings,
@@ -193,6 +196,17 @@ export class Bridge {
                 case 'drafts.send':
                     await this.#sendDrafts(message.drafts);
                     return;
+                case 'project.clone':
+                    // Not waited for: a clone can take minutes, and a comment sent meanwhile
+                    // would wait behind it.
+                    void this.#cloneProject(client, message).catch((error: unknown) =>
+                        client.send({
+                            type: 'error',
+                            message: error instanceof Error ? error.message : String(error),
+                            threadId: message.threadId,
+                        }),
+                    );
+                    return;
                 case 'thread.open':
                     this.#open(message);
                     return;
@@ -368,28 +382,59 @@ export class Bridge {
         store.upsert(thread);
         this.#broadcastThread(thread, true);
 
+        await this.#start(thread.id, provider, {
+            prompt: message.prompt,
+            pageUrl: message.pageUrl,
+            context: message.context,
+            attachments: message.attachments,
+        });
+    }
+
+    /** Start the agent thread of a pin and follow it. What goes wrong is told on the pin. */
+    async #start(
+        threadId: string,
+        provider: Provider,
+        {
+            prompt,
+            pageUrl,
+            context,
+            attachments,
+            discussion,
+            machine = this.#options.providers.machineFor(provider.id),
+        }: {
+            prompt: string;
+            pageUrl: string;
+            context: ElementContext;
+            attachments: ImageAttachment[];
+            /** What people said on the pin before handing it over. */
+            discussion?: Array<{ name: string; text: string }>;
+            /** Instead of the one picked for new threads. */
+            machine?: string;
+        },
+    ): Promise<void> {
+        const { title } = this.#require(threadId);
         try {
             const workspace = this.#options.providers.workspaceFor(provider);
             const created = await provider.createThread({
-                title: thread.title,
+                title,
                 text: renderPrompt({
-                    prompt: message.prompt,
-                    pageUrl: message.pageUrl,
-                    context: message.context,
-                    ...imageCounts(message.attachments),
-                    instructions: this.#instructions(
-                        workspace,
-                        this.#options.providers.machineFor(provider.id),
-                    ),
+                    prompt,
+                    pageUrl,
+                    context,
+                    ...imageCounts(attachments),
+                    ...(discussion && { discussion }),
+                    instructions: this.#instructions(workspace, machine),
                 }),
-                attachments: message.attachments,
+                attachments,
                 model: this.#options.providers.modelFor(provider.id),
-                machine: this.#options.providers.machineFor(provider.id),
+                machine,
                 workspace,
             });
-            this.#update(thread.id, current => ({
+            this.#draftAttachments.delete(threadId);
+            this.#update(threadId, current => ({
                 ...current,
                 status: 'working',
+                missingProject: undefined,
                 provider: {
                     id: provider.id,
                     threadId: created.providerThreadId,
@@ -399,14 +444,83 @@ export class Bridge {
                 },
             }));
             this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(`Pin "${thread.title}" → ${provider.label}${onMachine(created)}`);
+            this.#options.log?.(`Pin "${title}" → ${provider.label}${onMachine(created)}`);
         } catch (error) {
-            this.#update(thread.id, current => ({
-                ...current,
-                status: 'error',
-                statusDetail: error instanceof Error ? error.message : String(error),
-            }));
+            const failure = startFailure(error);
+            // It can start after all once the project is cloned there, with its images.
+            if (failure.missingProject) this.#draftAttachments.set(threadId, attachments);
+            this.#update(threadId, current => ({ ...current, status: 'error', ...failure }));
         }
+    }
+
+    /**
+     * Clone the project onto the machine a pin couldn't start on, then start the pin there,
+     * or the batch it's queued in. The pin shows the clone as its first step.
+     */
+    async #cloneProject(
+        client: BridgeClient,
+        message: Extract<ClientMessage, { type: 'project.clone' }>,
+    ): Promise<void> {
+        const thread = this.#require(message.threadId);
+        const provider = this.#providerOf(thread);
+        const { missingProject } = thread;
+        if (!missingProject || !provider.cloneProject) {
+            throw new Error("This pin isn't waiting for a project to be cloned");
+        }
+        if (thread.status === 'starting') throw new Error('The project is being cloned already');
+        this.#mayStartAgent(client);
+        const { machine, repository } = missingProject;
+        const queued = thread.status === 'draft';
+        const drafts = (message.drafts ?? [{ threadId: thread.id, number: 1 }]).filter(
+            draft => this.#options.store.get(draft.threadId)?.status === 'draft',
+        );
+        const pins = queued ? drafts.map(draft => draft.threadId) : [thread.id];
+        const step: ThreadStep = {
+            id: `${CLONE_STEP}${crypto.randomUUID()}`,
+            label: `Cloning ${repository.slice(repository.lastIndexOf('/') + 1)} onto ${machine.label}`,
+            status: 'running',
+            detail: message.folder,
+            startedAt: new Date().toISOString(),
+        };
+        const all = (change: Partial<Thread>) => {
+            for (const id of pins) this.#update(id, current => ({ ...current, ...change }));
+        };
+        all({ status: 'starting', statusDetail: undefined, steps: [step] });
+
+        try {
+            await provider.cloneProject({ machine: machine.id, folder: message.folder });
+        } catch (error) {
+            all({
+                status: queued ? 'draft' : 'error',
+                statusDetail: error instanceof Error ? error.message : String(error),
+                // Kept as it was typed, to fix and try again.
+                missingProject: { ...missingProject, folder: message.folder },
+                steps: undefined,
+            });
+            return;
+        }
+        this.#options.log?.(`Cloned ${repository} onto ${machine.label}`);
+        if (queued) {
+            all({ status: 'draft', missingProject: undefined, steps: undefined });
+            await this.#sendDrafts(drafts, machine.id);
+            return;
+        }
+        const done: ThreadStep = { ...step, status: 'done', endedAt: new Date().toISOString() };
+        all({ missingProject: undefined, steps: [done] });
+        // Deleted while it was cloning: nothing to start any more.
+        const current = this.#options.store.get(thread.id);
+        if (!current) return;
+        const { context, pageUrl, messages } = current;
+        const ask = messages.findLast(m => m.role === 'user');
+        if (!ask || !context || !pageUrl) throw new Error('This pin has no element to work on');
+        await this.#start(thread.id, provider, {
+            prompt: ask.text,
+            pageUrl,
+            context,
+            attachments: this.#draftAttachments.get(thread.id) ?? [],
+            discussion: teamComments(messages.filter(m => m !== ask)),
+            machine: machine.id,
+        });
     }
 
     /** Comments on: a pin nobody handed to the agent yet, with its first comment. */
@@ -461,6 +575,7 @@ export class Bridge {
     /** Queued comments go out together: one message, one new provider thread, shared by their pins. */
     async #sendDrafts(
         entries: Extract<ClientMessage, { type: 'drafts.send' }>['drafts'],
+        pickedMachine?: string,
     ): Promise<void> {
         const drafts = entries.flatMap(({ threadId, number }) => {
             const thread = this.#options.store.get(threadId);
@@ -490,23 +605,15 @@ export class Bridge {
             };
         });
         const workspace = this.#options.providers.workspaceFor(provider);
+        const machine = pickedMachine ?? this.#options.providers.machineFor(provider.id);
         const text =
             drafts.length === 1
                 ? renderPrompt({
                       ...comments[0]!,
                       ...imageCounts(attachments),
-                      instructions: this.#instructions(
-                          workspace,
-                          this.#options.providers.machineFor(provider.id),
-                      ),
+                      instructions: this.#instructions(workspace, machine),
                   })
-                : renderBatchPrompt(
-                      comments,
-                      this.#instructions(
-                          workspace,
-                          this.#options.providers.machineFor(provider.id),
-                      ),
-                  );
+                : renderBatchPrompt(comments, this.#instructions(workspace, machine));
         const now = new Date().toISOString();
         // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
         const echo = localMessage(stripContext(text), now);
@@ -528,7 +635,7 @@ export class Bridge {
                 text,
                 attachments,
                 model: this.#options.providers.modelFor(provider.id),
-                machine: this.#options.providers.machineFor(provider.id),
+                machine,
                 workspace,
             });
             for (const { thread } of drafts) {
@@ -536,6 +643,7 @@ export class Bridge {
                 this.#update(thread.id, current => ({
                     ...current,
                     status: 'working',
+                    missingProject: undefined,
                     provider: {
                         id: provider.id,
                         threadId: created.providerThreadId,
@@ -555,7 +663,7 @@ export class Bridge {
                 this.#update(thread.id, current => ({
                     ...current,
                     status: 'draft',
-                    statusDetail: error instanceof Error ? error.message : String(error),
+                    ...startFailure(error),
                     messages: thread.messages,
                 }));
             }
@@ -795,14 +903,13 @@ export class Bridge {
             ...(this.#draftAttachments.get(thread.id) ?? []),
             ...message.attachments,
         ];
-        const discussion = thread.messages
-            .filter(m => m.role === 'comment' || m.role === 'user')
-            .map(m => ({ name: m.author?.name ?? 'Someone', text: m.text }));
+        const discussion = teamComments(thread.messages);
         await this.#resolve(thread.id, false);
         this.#update(thread.id, current => ({
             ...current,
             status: 'starting',
             statusDetail: undefined,
+            missingProject: undefined,
             steps: undefined,
             messages: [
                 ...withoutMessage(current, replaced).messages,
@@ -811,49 +918,13 @@ export class Bridge {
             provider: { id: provider.id },
         }));
 
-        try {
-            const workspace = this.#options.providers.workspaceFor(provider);
-            const created = await provider.createThread({
-                title: thread.title,
-                text: renderPrompt({
-                    prompt: message.text,
-                    pageUrl,
-                    context,
-                    ...imageCounts(attachments),
-                    discussion,
-                    instructions: this.#instructions(
-                        workspace,
-                        this.#options.providers.machineFor(provider.id),
-                    ),
-                }),
-                attachments,
-                model: this.#options.providers.modelFor(provider.id),
-                machine: this.#options.providers.machineFor(provider.id),
-                workspace,
-            });
-            this.#draftAttachments.delete(thread.id);
-            this.#update(thread.id, current => ({
-                ...current,
-                status: 'working',
-                provider: {
-                    id: provider.id,
-                    threadId: created.providerThreadId,
-                    url: created.url,
-                    archivable: created.archivable,
-                    ...(created.machine ? { machine: created.machine } : {}),
-                },
-            }));
-            this.#watch(provider.id, created.providerThreadId);
-            this.#options.log?.(
-                `Discussion "${thread.title}" → ${provider.label}${onMachine(created)}`,
-            );
-        } catch (error) {
-            this.#update(thread.id, current => ({
-                ...current,
-                status: 'error',
-                statusDetail: error instanceof Error ? error.message : String(error),
-            }));
-        }
+        await this.#start(thread.id, provider, {
+            prompt: message.text,
+            pageUrl,
+            context,
+            attachments,
+            discussion,
+        });
     }
 
     /** The models new threads can run on, or the ones a thread can switch to. */
@@ -943,7 +1014,11 @@ export class Bridge {
 
     /** Comments on: a read-only viewer may talk, not put the agent to work. */
     #mayHandOff(client: BridgeClient, text: string): void {
-        if (this.#options.comments && client.viewer?.access === 'read' && mentionsAgent(text)) {
+        if (mentionsAgent(text)) this.#mayStartAgent(client);
+    }
+
+    #mayStartAgent(client: BridgeClient): void {
+        if (this.#options.comments && client.viewer?.access === 'read') {
             throw new Error(READ_ONLY_HANDOFF);
         }
     }
@@ -1177,6 +1252,21 @@ export class Bridge {
 }
 
 /** For the log: where a new thread runs, when that isn't this machine. */
+/** What a pin says when its agent thread didn't start. */
+function startFailure(error: unknown): Pick<Thread, 'statusDetail' | 'missingProject'> {
+    return {
+        statusDetail: error instanceof Error ? error.message : String(error),
+        missingProject: error instanceof MissingProjectError ? error.missing : undefined,
+    };
+}
+
+/** What people wrote on a pin, for the agent to read as the discussion before its task. */
+function teamComments(messages: ThreadMessage[]): Array<{ name: string; text: string }> {
+    return messages
+        .filter(m => m.role === 'comment' || m.role === 'user')
+        .map(m => ({ name: m.author?.name ?? 'Someone', text: m.text }));
+}
+
 function onMachine(created: CreatedThread): string {
     return created.machine ? ` on ${created.machine}` : '';
 }

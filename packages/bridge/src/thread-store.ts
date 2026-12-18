@@ -54,5 +54,7 @@ export function settleInterrupted(thread: Thread): Thread {
         ...thread,
         status: 'error',
         statusDetail: 'Bridge stopped before the thread was created',
+        // A clone of the project that was under way; it can be asked for again.
+        steps: undefined,
     };
 }

@@ -119,6 +119,11 @@ export type Workspace = z.infer<typeof Workspace>;
 /** The longest instructions a user can save to go with every pin. */
 export const CONTEXT_MAX = 10_000;
 
+/** Queued comments in pin order; `number` is the pin's number, which the agent refers to. */
+const QueuedDrafts = z
+    .array(z.object({ threadId: z.string(), number: z.number().int().positive() }))
+    .min(1);
+
 export const ClientMessage = z.discriminatedUnion('type', [
     z.object({
         type: z.literal('hello'),
@@ -154,12 +159,18 @@ export const ClientMessage = z.discriminatedUnion('type', [
         attachments: z.array(ImageAttachment).max(4).optional(),
     }),
     /** Send queued comments to the agent together, as one new thread. */
+    z.object({ type: z.literal('drafts.send'), drafts: QueuedDrafts }),
+    /**
+     * Clone the project onto the machine this pin couldn't start on (`Thread.missingProject`),
+     * then start the pin there. The machine and the repository are the bridge's to know.
+     */
     z.object({
-        type: z.literal('drafts.send'),
-        /** In pin order; `number` is the pin's number, which the agent refers to. */
-        drafts: z
-            .array(z.object({ threadId: z.string(), number: z.number().int().positive() }))
-            .min(1),
+        type: z.literal('project.clone'),
+        threadId: z.string(),
+        /** The new folder on that machine. */
+        folder: z.string().trim().min(1).max(1024),
+        /** For a queued comment: the batch to send once the project is there. */
+        drafts: QueuedDrafts.optional(),
     }),
     /** Track an existing provider thread without pinning it to an element. */
     z.object({
