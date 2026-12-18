@@ -60,7 +60,13 @@ export interface FakeProject {
     title: string;
     workspaceRoot: string;
     defaultModelSelection?: { instanceId: string; model: string } | null;
-    repositoryIdentity?: { canonicalKey?: string; owner?: string; name?: string } | null;
+    repositoryIdentity?: {
+        canonicalKey?: string;
+        owner?: string;
+        name?: string;
+        locator?: { remoteUrl: string };
+        origin?: { canonicalKey: string; remoteUrl?: string };
+    } | null;
     projectIcon?: { kind: 'emoji'; emoji: string } | null;
 }
 
@@ -79,6 +85,12 @@ export interface FakeLinkedMachine {
     agents?: FakeLinkedAgent[];
     /** Set: `orchestrator_capabilities` fails with it, as when the machine can't answer now. */
     agentsError?: string;
+    /** Folders with files in them besides its projects', which a clone refuses. */
+    folders?: string[];
+    /** Set: `t3_project_clone` fails with it, as when git can't sign in there. */
+    cloneError?: string;
+    /** Set: `t3_project_create` fails with it. */
+    createError?: string;
 }
 
 /** A machine's CPU and memory, as `/mcp`'s `t3_environment_read` reports them. */
@@ -536,6 +548,35 @@ export class FakeT3Server {
             }
             case 't3_project_list':
                 return { projects: machine(args.environmentId).projects, nextCursor: null };
+            case 't3_project_clone': {
+                const target = machine(args.environmentId);
+                if (target.cloneError) throw new Error(target.cloneError);
+                const cwd = String(args.destinationPath);
+                target.folders ??= [];
+                if (
+                    target.folders.includes(cwd) ||
+                    target.projects.some(p => p.workspaceRoot === cwd)
+                ) {
+                    throw new Error(
+                        'orchestration_error: Destination path already exists and is not empty.',
+                    );
+                }
+                target.folders.push(cwd);
+                return { cwd, remoteUrl: args.remoteUrl, repository: null };
+            }
+            case 't3_project_create': {
+                const target = machine(args.environmentId);
+                if (target.createError) throw new Error(target.createError);
+                // T3 Code reads the git remote later, so a new project has no repository yet.
+                const project: FakeProject = {
+                    id: randomUUID(),
+                    title: String(args.title),
+                    workspaceRoot: String(args.workspaceRoot),
+                    repositoryIdentity: null,
+                };
+                target.projects.push(project);
+                return project;
+            }
             case 'orchestrator_capabilities': {
                 const { agents, agentsError } = machine(args.environmentId);
                 if (agentsError) throw new Error(agentsError);
@@ -549,7 +590,7 @@ export class FakeT3Server {
             case 't3_thread_launch': {
                 const target = machine(args.environmentId);
                 if (!target.projects.some(p => p.id === args.projectId)) {
-                    throw new Error('invalid_request: Unknown project.');
+                    throw new Error('invalid_request: The project was not found.');
                 }
                 const remote: FakeRemoteThread = {
                     id: randomUUID(),

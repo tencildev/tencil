@@ -1,12 +1,15 @@
-import type {
-    CreateThreadInput,
-    Provider,
-    ProviderInfo,
-    ProviderModels,
-    ProviderProject,
-    ProviderThreadSummary,
-    SendMessageInput,
-    ThreadSink,
+import {
+    type CloneProjectInput,
+    type CreateThreadInput,
+    type MissingProject,
+    MissingProjectError,
+    type Provider,
+    type ProviderInfo,
+    type ProviderModels,
+    type ProviderProject,
+    type ProviderThreadSummary,
+    type SendMessageInput,
+    type ThreadSink,
 } from '@tencildev/protocol';
 
 export interface FakeAgentProviderOptions {
@@ -48,6 +51,12 @@ export class FakeAgentProvider implements Provider {
     failCreate = false;
     /** The machine new threads report running on, as a provider does for another machine. */
     machine: string | undefined;
+    /** A machine that lacks the project: threads can't start there until `cloneProject` ran. */
+    missingProject: MissingProject | undefined;
+    /** Every `cloneProject` input, in order. */
+    readonly clones: CloneProjectInput[] = [];
+    /** Runs inside `cloneProject`: hold it back, or throw to make it fail. */
+    onClone?: () => Promise<void> | void;
     readonly #options: FakeAgentProviderOptions;
 
     constructor(options: FakeAgentProviderOptions = {}) {
@@ -111,12 +120,22 @@ export class FakeAgentProvider implements Provider {
     /** New provider threads are numbered per provider: `fake-1`, `fake-2`, … */
     async createThread(input: CreateThreadInput) {
         if (this.failCreate) throw new Error('Agent offline');
+        const missing = this.missingProject;
+        if (missing && input.machine === missing.machine.id) {
+            throw new MissingProjectError(`${missing.machine.label} lacks the project`, missing);
+        }
         this.created.push(input);
         return {
             providerThreadId: `${this.id}-${this.created.length}`,
             archivable: this.#options.archivable,
             ...(this.machine ? { machine: this.machine } : {}),
         };
+    }
+
+    async cloneProject(input: CloneProjectInput): Promise<void> {
+        this.clones.push(input);
+        await this.onClone?.();
+        this.missingProject = undefined;
     }
 
     async sendMessage(input: SendMessageInput): Promise<void> {

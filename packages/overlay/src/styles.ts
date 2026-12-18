@@ -725,7 +725,7 @@ kbd {
 .status-waiting { color: var(--warn); }
 .status-queued { height: auto; min-height: 1.25rem; margin-top: 12px; }
 .status-queued .stop { margin-left: auto; flex: none; }
-.status-queued .status-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-queued .status-error { min-width: 0; overflow-wrap: anywhere; }
 .status-error { color: var(--error); }
 /* Why a run didn't start can be a few sentences (no credits, with where to get them): the line grows with it. */
 .status-long { height: auto; min-height: 1.25rem; overflow-wrap: anywhere; }
@@ -734,6 +734,21 @@ kbd {
 .delivery-live { color: var(--n-950); }
 .delivery-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delivery-info { display: inline-flex; margin-left: -4px; color: var(--n-500); cursor: help; }
+/* The project isn't on the machine this pin was meant for: where to clone it. */
+.clone-project { display: grid; gap: 8px; margin: 0 2px 12px; }
+.clone-project label { display: grid; gap: 5px; color: var(--n-600); font-size: 12px; line-height: 16px; }
+.clone-project-folder {
+  all: unset; box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px;
+  border-radius: 8px; box-shadow: 0 0 0 1px var(--n-200);
+  color: var(--n-950); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.clone-project-folder:focus-visible { box-shadow: 0 0 0 1px var(--n-400), 0 0 0 4px var(--n-100); }
+.clone-project-go {
+  justify-self: end; padding: 5px 12px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-size: 12px; font-weight: 500; line-height: 16px;
+}
+.clone-project-go:disabled { opacity: 0.4; cursor: default; }
+.clone-project-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* "Hand this to Tencil?" under your own comment. */
 .hand-off { height: auto; gap: 6px; }
 .hand-off span { margin-right: auto; }

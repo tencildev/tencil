@@ -41,7 +41,10 @@ const server = await FakeT3Server.start({
             id: 'tencil',
             title: 'tencil',
             workspaceRoot: realpathSync.native(resolve(import.meta.dirname, '../../..')),
-            repositoryIdentity: { canonicalKey: REPO },
+            repositoryIdentity: {
+                canonicalKey: REPO,
+                locator: { remoteUrl: 'git@github.com:tencildev/tencil.git' },
+            },
         },
     ],
     linkedMachines: [
@@ -67,6 +70,21 @@ const server = await FakeT3Server.start({
                 },
             ],
         },
+        {
+            // Has another repository, but not this one: Tencil offers to clone it there.
+            environmentId: 'env-mini',
+            label: 'Mac mini',
+            projects: [
+                {
+                    id: 'site-mini',
+                    title: 'site',
+                    workspaceRoot: '/Users/me/Code/site',
+                    repositoryIdentity: { canonicalKey: 'github.com/acme/site' },
+                },
+            ],
+        },
+        // No repositories at all; one of its own per test, as a clone stays for the run.
+        { environmentId: 'env-workshop', label: 'Workshop', projects: [] },
         { environmentId: 'env-vps', label: 'VPS', status: 'expired', projects: [] },
     ],
     chunkDelayMs: 25,
@@ -94,5 +112,8 @@ const server = await FakeT3Server.start({
     reply: text =>
         `Updated it.\n\n- Changed **${text.split('\n')[0]?.slice(0, 40)}**\n- Kept the rest as is`,
 });
+// A clone takes a moment, so the pin can be seen waiting for it.
+server.holdMcpReply = tool =>
+    tool === 't3_project_clone' ? new Promise(resolve => setTimeout(resolve, 2_000)) : undefined;
 console.log(`Fake T3 Code listening on ${server.url}`);
 process.on('SIGTERM', () => void server.close().then(() => process.exit(0)));

@@ -862,6 +862,105 @@ test('closes the workspace menu where no press is heard, and before the next com
     await expect(menu).toHaveCount(0);
 });
 
+test('clones the project onto a machine that lacks it, then starts there', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    await machine.click();
+    await composer.getByRole('option', { name: 'Mac mini' }).click();
+    await expect(machine).toHaveText('Mac mini');
+    const input = composer.locator('textarea');
+    await input.fill('Make the heading green');
+    await input.press('Enter');
+
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.status-error')).toContainText('Mac mini has no T3 Code project');
+    const folder = thread.getByLabel('New folder on Mac mini');
+    await expect(folder).toHaveValue('/Users/me/Code/tencil');
+
+    // A folder that's in use is refused; the offer stays, with what was typed.
+    await folder.fill('/Users/me/Code/site');
+    await folder.press('Enter');
+    await expect(thread.locator('.status-error')).toContainText('is not empty', {
+        timeout: 10_000,
+    });
+    await expect(folder).toHaveValue('/Users/me/Code/site');
+
+    // Typed key by key: none of them is a shortcut of the overlay here.
+    await folder.fill('');
+    await folder.pressSequentially('/Users/me/Code/tencil');
+    await expect(folder).toHaveValue('/Users/me/Code/tencil');
+    await expect(composer).toHaveCount(0);
+    await thread.getByRole('button', { name: 'Clone it there' }).click();
+    await expect(thread.locator('.activity-title')).toContainText('Cloning tencil onto Mac mini');
+    await expect(folder).toHaveCount(0);
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 15_000,
+    });
+    await expect(thread.locator('.machine-tag')).toHaveText('Mac mini');
+
+    // Back to this machine for the tests after this one.
+    await thread.getByTitle('Close (Esc)').click();
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
+});
+
+test('clones the project for a whole batch, then sends it', async ({ page }) => {
+    await openPlayground(page);
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    const batchToggle = composer.getByRole('button', { name: 'Batch' });
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: 'Workshop' }).click();
+    await expect(machine).toHaveText('Workshop');
+    await batchToggle.click();
+    await composer.locator('textarea').fill('Make the heading wider');
+    await composer.locator('textarea').press('Enter');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await composer.locator('textarea').fill('Rename to Company');
+    await composer.locator('textarea').press('Enter');
+    await page.keyboard.press('Escape');
+    await overlay(page).getByRole('button', { name: 'Send 2' }).click();
+
+    // Back in the queue, with the offer on each of them.
+    const queued = overlay(page).locator('.pin.pin-queued');
+    await expect(queued).toHaveCount(2);
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.status-queued')).toContainText('Workshop has no T3 Code project');
+    const folder = thread.getByLabel('New folder on Workshop');
+    await expect(folder).toHaveValue('~/tencil');
+    await folder.fill('tencil');
+    await folder.press('Enter');
+    await expect(thread.locator('.status-queued')).toContainText('Give the whole path');
+    await folder.fill('~/tencil');
+    await thread.getByRole('button', { name: 'Clone it there' }).click();
+    await expect(thread.locator('.activity-title')).toContainText('Cloning tencil onto Workshop');
+    await expect(thread.locator('.message-user')).toContainText(
+        /#\d+ Make the heading wider\s+#\d+ Rename to Company/,
+        { timeout: 10_000 },
+    );
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 15_000,
+    });
+    await expect(queued).toHaveCount(0);
+
+    // Back to this machine, one comment at a time, for the tests after this one.
+    await thread.getByTitle('Close (Esc)').click();
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await batchToggle.click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
+});
+
 test('turns other machines off in settings', async ({ page }) => {
     await openPlayground(page);
     const settings = overlay(page).locator('.settings-panel');
@@ -1579,7 +1678,7 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
         author: { id: '1', name: 'Ada', login: 'ada' },
     };
     const sent: Array<Record<string, unknown>> = [];
-    await page.routeWebSocket(/:47391\//, ws => {
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
         const server = ws.connectToServer();
         server.onMessage(data => {
             const message = JSON.parse(String(data));
