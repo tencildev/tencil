@@ -760,6 +760,57 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await composer.getByRole('option', { name: /^Default/ }).click();
 });
 
+test('closes the workspace and machine menus on a press outside them', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    const heading = page.getByRole('heading', { level: 1 });
+    await heading.click();
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    await input.fill('Make the heading bolder');
+
+    // Each menu covers one side of the comment box: press on the other.
+    for (const [name, x] of [
+        ['workspace', 10],
+        ['machine', 320],
+    ] as const) {
+        const toggle = composer.locator(`.${name}-toggle`);
+        const menu = composer.locator('.menu-float');
+        // Elsewhere in the comment box.
+        await toggle.click();
+        await expect(menu).toBeVisible();
+        await input.click({ position: { x, y: 10 } });
+        await expect(menu).toHaveCount(0);
+        // On the page: the comment box stays, with what is typed in it.
+        await toggle.click();
+        await expect(menu).toBeVisible();
+        await heading.click();
+        await expect(menu).toHaveCount(0);
+        await expect(input).toHaveValue('Make the heading bolder');
+        // The toggle itself closes its menu, and doesn't open it again.
+        await toggle.click();
+        await expect(menu).toBeVisible();
+        await toggle.click();
+        await expect(menu).toHaveCount(0);
+    }
+
+    // From one menu straight to the other.
+    await composer.locator('.workspace-toggle').click();
+    await composer.locator('.machine-toggle').click();
+    await expect(composer.locator('.workspace-menu')).toHaveCount(0);
+    await expect(composer.getByRole('option', { name: 'MacBook Pro' })).toBeVisible();
+
+    // A press inside still picks.
+    const workspace = composer.locator('.workspace-toggle');
+    await workspace.click();
+    await composer.getByRole('option', { name: /New worktree/ }).click();
+    await expect(workspace).toHaveText('New worktree');
+    // Back to the checkout for the tests after this one.
+    await workspace.click();
+    await composer.getByRole('option', { name: /Current checkout/ }).click();
+    await expect(workspace).toHaveText('Current checkout');
+});
+
 test('turns other machines off in settings', async ({ page }) => {
     await openPlayground(page);
     const settings = overlay(page).locator('.settings-panel');

@@ -77,6 +77,7 @@ import {
     WorktreeIcon,
 } from './icons.tsx';
 import { timeAgo } from './inbox.tsx';
+import { MenuAnchor } from './menu-anchor.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
@@ -429,6 +430,7 @@ export function Composer() {
                                 setMenu(null);
                                 setRunOn(next);
                             }}
+                            onClose={() => setMenu(null)}
                             onMachine={machine => {
                                 send({ type: 'machine.select', machine });
                                 setMenu(null);
@@ -437,7 +439,7 @@ export function Composer() {
                     ) : (
                         machines && (
                             // Its own popover, beside the toggle: the list never pushes the box around.
-                            <span class="menu-anchor">
+                            <MenuAnchor open={menu === 'machine'} onClose={() => setMenu(null)}>
                                 <button
                                     type="button"
                                     class={`toggle machine-toggle${menu === 'machine' ? ' open' : ''}`}
@@ -464,7 +466,7 @@ export function Composer() {
                                         }}
                                     />
                                 )}
-                            </span>
+                            </MenuAnchor>
                         )
                     )}
                     {workspace && (
@@ -472,6 +474,7 @@ export function Composer() {
                             choice={workspace}
                             open={menu === 'workspace'}
                             onToggle={() => setMenu(menu === 'workspace' ? null : 'workspace')}
+                            onClose={() => setMenu(null)}
                             onPick={next => {
                                 setWorkspace(next);
                                 setMenu(null);
@@ -500,19 +503,21 @@ function RunOnSwitch({
     machines,
     machineOpen,
     onPick,
+    onClose,
     onMachine,
 }: {
     on: RunSide;
     machines: MachineChoices | undefined;
     machineOpen: boolean;
     onPick: (side: RunSide) => void;
+    onClose: () => void;
     onMachine: (machine: string | null) => void;
 }) {
     const local = on === 'local';
     const machine = local ? machines?.current?.label : undefined;
     return (
         // The list sits outside the switch, so the switch's round buttons never shape its rows.
-        <span class="menu-anchor">
+        <MenuAnchor open={machineOpen} onClose={onClose}>
             {/* biome-ignore lint/a11y/useSemanticElements: a fieldset can't be a flex row in every browser. */}
             <div class="segmented run-on" role="group" aria-label="Where this comment runs">
                 <button
@@ -548,7 +553,7 @@ function RunOnSwitch({
                 </button>
             </div>
             {machineOpen && machines && <MachineMenu choices={machines} onPick={onMachine} />}
-        </span>
+        </MenuAnchor>
     );
 }
 
@@ -576,16 +581,18 @@ function WorkspacePicker({
     choice,
     open,
     onToggle,
+    onClose,
     onPick,
 }: {
     choice: WorkspaceChoice;
     open: boolean;
     onToggle: () => void;
+    onClose: () => void;
     onPick: (workspace: Workspace) => void;
 }) {
     const { label, Icon } = WORKSPACES[choice.current];
     return (
-        <span class="menu-anchor workspace-anchor">
+        <MenuAnchor open={open} onClose={onClose} class="workspace-anchor">
             <button
                 type="button"
                 class={`toggle workspace-toggle${open ? ' open' : ''}`}
@@ -599,7 +606,7 @@ function WorkspacePicker({
                 <ChevronIcon />
             </button>
             {open && <WorkspaceMenu choice={choice} onPick={onPick} />}
-        </span>
+        </MenuAnchor>
     );
 }
 
