@@ -89,6 +89,8 @@ export interface FakeLinkedMachine {
     folders?: string[];
     /** Set: `t3_project_clone` fails with it, as when git can't sign in there. */
     cloneError?: string;
+    /** Set: `t3_project_read` fails with it. */
+    readError?: string;
     /** Set: `t3_project_create` fails with it. */
     createError?: string;
 }
@@ -106,7 +108,11 @@ export interface FakeLinkedAgent {
     providerInstanceId: string;
     driverKind: string;
     displayName: string;
-    models: Array<{ id: string; label?: string }>;
+    models: Array<{
+        id: string;
+        label?: string;
+        options?: Array<{ id: string; values: Array<string | boolean> }>;
+    }>;
     /** Models T3 Code leaves off its short list; only a search shows them. */
     unlisted?: Array<{ id: string; label?: string }>;
     constraints: string[];
@@ -580,7 +586,8 @@ export class FakeT3Server {
                 return project;
             }
             case 't3_project_read': {
-                const { projects } = machine(args.environmentId);
+                const { projects, readError } = machine(args.environmentId);
+                if (readError) throw new Error(readError);
                 const project = projects.find(p => p.id === args.projectId);
                 if (!project) throw new Error('invalid_request: The project was not found.');
                 return { defaultModelSelection: null, ...project };
@@ -593,15 +600,16 @@ export class FakeT3Server {
                         `invalid_request: Invalid parameters for tool '${name}': Unknown argument "environmentId". Accepted arguments: search.`,
                     );
                 }
-                // The short list, plus what a search finds outside it.
+                // The short list, or up to 8 models with the searched text in their name.
+                const search = String(args.search ?? '').toLowerCase();
                 return {
-                    providers: agents.map(({ unlisted = [], ...agent }) => ({
-                        ...agent,
-                        models: [
-                            ...agent.models,
-                            ...unlisted.filter(model => args.search && model.id === args.search),
-                        ],
-                    })),
+                    providers: agents.map(({ unlisted = [], ...agent }) => {
+                        if (!search) return agent;
+                        const matches = [...agent.models, ...unlisted].filter(model =>
+                            `${model.id} ${model.label ?? ''}`.toLowerCase().includes(search),
+                        );
+                        return { ...agent, models: matches.slice(0, 8) };
+                    }),
                 };
             }
             case 't3_thread_launch': {

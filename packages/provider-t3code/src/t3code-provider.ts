@@ -45,6 +45,7 @@ import {
     parseModelId,
     pickedSelection,
     remoteModelOptions,
+    remoteSelection,
     resolveModelSelection,
     type WireCapabilityProvider,
     type WireModelSettings,
@@ -91,8 +92,10 @@ export interface T3CodeProviderOptions {
         /** How often a thread on a linked machine is read while it works, and once idle. */
         remoteBusyMs?: number;
         remoteIdleMs?: number;
-        /** How long a linked machine's model list is reused by the launch after it. */
+        /** How long a linked machine's model list is reused to check the pick of a launch. */
         remoteModelsMs?: number;
+        /** The same for a launch without a pick: long enough to write the comment in. */
+        remoteDefaultMs?: number;
         /** How long cloning the project onto a linked machine may take. */
         cloneMs?: number;
     };
@@ -186,7 +189,7 @@ interface RemoteModels {
     /** Undefined when its T3 Code is too old to list them. */
     models: ProviderModel[] | undefined;
     /** What runs when nothing is picked; `own` when it's the default of the project there. */
-    fallback?: { id: string; own: boolean };
+    fallback?: ModelSelection & { own: boolean };
 }
 
 interface WireReadItem {
@@ -230,6 +233,7 @@ const DEFAULT_TIMEOUTS = {
     remoteBusyMs: 2_000,
     remoteIdleMs: 15_000,
     remoteModelsMs: 60_000,
+    remoteDefaultMs: 15 * 60_000,
     // Just under the 5 minutes after which Node's fetch gives up on a silent server itself.
     cloneMs: 290_000,
 };
@@ -450,7 +454,7 @@ export class T3CodeProvider implements Provider {
                 const { models, fallback } = await this.#readRemoteModels(connection, link);
                 return {
                     models: models ?? [],
-                    ...(fallback ? { defaultModel: fallback.id } : {}),
+                    ...(fallback ? { defaultModel: modelId(fallback) } : {}),
                 };
             } catch (error) {
                 this.#log(`No models for a linked machine: ${errorMessage(error)}`);
@@ -990,21 +994,29 @@ export class T3CodeProvider implements Provider {
         const projectId = await this.#remoteProject(connection, link);
         // A list that can't be read now fails a pick rather than run another model; without a
         // pick there is nothing to check, and T3 Code chooses.
-        const { models, fallback } = await this.#remoteModels(connection, link).catch(
-            (error: unknown): RemoteModels => {
-                if (!input.model) return { models: undefined };
+        const { models, fallback } = await this.#remoteModels(
+            connection,
+            link,
+            input.model ? this.#timeouts.remoteModelsMs : this.#timeouts.remoteDefaultMs,
+        ).catch((error: unknown): RemoteModels => {
+            if (input.model) {
                 throw new Error(
                     `Couldn't check that ${link.label} has the picked model, so no thread was started: ${errorMessage(error)}`,
                 );
-            },
-        );
+            }
+            this.#log(`No models for ${link.label}, so T3 Code chooses: ${errorMessage(error)}`);
+            return { models: undefined };
+        });
         // The pick is per provider, not per machine: one this machine doesn't have runs its
         // default. So does every pick on a T3 Code too old to list its models, where the
         // composer offers none.
         const picked = models?.find(model => model.id === input.model)?.id;
+        let modelSelection = picked ? parseModelId(picked) : undefined;
         // The project's own default is left to T3 Code, which adds its options to it.
-        const model = picked ?? (fallback?.own ? undefined : fallback?.id);
-        const modelSelection = model ? parseModelId(model) : undefined;
+        if (!modelSelection && fallback && !fallback.own) {
+            const { own: _, ...selection } = fallback;
+            modelSelection = selection;
+        }
         this.#log(
             `New thread on ${link.label}${modelSelection ? `, ${modelId(modelSelection)}` : ''}`,
         );
@@ -1026,7 +1038,7 @@ export class T3CodeProvider implements Provider {
                         : { type: 'root' },
             });
         const launched = await launch(projectId).catch(async (error: unknown) => {
-            if (!/project was not found/i.test(errorMessage(error))) throw error;
+            if (!isProjectGone(error)) throw error;
             // Removed there since Tencil last looked: find it again, or offer to clone it.
             this.#remoteProjects.delete(link.environmentId);
             return launch(await this.#remoteProject(connection, link));
@@ -1178,77 +1190,104 @@ export class T3CodeProvider implements Provider {
         return working.length + starting.length;
     }
 
-    /** For a launch: the list the composer just read, else a fresh one. */
-    async #remoteModels(connection: Connection, link: WireLink): Promise<RemoteModels> {
+    /** For a launch: what the composer read less than `maxAge` ago, else a fresh read. */
+    async #remoteModels(
+        connection: Connection,
+        link: WireLink,
+        maxAge: number,
+    ): Promise<RemoteModels> {
         const known = this.#remoteModelLists.get(link.environmentId);
-        if (known && Date.now() - known.at < this.#timeouts.remoteModelsMs) return known;
+        if (known && Date.now() - known.at < maxAge) return known;
         return this.#readRemoteModels(connection, link);
     }
 
     /**
-     * The models a linked machine can start threads on and its default, kept briefly for the
-     * launch that follows, so that runs what the composer showed. No models when its T3 Code is
-     * too old to list them; throws when it can't now.
+     * The models a linked machine can start threads on and its default, kept for the launch that
+     * follows, so that runs what the composer showed. No models when its T3 Code is too old to
+     * list them; throws when it can't now.
      */
     async #readRemoteModels(connection: Connection, link: WireLink): Promise<RemoteModels> {
         const { environmentId } = link;
-        let read: RemoteModels = { models: undefined };
+        // What was read before no longer holds, also when this read fails.
+        this.#remoteModelLists.delete(environmentId);
+        let providers: WireCapabilityProvider[];
         try {
-            const models = await this.#listRemoteModels(environmentId);
-            read = await this.#withRemoteDefault(connection, link, models);
+            providers = await this.#remoteCapabilities(environmentId);
         } catch (error) {
             if (!isTooOld(error, 'orchestrator_capabilities', 'environmentId')) throw error;
             this.#log(
                 `T3 Code is too old to list a linked machine's models: ${errorMessage(error)}`,
             );
+            const read: RemoteModels = { models: undefined };
+            this.#remoteModelLists.set(environmentId, { ...read, at: Date.now() });
+            return read;
         }
-        this.#remoteModelLists.set(environmentId, { ...read, at: Date.now() });
-        return read;
+        try {
+            const read = await this.#withRemoteDefault(connection, link, providers);
+            this.#remoteModelLists.set(environmentId, { ...read, at: Date.now() });
+            return read;
+        } catch (error) {
+            // Not kept: the launch tries again.
+            this.#log(`No default model for ${link.label}: ${errorMessage(error)}`);
+            return { models: remoteModelOptions(providers) };
+        }
     }
 
-    async #listRemoteModels(environmentId: string, search?: string): Promise<ProviderModel[]> {
+    async #remoteCapabilities(
+        environmentId: string,
+        search?: string,
+    ): Promise<WireCapabilityProvider[]> {
         const result = await this.#requireMcp().call<{ providers?: WireCapabilityProvider[] }>(
             'orchestrator_capabilities',
             { environmentId, ...(search ? { search } : {}) },
         );
-        return remoteModelOptions(result.providers ?? []);
+        return result.providers ?? [];
     }
 
     /**
      * What a new thread on a linked machine runs on when nothing is picked: its project's own
      * default, else this machine's default when it has that model, else the first one it lists.
      * T3 Code doesn't tell the machine-wide default over MCP, and starts nothing without one,
-     * so Tencil chooses. No default when the project's can't be read: it may have one.
+     * so Tencil chooses. Throws when a default can't be read: there may be one.
      */
     async #withRemoteDefault(
         connection: Connection,
         link: WireLink,
-        models: ProviderModel[],
+        providers: WireCapabilityProvider[],
     ): Promise<RemoteModels> {
-        // The list is T3 Code's short one; the agent's other models are found by name.
-        const find = async (selection: ModelSelection) => {
+        const models = remoteModelOptions(providers);
+        /** The list with `selection` in it, which is the default; undefined when it's not there. */
+        const having = async (
+            selection: ModelSelection,
+            own: boolean,
+        ): Promise<RemoteModels | undefined> => {
             const same = (model: ProviderModel) => model.id === modelId(selection);
-            const listed = models.find(same);
-            if (listed || !models.some(model => model.id.startsWith(`${selection.instanceId}/`))) {
-                return listed;
+            if (models.some(same)) {
+                return { models, fallback: { own, ...remoteSelection(providers, selection) } };
             }
-            return (await this.#listRemoteModels(link.environmentId, selection.model)).find(same);
+            if (!models.some(model => model.id.startsWith(`${selection.instanceId}/`))) return;
+            // The list is T3 Code's short one; the agent's other models are found by name.
+            const found = await this.#remoteCapabilities(link.environmentId, selection.model);
+            const model = remoteModelOptions(found).find(same);
+            return (
+                model && {
+                    models: [...models, model],
+                    fallback: { own, ...remoteSelection(found, selection) },
+                }
+            );
         };
-        const having = (model: ProviderModel | undefined, own: boolean): RemoteModels => ({
-            models: model && !models.includes(model) ? [...models, model] : models,
-            ...(model ? { fallback: { id: model.id, own } } : {}),
-        });
-        try {
-            const own = await this.#remoteProjectDefault(connection, link);
-            if (own) return having(await find(own), true);
-            const here =
-                this.#options.modelSelection ??
-                resolveModelSelection(await this.#modelSources(connection));
-            return having((here && (await find(here))) ?? models[0], false);
-        } catch (error) {
-            this.#log(`No default model for ${link.label}: ${errorMessage(error)}`);
-            return { models };
-        }
+        const own = await this.#remoteProjectDefault(connection, link);
+        if (own) return (await having(own, true)) ?? { models };
+        const here =
+            this.#options.modelSelection ??
+            resolveModelSelection(await this.#modelSources(connection));
+        const first = models[0] && parseModelId(models[0].id);
+        return (
+            (here && (await having(here, false))) ?? {
+                models,
+                ...(first ? { fallback: { own: false, ...first } } : {}),
+            }
+        );
     }
 
     /** The default model of a linked machine's project; none when it isn't there yet. */
@@ -1256,17 +1295,25 @@ export class T3CodeProvider implements Provider {
         connection: Connection,
         link: WireLink,
     ): Promise<ModelSelection | undefined> {
-        const projectId = await this.#remoteProject(connection, link).catch((error: unknown) => {
+        const { environmentId } = link;
+        // Read each time: the id is kept, but the default can change.
+        const read = async () =>
+            this.#requireMcp().call<WireProject>('t3_project_read', {
+                environmentId,
+                projectId: await this.#remoteProject(connection, link),
+            });
+        try {
+            const project = await read().catch((error: unknown) => {
+                if (!isProjectGone(error)) throw error;
+                // Removed there since Tencil last looked, and maybe added again.
+                this.#remoteProjects.delete(environmentId);
+                return read();
+            });
+            return project.defaultModelSelection ?? undefined;
+        } catch (error) {
             if (error instanceof MissingProjectError) return undefined;
             throw error;
-        });
-        if (!projectId) return undefined;
-        // Read each time: the id is kept, but the default can change.
-        const project = await this.#requireMcp().call<WireProject>('t3_project_read', {
-            environmentId: link.environmentId,
-            projectId,
-        });
-        return project.defaultModelSelection ?? undefined;
+        }
     }
 
     cloneProject({ machine, folder }: CloneProjectInput): Promise<void> {
@@ -1656,6 +1703,11 @@ export function suggestFolder(folders: string[], name: string): string {
 /** On the other machine, so by shape alone: `/…`, `~/…`, or Windows' `C:\…` and `\\…`. */
 function isWholePath(folder: string): boolean {
     return /^(~?\/|[a-z]:[\\/]|\\\\)./i.test(folder);
+}
+
+/** T3 Code's answer about a project that was removed. */
+function isProjectGone(error: unknown): boolean {
+    return /project was not found/i.test(errorMessage(error));
 }
 
 function cloneFailure(error: unknown, link: WireLink): Error {

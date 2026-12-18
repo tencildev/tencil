@@ -1146,7 +1146,7 @@ describe('T3 Code provider, linked machines', () => {
             expect((await provider.listModels('env/mac')).defaultModel).toBe('codex/gpt-test');
         });
 
-        it('stays unknown when the project default is gone or cannot be read', async () => {
+        it("stays unknown when the project's is gone or cannot be read", async () => {
             const { provider, server } = await linked();
             server.linkedMachines[0]!.agents = agents();
             const project = server.linkedMachines[0]!.projects[1]!;
@@ -1155,9 +1155,81 @@ describe('T3 Code provider, linked machines', () => {
             expect(list.models).toHaveLength(2);
             expect(list.defaultModel).toBeUndefined();
 
-            // The id is known by now, so only reading the project fails.
-            server.linkedMachines[0]!.projects.pop();
-            expect((await provider.listModels('env/mac')).defaultModel).toBeUndefined();
+            server.linkedMachines[0]!.readError = 'orchestration_error: Try again later.';
+            const failed = await provider.listModels('env/mac');
+            expect(failed.models).toHaveLength(2);
+            expect(failed.defaultModel).toBeUndefined();
+
+            // A failure isn't kept: the launch reads it again.
+            delete server.linkedMachines[0]!.readError;
+            project.defaultModelSelection = null;
+            await provider.createThread(input);
+            expect(launched(server)).toEqual([{ instanceId: 'codex', model: 'gpt-test' }]);
+        });
+
+        it("takes along this machine's options that the model has there", async () => {
+            const { provider, server } = await linked();
+            server.settings = {
+                defaultModelSelection: {
+                    instanceId: 'codex',
+                    model: 'gpt-test',
+                    options: [
+                        { id: 'effort', value: 'high' },
+                        { id: 'speed', value: 'warp' },
+                        { id: 'unknown', value: true },
+                    ],
+                },
+            };
+            server.linkedMachines[0]!.agents = agents();
+            server.linkedMachines[0]!.agents[1]!.models = [
+                {
+                    id: 'gpt-test',
+                    options: [
+                        { id: 'effort', values: ['low', 'high'] },
+                        { id: 'speed', values: ['normal'] },
+                    ],
+                },
+            ];
+            await provider.createThread(input);
+            expect(launched(server)).toEqual([
+                {
+                    instanceId: 'codex',
+                    model: 'gpt-test',
+                    options: [{ id: 'effort', value: 'high' }],
+                },
+            ]);
+        });
+
+        it('runs what the composer showed, however long the comment took', async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.agents = agents();
+            expect((await provider.listModels('env/mac')).defaultModel).toBe('codex/gpt-test');
+            server.settings = {
+                defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
+            };
+            vi.useFakeTimers({ toFake: ['Date'] });
+            try {
+                vi.setSystemTime(Date.now() + 5 * 60_000);
+                await provider.createThread(input);
+            } finally {
+                vi.useRealTimers();
+            }
+            expect(launched(server)).toEqual([{ instanceId: 'codex', model: 'gpt-test' }]);
+        });
+
+        it('finds a project that was removed and added again', async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.agents = agents();
+            await provider.listModels('env/mac');
+            const project = server.linkedMachines[0]!.projects[1]!;
+            project.id = 'mac-site-again';
+            project.defaultModelSelection = {
+                instanceId: 'claudeAgent',
+                model: 'claude-haiku-5-5',
+            };
+            expect((await provider.listModels('env/mac')).defaultModel).toBe(
+                'claudeAgent/claude-haiku-5-5',
+            );
         });
 
         it('is known before the project is there', async () => {
