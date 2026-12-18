@@ -1071,6 +1071,8 @@ describe('T3 Code provider, linked machines', () => {
                     agent: 'claudeAgent',
                 },
             ],
+            // It has none of its own, and this machine's isn't there: the first one listed.
+            defaultModel: 'claudeAgent/claude-opus-5-5',
         });
         // This machine's id is this machine's list, and so is Auto's: it may pick this one.
         expect((await provider.listModels('env-test')).defaultModel).toBeDefined();
@@ -1082,8 +1084,93 @@ describe('T3 Code provider, linked machines', () => {
         await provider.createThread({ ...input, model: 'codex/gpt-5' });
         expect([...server.remoteThreads.values()].map(remote => remote.modelSelection)).toEqual([
             { instanceId: 'claudeAgent', model: 'claude-haiku-5-5' },
-            undefined,
+            { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
         ]);
+    });
+
+    describe('default model of a linked machine', () => {
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        const agents = () => [
+            {
+                providerInstanceId: 'claudeAgent',
+                driverKind: 'claudeAgent',
+                displayName: 'Claude',
+                models: [{ id: 'claude-haiku-5-5' }],
+                unlisted: [{ id: 'claude-old', label: 'Claude Old' }],
+                constraints: [],
+            },
+            {
+                providerInstanceId: 'codex',
+                driverKind: 'codex',
+                displayName: 'Codex',
+                models: [{ id: 'gpt-test', label: 'GPT Test' }],
+                constraints: [] as string[],
+            },
+        ];
+        const launched = (server: FakeT3Server) =>
+            [...server.remoteThreads.values()].map(remote => remote.modelSelection);
+
+        it("is this machine's, when the linked one has it", async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.agents = agents();
+            const here = (await provider.listModels()).defaultModel;
+            expect(here).toBe('codex/gpt-test');
+            expect((await provider.listModels('env/mac')).defaultModel).toBe(here);
+            await provider.createThread(input);
+            expect(launched(server)).toEqual([{ instanceId: 'codex', model: 'gpt-test' }]);
+        });
+
+        it('skips an agent that cannot run there', async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.agents = agents();
+            server.linkedMachines[0]!.agents[1]!.constraints = ['Provider is not authenticated.'];
+            expect((await provider.listModels('env/mac')).defaultModel).toBe(
+                'claudeAgent/claude-haiku-5-5',
+            );
+        });
+
+        it("is the project's own there, which T3 Code applies itself", async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.agents = agents();
+            const project = server.linkedMachines[0]!.projects[1]!;
+            project.defaultModelSelection = { instanceId: 'claudeAgent', model: 'claude-old' };
+            // Not on T3 Code's short list, so it's added: the composer shows it by name.
+            const { models, defaultModel } = await provider.listModels('env/mac');
+            expect(defaultModel).toBe('claudeAgent/claude-old');
+            expect(models.at(-1)).toMatchObject({ id: defaultModel, label: 'Claude Old' });
+            await provider.createThread(input);
+            expect(launched(server)).toEqual([undefined]);
+
+            // Changed there since: read again with the next list.
+            project.defaultModelSelection = null;
+            expect((await provider.listModels('env/mac')).defaultModel).toBe('codex/gpt-test');
+        });
+
+        it('stays unknown when the project default is gone or cannot be read', async () => {
+            const { provider, server } = await linked();
+            server.linkedMachines[0]!.agents = agents();
+            const project = server.linkedMachines[0]!.projects[1]!;
+            project.defaultModelSelection = { instanceId: 'claudeAgent', model: 'claude-gone' };
+            const list = await provider.listModels('env/mac');
+            expect(list.models).toHaveLength(2);
+            expect(list.defaultModel).toBeUndefined();
+
+            // The id is known by now, so only reading the project fails.
+            server.linkedMachines[0]!.projects.pop();
+            expect((await provider.listModels('env/mac')).defaultModel).toBeUndefined();
+        });
+
+        it('is known before the project is there', async () => {
+            const { provider, server } = await linked({
+                repository: {
+                    canonicalKey: REPO,
+                    locator: { remoteUrl: `https://${REPO}.git` },
+                },
+            });
+            server.linkedMachines[0]!.agents = agents();
+            server.linkedMachines[0]!.projects.pop();
+            expect((await provider.listModels('env/mac')).defaultModel).toBe('codex/gpt-test');
+        });
     });
 
     it('offers no models for a linked machine whose T3 Code cannot list them', async () => {

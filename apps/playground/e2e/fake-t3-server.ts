@@ -65,7 +65,10 @@ const server = await FakeT3Server.start({
                     providerInstanceId: 'claudeAgent',
                     driverKind: 'claudeAgent',
                     displayName: 'Claude',
-                    models: [{ id: 'claude-mac', label: 'Claude on the Mac' }],
+                    models: [
+                        { id: 'claude-mac', label: 'Claude on the Mac' },
+                        { id: 'claude-mac-mini', label: 'Small Claude on the Mac' },
+                    ],
                     constraints: [],
                 },
             ],

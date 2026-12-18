@@ -107,6 +107,8 @@ export interface FakeLinkedAgent {
     driverKind: string;
     displayName: string;
     models: Array<{ id: string; label?: string }>;
+    /** Models T3 Code leaves off its short list; only a search shows them. */
+    unlisted?: Array<{ id: string; label?: string }>;
     constraints: string[];
 }
 
@@ -577,6 +579,12 @@ export class FakeT3Server {
                 target.projects.push(project);
                 return project;
             }
+            case 't3_project_read': {
+                const { projects } = machine(args.environmentId);
+                const project = projects.find(p => p.id === args.projectId);
+                if (!project) throw new Error('invalid_request: The project was not found.');
+                return { defaultModelSelection: null, ...project };
+            }
             case 'orchestrator_capabilities': {
                 const { agents, agentsError } = machine(args.environmentId);
                 if (agentsError) throw new Error(agentsError);
@@ -585,7 +593,16 @@ export class FakeT3Server {
                         `invalid_request: Invalid parameters for tool '${name}': Unknown argument "environmentId". Accepted arguments: search.`,
                     );
                 }
-                return { providers: agents };
+                // The short list, plus what a search finds outside it.
+                return {
+                    providers: agents.map(({ unlisted = [], ...agent }) => ({
+                        ...agent,
+                        models: [
+                            ...agent.models,
+                            ...unlisted.filter(model => args.search && model.id === args.search),
+                        ],
+                    })),
+                };
             }
             case 't3_thread_launch': {
                 const target = machine(args.environmentId);

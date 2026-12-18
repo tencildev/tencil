@@ -731,12 +731,15 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await expect(composer.getByRole('option', { name: /VPS/ })).toBeDisabled();
     await composer.getByRole('option', { name: 'MacBook Pro' }).click();
     await expect(machine).toHaveText('MacBook Pro');
-    // That machine's own models; nothing is picked, so its default runs.
+    // That machine's own models; nothing is picked, so it names the one that runs.
     const model = composer.locator('.model-toggle');
-    await expect(model).toHaveText('Default model');
-    await model.click();
-    await composer.getByRole('option', { name: 'Claude on the Mac' }).click();
     await expect(model).toHaveText('Claude on the Mac');
+    await model.click();
+    await expect(composer.getByRole('option', { name: /^Default/ })).toContainText(
+        'Claude on the Mac',
+    );
+    await composer.getByRole('option', { name: 'Small Claude on the Mac' }).click();
+    await expect(model).toHaveText('Small Claude on the Mac');
     await expect(composer.locator('.hint')).toHaveCount(0);
 
     const input = composer.locator('textarea');
