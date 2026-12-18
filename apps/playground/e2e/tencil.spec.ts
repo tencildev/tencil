@@ -1566,7 +1566,8 @@ test('comments inside an open select without closing it', async ({ page }) => {
     await expect(list).toBeVisible();
 });
 
-test('hands your own comment to Tencil with Enter', async ({ page }) => {
+/** Opens a made-up pin with one comment of the viewer's own, and collects what is sent to it. */
+async function openOwnComment(page: Page) {
     // Comments are Tencil Cloud's: turn them on in the daemon's `ready`, with a comment of the viewer's.
     const viewer = { id: '1', name: 'Ada', login: 'ada', access: 'write' };
     const now = new Date().toISOString();
@@ -1615,6 +1616,11 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
     // Without an element it's on no page.
     await overlay(page).getByRole('button', { name: 'All pins' }).click();
     await overlay(page).locator('.inbox-item', { hasText: 'Stretch the period' }).click();
+    return sent;
+}
+
+test('hands your own comment to Tencil with Enter', async ({ page }) => {
+    const sent = await openOwnComment(page);
 
     const thread = overlay(page).locator('.thread');
     const yes = thread.locator('.hand-off-yes');
@@ -1642,4 +1648,36 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
                 replaces: 'comment:1',
             },
         ]);
+});
+
+test('closes the menu of your own comment on a press elsewhere in the overlay', async ({
+    page,
+}) => {
+    await openOwnComment(page);
+    const thread = overlay(page).locator('.thread');
+    const comment = thread.locator('.message-comment');
+    const menu = overlay(page).getByRole('menu', { name: 'Comment' });
+
+    // In the reply box, and on the thread itself.
+    for (const elsewhere of [
+        thread.locator('.prompt-input textarea'),
+        thread.locator('.message-author-name'),
+    ]) {
+        await comment.click({ button: 'right' });
+        await expect(menu).toBeVisible();
+        await elsewhere.click();
+        await expect(menu).toHaveCount(0);
+    }
+
+    // On the page, where the thread doesn't cover it.
+    await comment.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await page.getByRole('heading', { name: 'Hobby' }).click();
+    await expect(menu).toHaveCount(0);
+
+    // A press inside still picks.
+    await comment.click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Edit' }).click();
+    await expect(menu).toHaveCount(0);
+    await expect(thread.locator('.message-edit textarea')).toHaveValue('Stretch the period');
 });
