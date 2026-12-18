@@ -811,6 +811,57 @@ test('closes the workspace and machine menus on a press outside them', async ({ 
     await expect(workspace).toHaveText('Current checkout');
 });
 
+test('closes the workspace menu where no press is heard, and before the next comment', async ({
+    page,
+}) => {
+    await openPlayground(page);
+    await page.evaluate(() => {
+        const frame = document.createElement('iframe');
+        frame.title = 'Preview';
+        frame.srcdoc = '<p>Preview</p>';
+        frame.style.cssText = 'position:fixed;left:0;bottom:0;width:150px;height:100px';
+        document.body.append(frame);
+    });
+    await overlay(page).getByRole('button', { name: 'Ruler', exact: true }).click();
+    await overlay(page).locator('.tool[title="Comment (C)"]').click();
+    const heading = page.getByRole('heading', { level: 1 });
+    await heading.click();
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    await input.fill('Make the heading bolder');
+    const toggle = composer.locator('.workspace-toggle');
+    const menu = composer.locator('.workspace-menu');
+
+    // In an iframe, which keeps its presses to itself.
+    await toggle.click();
+    await expect(menu).toBeVisible();
+    await page.frameLocator('iframe[title="Preview"]').getByText('Preview').click();
+    await expect(menu).toHaveCount(0);
+
+    // A measure-click, which the picker keeps to itself.
+    await toggle.click();
+    await expect(menu).toBeVisible();
+    const card = page.getByRole('heading', { name: 'Hobby' });
+    await card.hover();
+    await page.keyboard.down('Alt');
+    await expect(overlay(page).locator('.measure-target')).toHaveCount(1);
+    await card.click({ modifiers: ['Alt'] });
+    await page.keyboard.up('Alt');
+    await expect(composer.locator('.composer-measure')).toBeVisible();
+    await expect(menu).toHaveCount(0);
+    await expect(input).toHaveValue('Make the heading bolder');
+
+    // Left open while the comment box closes: the next one starts without it.
+    await toggle.click();
+    await expect(menu).toBeVisible();
+    await input.press('Escape');
+    await expect(composer).toHaveCount(0);
+    await page.keyboard.press('c');
+    await heading.click();
+    await expect(composer).toBeVisible();
+    await expect(menu).toHaveCount(0);
+});
+
 test('turns other machines off in settings', async ({ page }) => {
     await openPlayground(page);
     const settings = overlay(page).locator('.settings-panel');

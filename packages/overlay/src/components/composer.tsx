@@ -106,6 +106,12 @@ export function Composer() {
     /** Where this pick last pointed, for while its element is off the page. */
     const lastPoint = useRef<{ anchor: Anchor; point: Point } | null>(null);
 
+    // The next comment starts with its menus closed. So does this one after a measure-click,
+    // a press on the page that only the picker hears.
+    useEffect(() => {
+        setMenu(null);
+    }, [pending]);
+
     const providerReady = provider.value?.state === 'ready';
     const providerId = provider.value?.id;
     const otherMachines = otherMachinesAvailable.value;

@@ -29,8 +29,12 @@ export function MenuAnchor({
         // can hear them, and come back as a copy inside the shadow root (`isolateEvents`).
         const targets = [window, anchor.getRootNode()];
         for (const target of targets) target.addEventListener('pointerdown', outside, true);
+        // A press in an iframe is that frame's own: all this window sees is its focus going.
+        const onBlur = () => close.current();
+        window.addEventListener('blur', onBlur);
         return () => {
             for (const target of targets) target.removeEventListener('pointerdown', outside, true);
+            window.removeEventListener('blur', onBlur);
         };
     }, [open]);
     return (
