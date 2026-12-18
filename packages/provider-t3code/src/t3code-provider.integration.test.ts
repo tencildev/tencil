@@ -1013,6 +1013,21 @@ describe('T3 Code provider, linked machines', () => {
         expect(server.threads.size).toBe(0);
     });
 
+    it('says why it cannot sign in to reach other machines', async () => {
+        const { provider, server } = await setup(2, {
+            createPairingCode: async () => {
+                throw new Error("The T3 Code at here isn't the one whose data is in there");
+            },
+        });
+        await provider.start();
+        await ready(provider);
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        await expect(provider.createThread(input)).rejects.toThrow(
+            /Couldn't sign in to T3 Code to reach other machines: The T3 Code at here isn't the one/,
+        );
+        expect(server.calls.some(call => call.tag.startsWith('mcp'))).toBe(false);
+    });
+
     it('keeps following a long thread and stops when it is deleted there', async () => {
         const { provider, server } = await linked();
         const created = await provider.createThread({
