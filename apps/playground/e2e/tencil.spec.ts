@@ -1579,7 +1579,7 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
         author: { id: '1', name: 'Ada', login: 'ada' },
     };
     const sent: Array<Record<string, unknown>> = [];
-    await page.routeWebSocket(/:47391\//, ws => {
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
         const server = ws.connectToServer();
         server.onMessage(data => {
             const message = JSON.parse(String(data));
