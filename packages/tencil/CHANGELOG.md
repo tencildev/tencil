@@ -1,5 +1,11 @@
 # tencil
 
+## 0.23.1
+
+### Patch Changes
+
+- [#99](https://github.com/tencildev/tencil/pull/99) [`051c057`](https://github.com/tencildev/tencil/commit/051c057bd0b5912e5874be5ea4ef3095b87795e4) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The workspace and machine menus under the comment box close when you click outside them.
+
 ## 0.23.0
 
 ### Minor Changes
