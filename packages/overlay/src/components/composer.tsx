@@ -48,6 +48,7 @@ import {
     batchAvailable,
     batchMode,
     batchToggle,
+    composerMenu,
     type Draft,
     draft,
     layoutTick,
@@ -98,7 +99,10 @@ export function Composer() {
     // The point of dragging a box is often how it looks: attach it unless turned off.
     const [areaShot, setAreaShot] = useState(true);
     const [busy, setBusy] = useState(false);
-    const [menu, setMenu] = useState<'target' | 'model' | 'machine' | 'workspace' | null>(null);
+    const menu = composerMenu.value;
+    const setMenu = (next: typeof menu) => {
+        composerMenu.value = next;
+    };
     /** A model picked for the continued thread, sent with this comment. */
     const [threadModel, setThreadModel] = useState<string | null>(null);
     // A new pick is a new composer: it starts beside its pin again.
@@ -286,6 +290,14 @@ export function Composer() {
                 top: `${top}px`,
                 width: `${width}px`,
                 transformOrigin: origin,
+            }}
+            // Before the text field, where Escape cancels the comment. With focus on the
+            // page, the picker closes the menu.
+            onKeyDownCapture={event => {
+                if (event.key !== 'Escape' || !menu) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setMenu(null);
             }}
         >
             <div class="composer-target popover-handle" {...drag.headerProps({ left, top }, size)}>
