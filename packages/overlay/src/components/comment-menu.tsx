@@ -35,8 +35,10 @@ export function CommentMenu({
     const close = useRef(onClose);
     close.current = onClose;
     useLayoutEffect(() => {
+        const menu = ref.current;
+        if (!menu) return;
         const outside = (event: Event) => {
-            if (!ref.current || !event.composedPath().includes(ref.current)) close.current();
+            if (!event.composedPath().includes(menu)) close.current();
         };
         // Wherever focus is, and before the page or the thread closes on it.
         const onKey = (event: KeyboardEvent) => {
@@ -45,11 +47,14 @@ export function CommentMenu({
             event.stopImmediatePropagation();
             close.current();
         };
-        window.addEventListener('pointerdown', outside, true);
+        // `window` hears presses on the page. Those in the overlay stop there before this
+        // can hear them, and come back as a copy inside the shadow root (`isolateEvents`).
+        const targets = [window, menu.getRootNode()];
+        for (const target of targets) target.addEventListener('pointerdown', outside, true);
         window.addEventListener('wheel', outside, true);
         window.addEventListener('keydown', onKey, true);
         return () => {
-            window.removeEventListener('pointerdown', outside, true);
+            for (const target of targets) target.removeEventListener('pointerdown', outside, true);
             window.removeEventListener('wheel', outside, true);
             window.removeEventListener('keydown', onKey, true);
         };
