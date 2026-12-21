@@ -46,6 +46,8 @@ export const rulerAnchor = signal<{
     offsets: Pick<Anchor, 'offsetX' | 'offsetY'>;
 } | null>(null);
 export const draft = signal<Draft | null>(null);
+/** The menu open in the comment box, here so the picker's Escape can close it before the box. */
+export const composerMenu = signal<'target' | 'model' | 'machine' | 'workspace' | null>(null);
 export const openThreadId = signal<string | null>(null);
 /** An image from a thread, shown full size over the page. */
 export const viewedImage = signal<{ src: string; alt: string } | null>(null);
