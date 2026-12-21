@@ -36,4 +36,23 @@ describe('MemoryThreadStore', () => {
         });
         expect(store.get('b')?.status).toBe('working');
     });
+
+    it('offers a clone that was cut short again, for queued comments too', () => {
+        const missingProject = {
+            machine: { id: 'env-mini', label: 'Mini' },
+            repository: 'github.com/acme/site',
+        };
+        const cloning = { status: 'starting', provider: { id: 'x' } } as const;
+        const store = new MemoryThreadStore([
+            thread('a', '2026-10-08T10:00:00.000Z', { ...cloning, missingProject }),
+            thread('b', '2026-10-08T10:00:01.000Z', {
+                ...cloning,
+                missingProject: { ...missingProject, queued: true },
+            }),
+        ]);
+        const statusDetail = 'Tencil stopped while the project was being cloned';
+        expect(store.get('a')).toMatchObject({ status: 'error', statusDetail });
+        expect(store.get('b')).toMatchObject({ status: 'draft', statusDetail });
+        for (const id of ['a', 'b']) expect(store.get(id)?.missingProject).toEqual(missingProject);
+    });
 });

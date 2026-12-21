@@ -48,6 +48,7 @@ import {
 import { useHeight } from '../lib/use-height.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
+import { CloneProject } from './clone-project.tsx';
 import { CommentMenu, type CommentMenuAt } from './comment-menu.tsx';
 import {
     CheckIcon,
@@ -64,7 +65,7 @@ import {
 } from './icons.tsx';
 import { Markdown } from './markdown.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
-import { pinNumbers, sendQueued } from './pins.tsx';
+import { pinNumbers, queuedDrafts, sendQueued } from './pins.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
 const WIDTH = 380;
@@ -88,11 +89,13 @@ export function ThreadPanel() {
             : thread.anchor
               ? resolveAnchor(thread.anchor)
               : null;
-    const size = { width: WIDTH, height };
+    // Narrower on a phone.
+    const width = Math.min(WIDTH, window.innerWidth - 24);
+    const size = { width, height };
     const placement = point
         ? popoverPosition(point, size)
         : {
-              left: window.innerWidth - WIDTH - (inboxOpen.value ? 372 : 16),
+              left: window.innerWidth - width - (inboxOpen.value ? 372 : 16),
               top: 16,
               origin: 'top right',
           };
@@ -105,7 +108,7 @@ export function ThreadPanel() {
             style={{
                 left: `${left}px`,
                 top: `${top}px`,
-                width: `${WIDTH}px`,
+                width: `${width}px`,
                 transformOrigin: origin,
             }}
         >
@@ -285,7 +288,10 @@ function QueuedComment({ thread }: { thread: Thread }) {
         <>
             <div class="status-line status-queued">
                 {thread.statusDetail ? (
-                    <span class="status-error">Couldn't send: {thread.statusDetail}</span>
+                    <span class="status-error">
+                        {thread.missingProject ? '' : "Couldn't send: "}
+                        {thread.statusDetail}
+                    </span>
                 ) : (
                     `Queued with ${count === 1 ? 'no other comments' : `${count - 1} other ${count === 2 ? 'comment' : 'comments'}`}`
                 )}
@@ -293,6 +299,20 @@ function QueuedComment({ thread }: { thread: Thread }) {
                     Send {count === 1 ? 'it' : `all ${count}`} now
                 </button>
             </div>
+            {thread.missingProject && (
+                <CloneProject
+                    key={thread.missingProject.machine.id}
+                    missing={thread.missingProject}
+                    onClone={folder =>
+                        send({
+                            type: 'project.clone',
+                            threadId: thread.id,
+                            folder,
+                            drafts: queuedDrafts(),
+                        })
+                    }
+                />
+            )}
             <PromptInput
                 key={`${thread.id}:${comment}`}
                 initialText={comment}
@@ -738,9 +758,20 @@ function RunStatus({ thread }: { thread: Thread }) {
 function StatusLine({ thread }: { thread: Thread }) {
     if (thread.status === 'error') {
         return (
-            <div class="status-line status-error status-long">
-                {thread.statusDetail ?? 'Something went wrong'}
-            </div>
+            <>
+                <div class="status-line status-error status-long">
+                    {thread.statusDetail ?? 'Something went wrong'}
+                </div>
+                {thread.missingProject && !isCloudThread(thread.id) && (
+                    <CloneProject
+                        key={thread.id}
+                        missing={thread.missingProject}
+                        onClone={folder =>
+                            send({ type: 'project.clone', threadId: thread.id, folder })
+                        }
+                    />
+                )}
+            </>
         );
     }
     return null;

@@ -71,10 +71,14 @@ export class McpClient {
         return this.#options.baseUrl;
     }
 
-    /** Calls a tool and returns its structured result. */
-    async call<T>(tool: string, args: Record<string, unknown>): Promise<T> {
+    /** Calls a tool and returns its structured result. `timeoutMs`: for one that takes long. */
+    async call<T>(
+        tool: string,
+        args: Record<string, unknown>,
+        options: { timeoutMs?: number } = {},
+    ): Promise<T> {
         const result = await this.#withSession(session =>
-            this.#rpc(session, 'tools/call', { name: tool, arguments: args }),
+            this.#rpc(session, 'tools/call', { name: tool, arguments: args }, options.timeoutMs),
         );
         const { isError, structuredContent, content } = result as {
             isError?: boolean;
@@ -135,9 +139,15 @@ export class McpClient {
         return session;
     }
 
-    async #rpc(session: string, method: string, params: unknown): Promise<unknown> {
+    async #rpc(
+        session: string,
+        method: string,
+        params: unknown,
+        timeoutMs?: number,
+    ): Promise<unknown> {
         const id = this.#nextId++;
-        const response = await this.#post(session, { jsonrpc: '2.0', id, method, params });
+        const request = { jsonrpc: '2.0', id, method, params };
+        const response = await this.#post(session, request, timeoutMs);
         const type = response.headers.get('content-type') ?? '';
         const body = await response.text();
         const messages = type.includes('text/event-stream')
@@ -152,11 +162,15 @@ export class McpClient {
         return reply.result;
     }
 
-    async #post(session: string | undefined, body: unknown): Promise<Response> {
+    async #post(
+        session: string | undefined,
+        body: unknown,
+        timeoutMs = this.#options.timeoutMs ?? 30_000,
+    ): Promise<Response> {
         const token = await this.#ensureToken();
         const response = await fetch(new URL('/mcp', this.#options.baseUrl), {
             method: 'POST',
-            signal: AbortSignal.timeout(this.#options.timeoutMs ?? 30_000),
+            signal: AbortSignal.timeout(timeoutMs),
             headers: {
                 'content-type': 'application/json',
                 accept: 'application/json, text/event-stream',

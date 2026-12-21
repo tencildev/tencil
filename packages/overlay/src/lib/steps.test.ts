@@ -1,6 +1,6 @@
-import type { ThreadStep } from '@tencildev/protocol';
+import type { Thread, ThreadStep } from '@tencildev/protocol';
 import { describe, expect, it } from 'vitest';
-import { clock, duration, elapsed, summary } from './steps.ts';
+import { clock, duration, elapsed, summary, turnStart } from './steps.ts';
 
 const step = (fields: Partial<ThreadStep>): ThreadStep => ({
     id: 's',
@@ -70,5 +70,25 @@ describe('clock', () => {
     it('reads m:ss and never goes negative', () => {
         expect(clock(75_400)).toBe('1:15');
         expect(clock(-500)).toBe('0:00');
+    });
+});
+
+describe('turnStart', () => {
+    const at = (time: string) => `2026-11-13T${time}:00.000Z`;
+    const thread = (...asks: string[]) =>
+        ({ messages: asks.map(createdAt => ({ role: 'user', createdAt })) }) as Thread;
+    const clone = step({ id: 'clone:1', startedAt: at('10:30') });
+
+    it('counts from the latest comment, else the first step', () => {
+        expect(turnStart(thread(at('09:00'), at('10:10')), [step({})])).toBe(
+            Date.parse(at('10:10')),
+        );
+        expect(turnStart(thread(), [step({})])).toBe(Date.parse(at('10:00')));
+        expect(turnStart(thread(), [])).toBeUndefined();
+    });
+
+    it('counts from the clone in the turn that waited for it, not in later ones', () => {
+        expect(turnStart(thread(at('09:00')), [clone])).toBe(Date.parse(at('10:30')));
+        expect(turnStart(thread(at('09:00'), at('12:30')), [clone])).toBe(Date.parse(at('12:30')));
     });
 });

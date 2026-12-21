@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import type { StepKind, Thread, ThreadStep } from '@tencildev/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { send } from '../lib/connection.ts';
-import { clock, duration, elapsed, summary } from '../lib/steps.ts';
+import { clock, duration, elapsed, summary, turnStart } from '../lib/steps.ts';
 import {
     AgentIcon,
     CheckIcon,
@@ -75,7 +75,14 @@ function LiveActivity({
     const visible = top.slice(-(rows + 1));
     const open = expanded.value.has(thread.id);
     const title = live ? (
-        <Shimmer text={thread.status === 'starting' ? 'Starting…' : 'Working…'} />
+        // What holds up the start, e.g. cloning the project onto another machine first.
+        <Shimmer
+            text={
+                thread.status === 'starting'
+                    ? (top.find(step => step.status === 'running')?.label ?? 'Starting…')
+                    : 'Working…'
+            }
+        />
     ) : (
         (thread.statusDetail ?? 'Needs your input')
     );
@@ -109,7 +116,8 @@ function LiveActivity({
                         )}
                     </span>
                 )}
-                {live && (
+                {/* Nothing to stop before the agent has its thread. */}
+                {live && thread.provider.threadId && (
                     <button
                         type="button"
                         class="activity-stop"
@@ -261,11 +269,4 @@ function useNow(active: boolean): number {
         return () => clearInterval(timer);
     }, [active]);
     return active ? now : Date.now();
-}
-
-/** When this turn began: the latest comment or reply, else its first step. */
-function turnStart(thread: Thread, steps: ThreadStep[]): number | undefined {
-    const ask = thread.messages.findLast(message => message.role === 'user');
-    const at = ask?.createdAt ?? steps[0]?.startedAt;
-    return at ? Date.parse(at) : undefined;
 }

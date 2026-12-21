@@ -27,13 +27,18 @@ export const pinNumbers = computed(() => {
     return numbers;
 });
 
-/** Send every queued comment to the agent as one thread, numbered like their pins. */
-export function sendQueued(): void {
-    const drafts = queuedThreads.value.flatMap(thread => {
+/** Every queued comment, numbered like its pin. */
+export function queuedDrafts(): Array<{ threadId: string; number: number }> {
+    return queuedThreads.value.flatMap(thread => {
         const number = pinNumbers.value.get(thread.id);
         // The batch is the daemon's: it knows no pin of Tencil Cloud's.
         return number && !isCloudThread(thread.id) ? [{ threadId: thread.id, number }] : [];
     });
+}
+
+/** Send every queued comment to the agent as one thread. */
+export function sendQueued(): void {
+    const drafts = queuedDrafts();
     if (drafts.length === 0) return;
     if (!send({ type: 'drafts.send', drafts })) return;
     // The shared conversation opens on the first comment's pin.

@@ -44,6 +44,11 @@ export interface Provider {
     threadModels?(providerThreadId: string): Promise<ProviderModels>;
     /** Machines new threads can run on, and the one they use by default. Optional. */
     listMachines?(): Promise<ProviderMachines>;
+    /**
+     * Put the project on a machine that lacks it (`MissingProjectError`), so threads can start
+     * there. Resolves at once when it's there by now. Optional.
+     */
+    cloneProject?(input: CloneProjectInput): Promise<void>;
     /** Deep link into the provider UI for a thread, when it has one. */
     threadUrl(providerThreadId: string): string | undefined;
     createThread(input: CreateThreadInput): Promise<CreatedThread>;
@@ -81,6 +86,13 @@ export interface CreateThreadInput {
      * in a new worktree. The checkout when absent.
      */
     workspace?: Workspace;
+}
+
+export interface CloneProjectInput {
+    /** A `ProviderMachine.id`. */
+    machine: string;
+    /** The new folder on that machine, as the user gave it. */
+    folder: string;
 }
 
 export interface ProviderModels {
