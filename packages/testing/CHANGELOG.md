@@ -1,5 +1,16 @@
 # @tencildev/testing
 
+## 0.10.0
+
+### Minor Changes
+
+- [#103](https://github.com/tencildev/tencil/pull/103) [`f89a8c5`](https://github.com/tencildev/tencil/commit/f89a8c5a0351bb2f90c4f521d8f1ce524a099a1b) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - When a T3 Code machine doesn't have the project yet, the pin now offers to clone it there. It suggests a folder next to that machine's other repositories, which you can change. Once the clone is done, T3 Code has the project and the agent starts on your comment (or on the whole batch).
+
+### Patch Changes
+
+- Updated dependencies [[`f89a8c5`](https://github.com/tencildev/tencil/commit/f89a8c5a0351bb2f90c4f521d8f1ce524a099a1b)]:
+  - @tencildev/protocol@0.17.0
+
 ## 0.9.0
 
 ### Minor Changes

@@ -1,5 +1,21 @@
 # tencil
 
+## 0.24.0
+
+### Minor Changes
+
+- [#103](https://github.com/tencildev/tencil/pull/103) [`f89a8c5`](https://github.com/tencildev/tencil/commit/f89a8c5a0351bb2f90c4f521d8f1ce524a099a1b) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - When a T3 Code machine doesn't have the project yet, the pin now offers to clone it there. It suggests a folder next to that machine's other repositories, which you can change. Once the clone is done, T3 Code has the project and the agent starts on your comment (or on the whole batch).
+
+### Patch Changes
+
+- [#100](https://github.com/tencildev/tencil/pull/100) [`c51a94f`](https://github.com/tencildev/tencil/commit/c51a94f40e8a66992013fb08a3e0fa0608b04895) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The Edit and Delete menu on your own comment closes when you click elsewhere in Tencil.
+
+- [#99](https://github.com/tencildev/tencil/pull/99) [`051c057`](https://github.com/tencildev/tencil/commit/051c057bd0b5912e5874be5ea4ef3095b87795e4) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The workspace and machine menus under the comment box close when you click outside them.
+
+- [#101](https://github.com/tencildev/tencil/pull/101) [`63fce84`](https://github.com/tencildev/tencil/commit/63fce849270a8ec9da4b31ba6750f81eea5b7d35) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Escape closes an open menu of the comment box and keeps the box and what you typed.
+
+- [#93](https://github.com/tencildev/tencil/pull/93) [`1fc6324`](https://github.com/tencildev/tencil/commit/1fc63245389a037e88a9bf126671ec0d8e1b21dc) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - On a machine where more than one person runs T3 Code, Tencil no longer tries to sign in to someone else's T3 Code with a pairing code made in your own. That failed with "That pairing code is unknown, expired, or already used" and left an unused code behind. Tencil now checks that the T3 Code it talks to is yours before it makes a code. When it isn't, reaching other machines says why; point Tencil at your own T3 Code (`--t3-url` or `TENCIL_T3_URL`, or leave both unset to use the one you run).
+
 ## 0.23.0
 
 ### Minor Changes
