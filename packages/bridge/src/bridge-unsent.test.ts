@@ -579,4 +579,25 @@ describe('a comment for an existing thread whose model can not be switched', () 
         expect(provider.sent).toEqual([]);
         expect(thread().model).toBeUndefined();
     });
+
+    it('sends nothing for a pin resolved while its models were asked for', async () => {
+        const { provider, send, pin, thread } = await setup();
+        const { threadModels } = provider;
+        Object.assign(provider, {
+            threadModels: async (id: string) => {
+                await send({ type: 'thread.resolve', threadId: 'p2', resolved: true });
+                return threadModels!(id);
+            },
+        });
+        await pin('p2', 'Make it big', { providerThreadId: 'fake-1', model: 'fake/smart' });
+        expect(provider.sent).toEqual([]);
+        expect(thread().model).toBeUndefined();
+
+        // Reopened, it goes along with the next reply.
+        Object.assign(provider, { threadModels });
+        await send({ type: 'thread.resolve', threadId: 'p2', resolved: false });
+        await send({ type: 'thread.reply', threadId: 'p2', text: 'Go on' });
+        expect(provider.sent.at(-1)!.text).toContain('Make it big');
+        expect(thread('p2').status).toBe('working');
+    });
 });

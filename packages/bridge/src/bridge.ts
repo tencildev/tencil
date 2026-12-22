@@ -823,8 +823,10 @@ export class Bridge {
             async () => {
                 if (picked) {
                     const notice = await this.#modelChange(provider, providerThreadId, picked, now);
-                    // Not for a pin that was deleted meanwhile.
-                    this.#require(thread.id);
+                    // Not for a pin that was deleted or resolved meanwhile.
+                    if (this.#require(thread.id).resolved) {
+                        throw new Error('Resolved before the model was switched');
+                    }
                     this.#setModel(provider.id, providerThreadId, picked, notice, echo.id);
                 }
                 const model = picked ?? sibling?.model;
