@@ -971,6 +971,54 @@ test('tries a pin that could not start again, on the machine picked now', async 
     await thread.getByTitle(/^Delete pin/).click();
 });
 
+test('says a reply was not sent, and sends it along with the next one', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer textarea');
+    await composer.fill('Make the heading blue');
+    await composer.press('Enter');
+
+    const thread = overlay(page).locator('.thread');
+    const answers = thread.locator('.message-assistant');
+    const reason = thread.locator('.status-error');
+    const note = thread.locator('.message-system');
+    const working = thread.getByText('Working…');
+    const reply = thread.locator('textarea');
+    await expect(answers).toHaveCount(1, { timeout: 15_000 });
+    await expect(working).toHaveCount(0);
+
+    await reply.fill('Refuse this: make it bigger too');
+    await reply.press('Enter');
+    await expect(reason).toContainText('Usage limit reached. See example.com/usage.');
+    await expect(working).toHaveCount(0);
+    await expect(thread.locator('.message-user').last()).toHaveText(
+        'Refuse this: make it bigger too',
+    );
+    await expect(note).toHaveText("Couldn't send this to the agent");
+
+    await reply.fill('Try again, and take your time');
+    await reply.press('Enter');
+    await expect(working).toBeVisible();
+    await expect(reason).toHaveCount(0);
+    await expect(note).toHaveCount(0);
+    await expect(thread.locator('.message-user')).toHaveCount(3);
+
+    // The turn goes on without a reply that is refused meanwhile.
+    await reply.fill('Refuse this as well');
+    await reply.press('Enter');
+    await expect(note).toHaveText(
+        "Couldn't send this to the agent: Usage limit reached. See example.com/usage.",
+    );
+    await expect(note.getByRole('link')).toHaveAttribute('href', 'https://example.com/usage');
+    await expect(working).toBeVisible();
+    await expect(thread.locator('.message-working')).toHaveText('Try again, and take your time');
+    await expect(answers).toHaveCount(2, { timeout: 15_000 });
+    await expect(working).toHaveCount(0);
+    await expect(reason).toHaveCount(0);
+    await thread.getByTitle(/^Delete pin/).click();
+});
+
 test('clones the project onto a machine that lacks it, then starts there', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');

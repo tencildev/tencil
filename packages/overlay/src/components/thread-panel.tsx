@@ -46,6 +46,7 @@ import {
     queuedThreads,
     viewedImage,
 } from '../lib/state.ts';
+import { lastAsk } from '../lib/steps.ts';
 import { useHeight } from '../lib/use-height.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
@@ -506,7 +507,7 @@ function Messages({
     const following = useRef(true);
     const [scrolled, setScrolled] = useState(false);
     const last = thread.messages[thread.messages.length - 1];
-    const lastAsk = thread.messages.findLastIndex(message => message.role === 'user');
+    const ask = lastAsk(thread.messages);
 
     // Sending a reply brings the conversation back to the bottom.
     useLayoutEffect(() => {
@@ -554,24 +555,24 @@ function Messages({
                                 // One name over consecutive messages by the same person, and
                                 // again after the turn's tool calls.
                                 showAuthor={
-                                    index - 1 === lastAsk ||
+                                    index - 1 === ask ||
                                     !sameAuthor(thread.messages[index - 1], message)
                                 }
                                 // The hand-off glows like a working pin until the agent is done.
-                                working={index === lastAsk && agentBusy(thread)}
+                                working={index === ask && agentBusy(thread)}
                             />
                             {/* The turn's tool calls sit between the ask and the answer. */}
-                            {index === lastAsk && <Activity thread={thread} rows={4} />}
+                            {index === ask && <Activity thread={thread} rows={4} />}
                         </Fragment>
                     ) : message.role === 'system' ? (
                         <div key={message.id} class="message message-system">
-                            {message.text}
+                            <LinkedText text={message.text} />
                         </div>
                     ) : (
                         <AssistantMessage key={message.id} message={message} threadId={thread.id} />
                     ),
                 )}
-                {lastAsk === -1 && <Activity thread={thread} rows={4} />}
+                {ask === -1 && <Activity thread={thread} rows={4} />}
             </div>
         </div>
     );

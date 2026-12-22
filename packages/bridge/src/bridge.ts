@@ -6,6 +6,7 @@ import {
     dataUrlType,
     type ElementContext,
     type ImageAttachment,
+    isUnsent,
     type Member,
     type MessageAuthor,
     type MessageImage,
@@ -21,6 +22,7 @@ import {
     type Thread,
     type ThreadMessage,
     type ThreadStep,
+    UNSENT_NOTE,
     type UpdateStatus,
     type Viewer,
     type Workspace,
@@ -88,7 +90,11 @@ const READ_ONLY_HANDOFF =
     'Only people with write access to the repository can hand work to the agent';
 /** Tencil's own note that the thread moved to another model; no provider sends these. */
 const MODEL_PREFIX = 'model:';
+const NOT_SENT = "Couldn't send this to the agent";
 const BROADCAST_THROTTLE_MS = 80;
+
+/** What a pin's agent thread is doing, apart from a message still on its way to it. */
+type Turn = Pick<Thread, 'status' | 'statusDetail' | 'steps'>;
 
 /**
  * Owns pins and fans provider updates out to every connected overlay. One
@@ -105,6 +111,10 @@ export class Bridge {
      * the batch is sent or the discussion is handed to the agent.
      */
     readonly #draftAttachments = new Map<string, ImageAttachment[]>();
+    /** Pins with a message on its way to their agent thread. */
+    readonly #turns = new Map<string, Turn>();
+    /** Pins on an existing thread that doesn't know their element: their comment didn't reach it. */
+    readonly #newElements = new Set<string>();
     readonly #images: ImageStore;
     #offInfo: () => void = () => {};
     readonly #offDefault: () => void;
@@ -759,6 +769,7 @@ export class Bridge {
                 : undefined;
         if (switched) this.#setModel(provider.id, providerThreadId, message.model!, switched);
         const model = message.model ?? sibling?.model;
+        const echo = localMessage(message.prompt, now, authorOf(client));
         const thread: Thread = {
             id: message.id,
             title: titleFor(message.prompt, message.context),
@@ -768,11 +779,7 @@ export class Bridge {
             status: 'working',
             resolved: false,
             // Show the conversation so far; the provider snapshot replaces it when it arrives.
-            messages: [
-                ...(sibling?.messages ?? []),
-                ...(switched ? [switched] : []),
-                localMessage(message.prompt, now, authorOf(client)),
-            ],
+            messages: [...delivered(sibling), ...(switched ? [switched] : []), echo],
             ...(model ? { model } : {}),
             provider: {
                 id: provider.id,
@@ -785,31 +792,31 @@ export class Bridge {
             createdAt: now,
             updatedAt: now,
         };
+        this.#rememberTurn(thread.id, sibling);
         store.upsert(thread);
         this.#broadcastThread(thread, true);
         this.#watch(provider.id, providerThreadId, true);
 
-        try {
-            await provider.sendMessage({
-                providerThreadId,
-                text: renderPrompt({
-                    prompt: message.prompt,
-                    pageUrl: message.pageUrl,
-                    context: message.context,
-                    ...imageCounts(message.attachments),
-                    instructions: this.#instructions(),
+        const sent = await this.#deliver(
+            thread.id,
+            echo,
+            () =>
+                provider.sendMessage({
+                    providerThreadId,
+                    text: renderPrompt({
+                        prompt: message.prompt,
+                        pageUrl: message.pageUrl,
+                        context: message.context,
+                        ...imageCounts(message.attachments),
+                        instructions: this.#instructions(),
+                    }),
+                    attachments: message.attachments,
+                    ...(model ? { model } : {}),
                 }),
-                attachments: message.attachments,
-                ...(model ? { model } : {}),
-            });
-            this.#options.log?.(`Pin "${thread.title}" → existing ${provider.label} thread`);
-        } catch (error) {
-            this.#update(thread.id, current => ({
-                ...current,
-                status: 'error',
-                statusDetail: error instanceof Error ? error.message : String(error),
-            }));
-        }
+            message.attachments,
+        );
+        if (!sent) this.#newElements.add(thread.id);
+        else this.#options.log?.(`Pin "${thread.title}" → existing ${provider.label} thread`);
     }
 
     /** Track an existing provider thread without an element, e.g. to continue it from the dock. */
@@ -829,7 +836,7 @@ export class Bridge {
             title: message.title ?? sibling?.title ?? 'Thread',
             status: sibling?.status ?? 'idle',
             resolved: false,
-            messages: sibling?.messages ?? [],
+            messages: delivered(sibling),
             provider: {
                 id: provider.id,
                 threadId: message.providerThreadId,
@@ -863,33 +870,110 @@ export class Bridge {
             await this.#handOff(client, thread, message, replaced);
             return;
         }
-        if (!thread.provider.threadId) throw new Error('This pin has no agent thread yet');
-        const text = comments
-            ? renderFollowUp(message.text, commentsSinceAgent(thread))
-            : message.text;
-        const attachments = comments
-            ? [...(this.#draftAttachments.get(thread.id) ?? []), ...message.attachments]
-            : message.attachments;
-        await this.#resolve(thread.id, false);
+        const { threadId: providerThreadId } = thread.provider;
+        if (!providerThreadId) throw new Error('This pin has no agent thread yet');
+        const { context, pageUrl } = thread;
+        const missed = unheard(thread);
+        // Sent again in the same words, it takes the place of the one that didn't get there.
+        const again = missed.filter(m => m.role === 'user' && m.text === message.text);
+        const discussion = missed
+            .filter(m => !again.includes(m))
+            .map(({ author, role, text }) => ({
+                name: author?.name ?? (role === 'user' ? 'The user' : 'Someone'),
+                text,
+            }));
+        const attachments = [
+            ...(this.#draftAttachments.get(thread.id) ?? []),
+            ...message.attachments,
+        ];
+        const text =
+            this.#newElements.has(thread.id) && context && pageUrl
+                ? renderPrompt({
+                      prompt: message.text,
+                      pageUrl,
+                      context,
+                      ...imageCounts(attachments),
+                      discussion,
+                      instructions: this.#instructions(),
+                  })
+                : renderFollowUp(message.text, discussion);
+        const echo = localMessage(message.text, new Date().toISOString(), authorOf(client));
+        this.#rememberTurn(thread.id, pin);
         this.#update(thread.id, current => ({
             ...current,
             status: 'working',
             statusDetail: undefined,
             // Steps are per turn; the provider reports this one's afresh.
             steps: undefined,
-            messages: [
-                ...withoutMessage(current, replaced).messages,
-                localMessage(message.text, new Date().toISOString(), authorOf(client)),
-            ],
+            messages: [...withoutUnsent(withoutMessage(current, replaced).messages, again), echo],
         }));
-        this.#draftAttachments.delete(thread.id);
-        await this.#providerOf(thread).sendMessage({
-            providerThreadId: thread.provider.threadId,
-            text,
+        const sent = await this.#deliver(
+            thread.id,
+            echo,
+            async () => {
+                await this.#resolve(thread.id, false);
+                await this.#providerOf(thread).sendMessage({
+                    providerThreadId,
+                    text,
+                    attachments,
+                    // Every follow-up, so the thread stays on it even if the provider forgot.
+                    ...(thread.model ? { model: thread.model } : {}),
+                });
+            },
             attachments,
-            // Every follow-up, so the thread stays on it even if the provider forgot.
-            ...(thread.model ? { model: thread.model } : {}),
-        });
+        );
+        if (!sent) return;
+        this.#newElements.delete(thread.id);
+        // It brought along what the notes on the pin are about.
+        const notes = new Set(thread.messages.filter(isUnsentNote).map(m => m.id));
+        if (notes.size === 0) return;
+        this.#update(thread.id, current => ({
+            ...current,
+            messages: current.messages.filter(m => !notes.has(m.id)),
+        }));
+    }
+
+    /** Before a pin shows `working` for a message: what its thread does without it. */
+    #rememberTurn(threadId: string, pin: Thread | undefined): void {
+        // `working` can also be for another message still on its way.
+        const turn = pin && (this.#turns.get(pin.id) ?? pin);
+        this.#turns.set(
+            threadId,
+            turn && isRunning(turn)
+                ? { status: turn.status, statusDetail: turn.statusDetail, steps: turn.steps }
+                : { status: 'idle' },
+        );
+    }
+
+    /**
+     * Send a pin's latest message to its agent thread. When it doesn't get there the pin says
+     * so, and it goes along with the next one, with its images.
+     */
+    async #deliver(
+        threadId: string,
+        { text }: ThreadMessage,
+        send: () => Promise<void>,
+        attachments: ImageAttachment[],
+    ): Promise<boolean> {
+        this.#draftAttachments.delete(threadId);
+        try {
+            await send();
+            this.#turns.delete(threadId);
+            return true;
+        } catch (error) {
+            const turn = this.#turns.get(threadId);
+            this.#turns.delete(threadId);
+            // Added meanwhile, or by another message that didn't get there.
+            const images = this.#draftAttachments.get(threadId) ?? [];
+            this.#keepImages(threadId, latestImages([...attachments, ...images]));
+            const reason = error instanceof Error ? error.message : String(error);
+            this.#update(threadId, current => {
+                const next = afterUnsent(current, turn, reason);
+                const told = next.status === 'error' && next.statusDetail === reason;
+                return withUnsentNote(next, text, told ? NOT_SENT : `${NOT_SENT}: ${reason}`);
+            });
+            return false;
+        }
     }
 
     /** A message among people on the pin; the agent hears of it once someone mentions it. */
@@ -943,6 +1027,7 @@ export class Bridge {
     async #delete(threadId: string): Promise<void> {
         const thread = this.#options.store.get(threadId);
         this.#draftAttachments.delete(threadId);
+        this.#newElements.delete(threadId);
         if (this.#options.store.delete(threadId)) {
             this.#broadcast({ type: 'thread.removed', threadId });
             if (thread) this.#dropImages(thread);
@@ -1173,20 +1258,22 @@ export class Bridge {
                 this.#update(thread.id, change);
             }
         };
+        const report = (status: Thread['status'], statusDetail?: string) => {
+            for (const { id } of this.#pinsFor(providerId, providerThreadId)) {
+                const turn = this.#turns.get(id);
+                if (turn) this.#turns.set(id, { ...turn, status, statusDetail });
+            }
+            each(thread => ({ ...thread, status, statusDetail }));
+        };
         const unwatch = provider.watch(providerThreadId, {
             message: message => {
                 const stored = this.#storeImages(message);
                 each(thread => mergeMessage(thread, stored));
             },
-            status: (status, statusDetail) => each(thread => ({ ...thread, status, statusDetail })),
+            status: report,
             delivery: delivery => each(thread => ({ ...thread, delivery })),
             step: step => each(thread => mergeStep(thread, step)),
-            gone: () =>
-                each(thread => ({
-                    ...thread,
-                    status: 'error',
-                    statusDetail: `Thread no longer exists in ${provider.label}`,
-                })),
+            gone: () => report('error', `Thread no longer exists in ${provider.label}`),
         });
         this.#watches.set(key, unwatch);
     }
@@ -1338,6 +1425,64 @@ function startFailure(error: unknown): Pick<Thread, 'statusDetail' | 'missingPro
     };
 }
 
+function isRunning({ status }: Pick<Thread, 'status'>): boolean {
+    return status === 'working' || status === 'waiting';
+}
+
+/** A pin whose message didn't reach the agent, by what its thread is doing without it. */
+function afterUnsent(current: Thread, turn: Turn | undefined, reason: string): Thread {
+    // Another message got through meanwhile, or the agent said what went wrong itself.
+    if (!turn || turn.status === 'error') return current;
+    if (!isRunning(turn)) return { ...current, status: 'error', statusDetail: reason };
+    return (current.steps ?? []).reduce(mergeStep, { ...current, ...turn });
+}
+
+/** With a note right after the message that didn't reach the agent. */
+function withUnsentNote(thread: Thread, unsent: string, text: string): Thread {
+    // By its words: the provider may have put its own copy in the message's place.
+    const index = thread.messages.findLastIndex(
+        m => m.role === 'user' && m.text.trim() === unsent.trim(),
+    );
+    const at = index === -1 ? thread.messages.length - 1 : index;
+    const after = Date.parse(thread.messages[at]?.createdAt ?? '') || Date.now();
+    const note: ThreadMessage = {
+        id: `${UNSENT_NOTE}${crypto.randomUUID()}`,
+        role: 'system',
+        text,
+        streaming: false,
+        // Messages are sorted by time: it stays with the one it's about.
+        createdAt: new Date(after + 1).toISOString(),
+    };
+    return { ...thread, messages: thread.messages.toSpliced(at + 1, 0, note) };
+}
+
+function isUnsentNote({ id }: ThreadMessage): boolean {
+    return id.startsWith(UNSENT_NOTE);
+}
+
+/** The bridge's own copy of a message to the agent, or its note about one. */
+function isOwnCopy(message: ThreadMessage): boolean {
+    return message.id.startsWith(LOCAL_PREFIX) || isUnsentNote(message);
+}
+
+/** Without these messages that didn't reach the agent, and the notes about them. */
+function withoutUnsent(messages: ThreadMessage[], unsent: ThreadMessage[]): ThreadMessage[] {
+    const ids = new Set(unsent.map(m => m.id));
+    return messages.filter((m, index) => {
+        const about = isUnsentNote(m) ? messages[index - 1] : m;
+        return !about || !ids.has(about.id);
+    });
+}
+
+/** The conversation another pin on the thread starts from: what the agent did get. */
+function delivered(thread: Thread | undefined): ThreadMessage[] {
+    const messages = thread?.messages ?? [];
+    return withoutUnsent(
+        messages,
+        messages.filter((_, index) => isUnsent(messages, index)),
+    );
+}
+
 /** What people wrote on a pin, for the agent to read as the discussion before its task. */
 function teamComments(messages: ThreadMessage[]): Array<{ name: string; text: string }> {
     return messages
@@ -1422,13 +1567,18 @@ function withoutMessage(thread: Thread, id: string | undefined): Thread {
     return { ...thread, messages: thread.messages.filter(m => m.id !== id) };
 }
 
-/** Comments the agent hasn't heard of: those after its last answer or the last message it got. */
-function commentsSinceAgent(thread: Thread): Array<{ name: string; text: string }> {
-    const last = thread.messages.findLastIndex(m => m.role === 'assistant' || m.role === 'user');
-    return thread.messages
-        .slice(last + 1)
-        .filter(m => m.role === 'comment')
-        .map(m => ({ name: m.author?.name ?? 'Someone', text: m.text }));
+/**
+ * What people said that the agent hasn't heard: messages to it that didn't get there, and the
+ * comments after its last answer or the last message it got. Those before its answer too, when
+ * the message that would have brought them didn't get there.
+ */
+function unheard({ messages }: Thread): ThreadMessage[] {
+    const got = messages.findLastIndex((m, i) => m.role === 'user' && !isUnsent(messages, i));
+    const waiting = messages.some((_, i) => i > got && isUnsent(messages, i));
+    const last = waiting
+        ? got
+        : messages.findLastIndex((m, i) => i === got || m.role === 'assistant');
+    return messages.filter((m, i) => isUnsent(messages, i) || (m.role === 'comment' && i > last));
 }
 
 export function mergeMessage(thread: Thread, incoming: ThreadMessage): Thread {
@@ -1446,7 +1596,8 @@ export function mergeMessage(thread: Thread, incoming: ThreadMessage): Thread {
         );
         if (echo !== -1) {
             author = messages[echo]!.author;
-            messages = messages.filter((_, index) => index !== echo);
+            // It got there after all: the note that it didn't goes too.
+            messages = withoutUnsent(messages, [messages[echo]!]);
         }
     }
     const index = messages.findIndex(m => m.id === message.id);
@@ -1456,8 +1607,9 @@ export function mergeMessage(thread: Thread, incoming: ThreadMessage): Thread {
         messages = [...messages, message].sort(
             (a, b) =>
                 a.createdAt.localeCompare(b.createdAt) ||
-                // Keep unconfirmed local echoes after confirmed messages with the same timestamp.
-                Number(a.id.startsWith(LOCAL_PREFIX)) - Number(b.id.startsWith(LOCAL_PREFIX)),
+                // Keep unconfirmed local echoes after confirmed messages with the same timestamp,
+                // and a note after the message it's about (a store may keep whole seconds).
+                Number(isOwnCopy(a)) - Number(isOwnCopy(b)),
         );
     } else {
         messages = messages.map((m, i) => (i === index ? message : m));

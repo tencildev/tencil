@@ -97,6 +97,11 @@ const server = await FakeT3Server.start({
             ? [{ type: 'file_change', durationMs: 3000, fields: { fileName: 'src/app.tsx' } }]
             : [],
     ...(demo ? { protocol: 2 as const, tools: DEMO_TOOLS } : {}),
+    // Its first line only: words that didn't get there come along with the next message.
+    refuse: text =>
+        /^refuse this/i.test(text)
+            ? 'Usage limit reached. See https://example.com/usage.'
+            : undefined,
     providers: [
         CODEX_PROVIDER,
         {

@@ -49,6 +49,8 @@ export class FakeAgentProvider implements Provider {
     watchCount = 0;
     /** Make `createThread` throw, as if the agent were offline. */
     failCreate = false;
+    /** Make `sendMessage` throw, as if the agent refused the message. */
+    failSend = false;
     /** The machine new threads report running on, as a provider does for another machine. */
     machine: string | undefined;
     /** A machine that lacks the project: threads can't start there until `cloneProject` ran. */
@@ -139,6 +141,7 @@ export class FakeAgentProvider implements Provider {
     }
 
     async sendMessage(input: SendMessageInput): Promise<void> {
+        if (this.failSend) throw new Error('Agent offline');
         this.sent.push(input);
     }
 

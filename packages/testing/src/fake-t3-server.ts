@@ -18,6 +18,8 @@ export interface FakeT3Options {
     projects?: FakeProject[];
     /** Assistant reply for a user message. */
     reply?: (text: string) => string;
+    /** Refuse a follow-up message with this error, as when T3 Code can't take it. */
+    refuse?: (text: string) => string | undefined;
     /** Delay between streamed reply chunks. */
     chunkDelayMs?: number;
     /**
@@ -831,11 +833,13 @@ export class FakeT3Server {
                     attachments: UploadAttachment[];
                 };
                 const attachments = message.attachments.map(verifyUpload);
+                if (!bootstrap?.createThread) this.#mayRefuse(message.text);
                 this.#switchModel(threadId, command.modelSelection);
                 this.#startTurn(threadId, message.text, attachments);
                 break;
             }
             case 'message.dispatch':
+                this.#mayRefuse(String(command.text));
                 this.#switchModel(String(command.threadId), command.modelSelection);
                 this.#startTurn(String(command.threadId), String(command.text), []);
                 break;
@@ -849,6 +853,12 @@ export class FakeT3Server {
                 });
         }
         return { sequence: ++this.#sequence };
+    }
+
+    #mayRefuse(text: string): void {
+        const reason = this.#options.refuse?.(text);
+        if (!reason) return;
+        throw Object.assign(new Error(reason), { tag: 'OrchestrationDispatchCommandError' });
     }
 
     /* --------------------------------- domain --------------------------------- */

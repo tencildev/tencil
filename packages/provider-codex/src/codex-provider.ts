@@ -345,6 +345,8 @@ export class CodexProvider implements Provider {
         /** Codex keeps it for this turn and the ones after. */
         model?: string,
     ): Promise<void> {
+        const running = session.tracker.activeTurn();
+        const before = session.tracker.status();
         // Codex keeps this id with the message, so a replay matches it.
         const clientUserMessageId = randomUUID();
         this.#emit(session, {
@@ -371,9 +373,13 @@ export class CodexProvider implements Provider {
             });
             session.tracker.noteTurn(turn.id);
         } catch (error) {
-            const detail = errorMessage(error);
-            session.tracker.setStatus({ status: 'error', detail });
-            session.sink?.status('error', detail);
+            // The turn it would have joined goes on without it.
+            const status: RunStatus =
+                running && session.tracker.activeTurn() === running
+                    ? before
+                    : { status: 'error', detail: errorMessage(error) };
+            session.tracker.setStatus(status);
+            session.sink?.status(status.status, status.detail);
             throw error;
         }
     }

@@ -441,6 +441,25 @@ describe('Codex provider', () => {
         expect(lastStatus()).toBe('error');
     });
 
+    it('keeps the running turn when Codex refuses a message for it', async () => {
+        const { provider, codex } = setup();
+        codex.holdTurns = true;
+        const { providerThreadId } = await provider.createThread(newThread());
+        const { sink, lastStatus, messages } = recordingSink();
+        provider.watch(providerThreadId, sink);
+        await waitFor(() => [...messages.values()].some(m => m.role === 'assistant'), {
+            message: 'the turn to run',
+        });
+        codex.threads.delete(providerThreadId);
+
+        await expect(
+            provider.sendMessage({ providerThreadId, text: 'Again', attachments: [] }),
+        ).rejects.toThrow('thread not found');
+        expect(lastStatus()).toBe('working');
+        codex.release();
+        await waitFor(() => lastStatus() === 'idle', { message: 'idle after the turn' });
+    });
+
     describe('availability', () => {
         it('says how to sign in, and notices the login', async () => {
             const codex = new FakeCodexAppServer();
