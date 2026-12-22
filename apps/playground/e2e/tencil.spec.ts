@@ -877,10 +877,8 @@ test('closes an open menu of the comment box with Escape, not the box', async ({
     await expect(composer).toHaveCount(0);
 });
 
-test('closes the workspace menu where no press is heard, and before the next comment', async ({
-    page,
-}) => {
-    await openPlayground(page);
+/** An iframe in a corner of the page, which keeps its presses to itself. */
+async function addFrame(page: Page) {
     await page.evaluate(() => {
         const frame = document.createElement('iframe');
         frame.title = 'Preview';
@@ -888,6 +886,13 @@ test('closes the workspace menu where no press is heard, and before the next com
         frame.style.cssText = 'position:fixed;left:0;bottom:0;width:150px;height:100px';
         document.body.append(frame);
     });
+}
+
+test('closes the workspace menu where no press is heard, and before the next comment', async ({
+    page,
+}) => {
+    await openPlayground(page);
+    await addFrame(page);
     await overlay(page).getByRole('button', { name: 'Ruler', exact: true }).click();
     await overlay(page).locator('.tool[title="Comment (C)"]').click();
     const heading = page.getByRole('heading', { level: 1 });
@@ -898,7 +903,7 @@ test('closes the workspace menu where no press is heard, and before the next com
     const toggle = composer.locator('.workspace-toggle');
     const menu = composer.locator('.workspace-menu');
 
-    // In an iframe, which keeps its presses to itself.
+    // In an iframe.
     await toggle.click();
     await expect(menu).toBeVisible();
     await page.frameLocator('iframe[title="Preview"]').getByText('Preview').click();
@@ -1817,9 +1822,7 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
         ]);
 });
 
-test('closes the menu of your own comment on a press elsewhere in the overlay', async ({
-    page,
-}) => {
+test('closes the menu of your own comment on a press elsewhere', async ({ page }) => {
     await openOwnComment(page);
     const thread = overlay(page).locator('.thread');
     const comment = thread.locator('.message-comment');
@@ -1842,7 +1845,15 @@ test('closes the menu of your own comment on a press elsewhere in the overlay', 
     await page.getByRole('heading', { name: 'Hobby' }).click();
     await expect(menu).toHaveCount(0);
 
-    // A press inside still picks.
+    // In an iframe, which keeps its presses to itself. Arrow keys leave the menu open.
+    await addFrame(page);
+    await comment.click({ button: 'right' });
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+    await page.frameLocator('iframe[title="Preview"]').getByText('Preview').click();
+    await expect(menu).toHaveCount(0);
+
+    // A press inside still picks, also right after one in the iframe.
     await comment.click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Edit' }).click();
     await expect(menu).toHaveCount(0);
