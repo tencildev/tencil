@@ -514,3 +514,69 @@ describe('a comment for an existing thread the agent does not take', () => {
         expect(thread('p2').status).toBe('working');
     });
 });
+
+describe('a comment for an existing thread whose model can not be switched', () => {
+    it('stays on its pin, and goes along on the model the thread is on', async () => {
+        const { provider, send, pin, thread, said, received } = await setup();
+        const { threadModels } = provider;
+        const offline = async () => {
+            throw new Error('Agent offline');
+        };
+        Object.assign(provider, { threadModels: offline });
+        await pin('p2', 'Make it big', {
+            providerThreadId: 'fake-1',
+            model: 'fake/smart',
+            attachments: [image('a.png')],
+        });
+        const reason = "Couldn't switch the model: Agent offline";
+        expect(thread('p2')).toMatchObject({ status: 'error', statusDetail: reason });
+        expect(said('p2')).toEqual([
+            ['user', 'Make it red'],
+            ['user', 'Make it big'],
+            ['system', `${NOT_SENT}: ${reason}`],
+        ]);
+        expect(received.filter(m => m.type === 'error')).toEqual([]);
+        expect(provider.sent).toEqual([]);
+
+        // Back online, the pick isn't tried again behind anyone's back.
+        Object.assign(provider, { threadModels });
+        await send({ type: 'thread.reply', threadId: 'p2', text: 'Try again' });
+        const sent = provider.sent.at(-1)!;
+        expect(sent.model).toBeUndefined();
+        expect(sent.text).toContain('The user: Make it big');
+        expect(sent.text).toContain('- Selector: `h1`');
+        expect(sent.attachments.map(a => a.name)).toEqual(['a.png']);
+        expect(thread('p2').status).toBe('working');
+    });
+
+    it('leaves the thread and its pins on the model picked before', async () => {
+        const { provider, send, pin, thread, said } = await setup();
+        await send({ type: 'thread.model', threadId: 'p1', model: 'fake/smart' });
+        const before = said();
+        await pin('p2', 'Make it big', { providerThreadId: 'fake-1', model: 'fake/gone' });
+        expect(thread('p2')).toMatchObject({
+            status: 'error',
+            statusDetail: "Couldn't switch the model: this thread doesn't offer fake/gone",
+            model: 'fake/smart',
+        });
+        expect(thread().model).toBe('fake/smart');
+        expect(said()).toEqual(before);
+
+        await send({ type: 'thread.reply', threadId: 'p2', text: 'Try again' });
+        expect(provider.sent.map(input => input.model)).toEqual(['fake/smart']);
+    });
+
+    it('sends nothing for a pin deleted while its models were asked for', async () => {
+        const { provider, send, pin, thread } = await setup();
+        const { threadModels } = provider;
+        Object.assign(provider, {
+            threadModels: async (id: string) => {
+                await send({ type: 'thread.delete', threadId: 'p2' });
+                return threadModels!(id);
+            },
+        });
+        await pin('p2', 'Make it big', { providerThreadId: 'fake-1', model: 'fake/smart' });
+        expect(provider.sent).toEqual([]);
+        expect(thread().model).toBeUndefined();
+    });
+});

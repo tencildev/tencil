@@ -787,12 +787,8 @@ export class Bridge {
         if (store.get(message.id)) throw new Error(`Thread ${message.id} already exists`);
         const now = new Date().toISOString();
         const sibling = this.#pinsFor(provider.id, providerThreadId)[0];
-        const switched =
-            message.model && message.model !== sibling?.model
-                ? await this.#modelChange(provider, providerThreadId, message.model, now)
-                : undefined;
-        if (switched) this.#setModel(provider.id, providerThreadId, message.model!, switched);
-        const model = message.model ?? sibling?.model;
+        // The thread stays on its own model until the agent agrees to the picked one.
+        const picked = message.model !== sibling?.model ? message.model : undefined;
         const echo = localMessage(message.prompt, now, authorOf(client));
         const thread: Thread = {
             id: message.id,
@@ -803,8 +799,8 @@ export class Bridge {
             status: 'working',
             resolved: false,
             // Show the conversation so far; the provider snapshot replaces it when it arrives.
-            messages: [...delivered(sibling), ...(switched ? [switched] : []), echo],
-            ...(model ? { model } : {}),
+            messages: [...delivered(sibling), echo],
+            ...(sibling?.model ? { model: sibling.model } : {}),
             provider: {
                 id: provider.id,
                 threadId: providerThreadId,
@@ -824,8 +820,15 @@ export class Bridge {
         const sent = await this.#deliver(
             thread.id,
             echo,
-            () =>
-                provider.sendMessage({
+            async () => {
+                if (picked) {
+                    const notice = await this.#modelChange(provider, providerThreadId, picked, now);
+                    // Not for a pin that was deleted meanwhile.
+                    this.#require(thread.id);
+                    this.#setModel(provider.id, providerThreadId, picked, notice, echo.id);
+                }
+                const model = picked ?? sibling?.model;
+                await provider.sendMessage({
                     providerThreadId,
                     text: renderPrompt({
                         prompt: message.prompt,
@@ -836,7 +839,8 @@ export class Bridge {
                     }),
                     attachments: message.attachments,
                     ...(model ? { model } : {}),
-                }),
+                });
+            },
             message.attachments,
             true,
         );
@@ -1184,9 +1188,13 @@ export class Bridge {
         if (!provider.threadModels) {
             throw new Error(`${provider.label} can't change the model of a thread`);
         }
-        const { models } = await provider.threadModels(providerThreadId);
+        const { models } = await provider.threadModels(providerThreadId).catch(error => {
+            throw new Error(`Couldn't switch the model: ${reasonOf(error)}`);
+        });
         const picked = models.find(candidate => candidate.id === model);
-        if (!picked) throw new Error(`This thread can't switch to ${model}`);
+        if (!picked) {
+            throw new Error(`Couldn't switch the model: this thread doesn't offer ${model}`);
+        }
         return systemMessage(MODEL_PREFIX, `Switched to ${picked.label}`, createdAt);
     }
 
@@ -1196,13 +1204,15 @@ export class Bridge {
         providerThreadId: string,
         model: string,
         notice: ThreadMessage,
+        /** The message that brings the change, for the pin it's on. */
+        messageId?: string,
     ): void {
         for (const pin of this.#pinsFor(providerId, providerThreadId)) {
-            this.#update(pin.id, current => ({
-                ...current,
-                model,
-                messages: [...current.messages, notice],
-            }));
+            this.#update(pin.id, current => {
+                const index = current.messages.findIndex(m => m.id === messageId);
+                const at = index === -1 ? current.messages.length : index;
+                return { ...current, model, messages: current.messages.toSpliced(at, 0, notice) };
+            });
         }
     }
 
