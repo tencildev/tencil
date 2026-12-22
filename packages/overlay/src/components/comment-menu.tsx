@@ -9,7 +9,10 @@ export interface CommentMenuAt {
     y: number;
 }
 
-/** What a right click on your own comment offers. Any press elsewhere, or Escape, closes it. */
+/**
+ * What a right click on your own comment offers. Any press elsewhere closes it. So do Escape
+ * and Tab, which put focus back where it was.
+ */
 export function CommentMenu({
     at,
     onEdit,
@@ -22,6 +25,8 @@ export function CommentMenu({
     onClose: () => void;
 }) {
     const ref = useRef<HTMLDivElement>(null);
+    /** What had focus before the menu took it. */
+    const before = useRef<HTMLElement | null>(null);
     const [place, setPlace] = useState({ left: at.x, top: at.y });
 
     useLayoutEffect(() => {
@@ -29,11 +34,18 @@ export function CommentMenu({
         if (!menu) return;
         const size = { width: menu.offsetWidth, height: menu.offsetHeight };
         setPlace(keepOnScreen({ left: at.x, top: at.y }, size));
+        const focused = (menu.getRootNode() as ShadowRoot).activeElement;
+        if (!menu.contains(focused)) before.current = focused as HTMLElement | null;
         menu.querySelector('button')?.focus({ preventScroll: true });
     }, [at]);
 
     const close = useRef(onClose);
     close.current = onClose;
+    /** For the keyboard only: after a press elsewhere, focus belongs where that was. */
+    const closeAndReturn = () => {
+        before.current?.focus({ preventScroll: true });
+        close.current();
+    };
     useLayoutEffect(() => {
         const menu = ref.current;
         if (!menu) return;
@@ -45,7 +57,7 @@ export function CommentMenu({
             if (event.key !== 'Escape') return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            close.current();
+            closeAndReturn();
         };
         // `window` hears presses on the page. Those in the overlay stop there before this
         // can hear them, and come back as a copy inside the shadow root (`isolateEvents`).
@@ -77,6 +89,11 @@ export function CommentMenu({
             style={{ left: `${place.left}px`, top: `${place.top}px` }}
             onContextMenu={event => event.preventDefault()}
             onKeyDown={event => {
+                if (event.key === 'Tab') {
+                    event.preventDefault();
+                    closeAndReturn();
+                    return;
+                }
                 if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
                 event.preventDefault();
                 const items = [...(ref.current?.querySelectorAll('button') ?? [])];
