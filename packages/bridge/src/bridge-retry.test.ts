@@ -141,34 +141,24 @@ describe('trying a pin again whose agent never started', () => {
         expect(provider.created).toHaveLength(0);
     });
 
-    it('starts nothing for one pin of a batch that was cut short', async () => {
-        const at = '2026-01-01T00:00:00.000Z';
-        const cutShort = (id: string): Thread => ({
-            id,
-            title: 'h1: Make it red',
-            pageUrl: 'http://localhost:3000/',
-            context,
-            status: 'starting',
-            resolved: false,
-            messages: [
-                {
-                    id: 'local:1',
-                    role: 'user',
-                    text: '#1 Make it red\n\n#2 Make it big',
-                    streaming: false,
-                    createdAt: at,
-                },
-            ],
-            provider: { id: 'fake' },
-            createdAt: at,
-            updatedAt: at,
-        });
-        const { provider, retry, thread, errors } = setup({
-            threads: [cutShort('p1'), cutShort('p2')],
-        });
-        await retry();
-        expect(errors()).toEqual([expect.stringContaining('sent together with others')]);
-        expect(provider.created).toHaveLength(0);
-        expect(thread().status).toBe('error');
+    it('sends a pin its own comment when its batch was cut short', async () => {
+        const first = setup();
+        await first.pin('p1', 'Make it red', { draft: true });
+        await first.pin('p2', 'Make it big', { draft: true });
+        first.provider.createThread = () => new Promise(() => {});
+        const drafts = [
+            { threadId: 'p1', number: 1 },
+            { threadId: 'p2', number: 2 },
+        ];
+        void first.send({ type: 'drafts.send', drafts });
+        expect(first.thread('p1').status).toBe('starting');
+
+        // Tencil stopped before the thread was there, and another one loads the pins.
+        const { provider, retry, thread } = setup({ threads: first.store.list() });
+        expect(thread('p2').status).toBe('error');
+        await retry('p2');
+        expect(provider.created).toMatchObject([{ text: expect.stringMatching(/^Make it big\n/) }]);
+        expect(provider.created[0]?.text).not.toContain('Make it red');
+        expect(thread('p1').status).toBe('error');
     });
 });

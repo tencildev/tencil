@@ -770,7 +770,13 @@ function StatusLine({ thread, blocked }: { thread: Thread; blocked: string | nul
                         <button
                             type="button"
                             class="stop"
-                            title={blocked ?? 'Start it with the model and machine picked now'}
+                            title={
+                                blocked ??
+                                // What's picked on this page is the daemon's.
+                                (isCloudThread(thread.id)
+                                    ? 'Start the agent on this pin again'
+                                    : 'Start it with the model and machine picked now')
+                            }
                             disabled={blocked !== null}
                             onClick={() => send({ type: 'thread.retry', threadId: thread.id })}
                         >

@@ -171,12 +171,8 @@ export function canRetry(thread: Thread): boolean {
     if (!(cloud ? cloudSide.value?.retry : retries.value)) return false;
     if (thread.status !== 'error' || thread.provider.threadId || thread.resolved) return false;
     if (commentScope(cloud ? 'cloud' : 'local').viewer?.access === 'read') return false;
-    const ask = thread.messages.findLast(message => message.role === 'user');
-    if (!ask || !thread.context || !thread.pageUrl) return false;
-    // Cut short while its batch was sent: every pin of it has the words of them all.
-    return ![...threads.value.values()].some(
-        other => other.id !== thread.id && other.messages.some(message => message.id === ask.id),
-    );
+    if (!thread.context || !thread.pageUrl) return false;
+    return thread.messages.some(message => message.role === 'user');
 }
 
 /** What the connection uses of a socket: the browser's, or the one the relay holds. */

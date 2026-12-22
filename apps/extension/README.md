@@ -150,7 +150,8 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   of `settings.update`). It can't pick a machine either: Tencil Cloud runs on machines of
   its own, so `provider.machines` and `machine.select` stay in the relay, the list of
   machines never comes down, and `otherMachines` is taken out of `settings.update`. The
-  overlay shows no machine picker and no "Other machines" switch there. A comment (`thread.create`, `thread.reply`, `drafts.send`) only
+  overlay shows no machine picker and no "Other machines" switch there. A comment, or a
+  second try of one (`thread.create`, `thread.reply`, `thread.retry`, `drafts.send`), only
   goes out after a click or a key press on the page: right after one, as Chrome tells it
   (`navigator.userActivation`, about 5 seconds), or within 30 seconds of a press the relay
   heard itself (`pointerdown` and `keydown` with `isTrusted`, which a script can't make

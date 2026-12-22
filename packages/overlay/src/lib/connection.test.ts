@@ -1097,10 +1097,6 @@ describe('Tencil Cloud next to the daemon', () => {
         ]) {
             expect(canRetry(failed('local-1', fields))).toBe(false);
         }
-
-        // One pin of a batch that was cut short has the words of all of them.
-        upsertLocal(failed('local-2', { messages: [{ id: 'ask-local-1', role: 'user' }] }));
-        expect(canRetry(failed('local-1'))).toBe(false);
     });
 
     it('offers it only on a side that can, for who can write', () => {

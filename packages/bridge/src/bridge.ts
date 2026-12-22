@@ -575,11 +575,6 @@ export class Bridge {
     #asked({ id, context, pageUrl, messages }: Thread) {
         const ask = messages.findLast(m => m.role === 'user');
         if (!ask || !context || !pageUrl) throw new Error('This pin has no element to work on');
-        // Cut short while its batch was sent: it holds the words of the whole batch.
-        const shared = this.#options.store
-            .list()
-            .some(other => other.id !== id && other.messages.some(m => m.id === ask.id));
-        if (shared) throw new Error('This comment was sent together with others: write it again');
         return {
             prompt: ask.text,
             pageUrl,
@@ -683,15 +678,11 @@ export class Bridge {
                       instructions: this.#instructions(workspace, machine),
                   })
                 : renderBatchPrompt(comments, this.#instructions(workspace, machine));
-        const now = new Date().toISOString();
-        // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
-        const echo = localMessage(stripContext(text), now);
         for (const { thread } of drafts) {
             this.#update(thread.id, current => ({
                 ...current,
                 status: 'starting',
                 missingProject: undefined,
-                messages: [echo],
                 provider: { id: provider.id },
             }));
         }
@@ -708,12 +699,22 @@ export class Bridge {
                 machine,
                 workspace,
             });
+            // Every pin shows the shared conversation; the provider's snapshot replaces this echo.
+            // Not before it started: cut short, each pin can still be tried again with its own.
+            const echo = localMessage(stripContext(text), new Date().toISOString());
             for (const { thread } of drafts) {
                 this.#draftAttachments.delete(thread.id);
                 this.#update(thread.id, current => ({
                     ...current,
                     status: 'working',
                     missingProject: undefined,
+                    // In place of the pin's own words; what people said meanwhile stays.
+                    messages: [
+                        echo,
+                        ...current.messages.filter(
+                            m => !thread.messages.some(before => before.id === m.id),
+                        ),
+                    ],
                     provider: {
                         id: provider.id,
                         threadId: created.providerThreadId,
@@ -734,7 +735,6 @@ export class Bridge {
                     ...current,
                     status: 'draft',
                     ...startFailure(error),
-                    messages: thread.messages,
                 }));
             }
             throw error;
