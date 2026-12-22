@@ -51,10 +51,14 @@ export function CommentMenu({
         // can hear them, and come back as a copy inside the shadow root (`isolateEvents`).
         const targets = [window, menu.getRootNode()];
         for (const target of targets) target.addEventListener('pointerdown', outside, true);
+        // A press in an iframe is that frame's own: all this window sees is its focus going.
+        const onBlur = () => close.current();
+        window.addEventListener('blur', onBlur);
         window.addEventListener('wheel', outside, true);
         window.addEventListener('keydown', onKey, true);
         return () => {
             for (const target of targets) target.removeEventListener('pointerdown', outside, true);
+            window.removeEventListener('blur', onBlur);
             window.removeEventListener('wheel', outside, true);
             window.removeEventListener('keydown', onKey, true);
         };
