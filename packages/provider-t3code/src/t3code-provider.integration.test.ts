@@ -1333,6 +1333,136 @@ describe('T3 Code provider, linked machines', () => {
         });
     });
 
+    describe("a pick T3 Code left off a linked machine's short list", () => {
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        const old = 'claudeAgent/claude-old';
+        const linkedWithAgents = async (constraints: string[] = []) => {
+            const context = await linked();
+            context.server.linkedMachines[0]!.agents = [
+                {
+                    providerInstanceId: 'codex',
+                    driverKind: 'codex',
+                    displayName: 'Codex',
+                    models: [{ id: 'gpt-test', label: 'GPT Test' }],
+                    constraints: [],
+                },
+                {
+                    providerInstanceId: 'claudeAgent',
+                    driverKind: 'claudeAgent',
+                    displayName: 'Claude',
+                    models: [{ id: 'claude-haiku-5-5' }],
+                    unlisted: [
+                        { id: 'claude-old-mini', label: 'Claude Old Mini' },
+                        { id: 'claude-old', label: 'Claude Old' },
+                    ],
+                    constraints,
+                },
+            ];
+            const { server } = context;
+            return {
+                ...context,
+                launched: () =>
+                    [...server.remoteThreads.values()].map(remote => remote.modelSelection),
+                /** What each `orchestrator_capabilities` searched for; undefined for the list. */
+                asked: () =>
+                    server.calls
+                        .filter(call => call.tag === 'mcp:orchestrator_capabilities')
+                        .map(call => (call.payload as { search?: string }).search),
+            };
+        };
+
+        it('runs when the machine has it', async () => {
+            const { provider, launched, asked } = await linkedWithAgents();
+            await provider.createThread({ ...input, model: old });
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([
+                { instanceId: 'claudeAgent', model: 'claude-old' },
+                { instanceId: 'claudeAgent', model: 'claude-old' },
+            ]);
+            expect(asked()).toEqual([undefined, 'claude-old']);
+        });
+
+        it('is found for an agent with nothing on that list', async () => {
+            const { provider, server, launched } = await linkedWithAgents();
+            server.linkedMachines[0]!.agents![1]!.models = [];
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([{ instanceId: 'claudeAgent', model: 'claude-old' }]);
+        });
+
+        it("runs the machine's default when it isn't there either", async () => {
+            const { provider, launched, asked } = await linkedWithAgents();
+            // Only part of a model's name: the search finds others, not this one.
+            await provider.createThread({ ...input, model: 'claudeAgent/claude' });
+            expect(launched()).toEqual([{ instanceId: 'codex', model: 'gpt-test' }]);
+            expect(asked()).toEqual([undefined, 'claude']);
+        });
+
+        it("starts nothing when the search fails or doesn't answer", async () => {
+            const { provider, server, launched } = await linkedWithAgents();
+            await provider.listModels('env/mac');
+            server.linkedMachines[0]!.agentsError = 'orchestration_error: MacBook did not answer.';
+            await expect(provider.createThread({ ...input, model: old })).rejects.toThrow(
+                "Couldn't check that MacBook has the picked model, so no thread was started: MacBook did not answer.",
+            );
+            delete server.linkedMachines[0]!.agentsError;
+            server.holdMcpReply = tool =>
+                tool === 'orchestrator_capabilities'
+                    ? new Promise(resolve => setTimeout(resolve, FAST.rpcMs + 300))
+                    : undefined;
+            await expect(provider.createThread({ ...input, model: old })).rejects.toThrow(
+                "Couldn't check that MacBook has the picked model, so no thread was started: ",
+            );
+            expect(launched()).toEqual([]);
+        });
+
+        it('is not searched for when its agent is missing or cannot run there', async () => {
+            const { provider, launched, asked } = await linkedWithAgents(['Not signed in.']);
+            await provider.createThread({ ...input, model: old });
+            await provider.createThread({ ...input, model: 'opencode/big' });
+            expect(launched()).toEqual([
+                { instanceId: 'codex', model: 'gpt-test' },
+                { instanceId: 'codex', model: 'gpt-test' },
+            ]);
+            expect(asked()).toEqual([undefined]);
+        });
+
+        it('costs no search for a listed pick, or without one', async () => {
+            const { provider, asked } = await linkedWithAgents();
+            await provider.createThread(input);
+            await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });
+            expect(asked()).toEqual([undefined]);
+        });
+
+        it('costs no search on a T3 Code too old to list models', async () => {
+            const { provider, server, launched, asked } = await linkedWithAgents();
+            delete server.linkedMachines[0]!.agents;
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([undefined]);
+            expect(asked()).toEqual([undefined]);
+        });
+
+        it('is on the list the composer gets, for the launch to use', async () => {
+            const { provider, server, launched, asked } = await linkedWithAgents();
+            const listed = await provider.listModels('env/mac', old);
+            expect(listed.models.map(model => model.id)).toEqual([
+                'codex/gpt-test',
+                'claudeAgent/claude-haiku-5-5',
+                old,
+            ]);
+            expect(listed.defaultModel).toBe('codex/gpt-test');
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([{ instanceId: 'claudeAgent', model: 'claude-old' }]);
+            expect(asked()).toEqual([undefined, 'claude-old']);
+
+            // Only the search fails: the rest of the list is still good.
+            server.holdMcpReply = tool =>
+                tool === 'orchestrator_capabilities' && asked().at(-1) === 'claude-old'
+                    ? new Promise(resolve => setTimeout(resolve, FAST.rpcMs + 300))
+                    : undefined;
+            expect((await provider.listModels('env/mac', old)).models).toHaveLength(2);
+        });
+    });
+
     it('never falls back to this machine when the picked one is gone', async () => {
         const { provider, server } = await linked();
         const input = { title: 't', text: 'x', attachments: [], machine: 'env-gone' };

@@ -175,6 +175,12 @@ describe('project settings', () => {
             }),
         );
 
+        // The saved pick goes along: that machine can have it without listing it.
+        const listModels = vi.spyOn(fakes.get('t3code')!, 'listModels');
+        await bridge.handle(client, { type: 'model.select', model: 't3code/fast' });
+        await bridge.handle(client, { type: 'provider.models' });
+        expect(listModels).toHaveBeenLastCalledWith('env-mac', 't3code/fast');
+
         await bridge.handle(client, { type: 'settings.update', provider: 'claude-code' });
         await bridge.handle(client, pin('b'));
         expect(fakes.get('claude-code')?.created.at(-1)?.machine).toBeUndefined();

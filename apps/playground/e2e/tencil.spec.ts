@@ -763,6 +763,34 @@ test('runs a new thread on a machine T3 Code links to', async ({ page }) => {
     await composer.getByRole('option', { name: /^Default/ }).click();
 });
 
+test("keeps a model picked here that a linked machine has but doesn't list", async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    const model = composer.locator('.model-toggle');
+    await model.click();
+    await composer.getByRole('option', { name: 'Claude Test Mini' }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: 'MacBook Pro' }).click();
+    await expect(machine).toHaveText('MacBook Pro');
+    await expect(model).toHaveText('Claude Test Mini');
+    await model.click();
+    await expect(composer.getByRole('option', { name: 'Claude Test Mini' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+    );
+
+    // Back to this machine and its default for the tests after this one.
+    await composer.getByRole('option', { name: /^Default/ }).click();
+    await expect(model).toHaveText('Claude on the Mac');
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
+    await expect(model).toHaveText('GPT Test');
+});
+
 test('closes the workspace and machine menus on a press outside them', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');

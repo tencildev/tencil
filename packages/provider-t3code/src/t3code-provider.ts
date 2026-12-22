@@ -44,6 +44,7 @@ import {
     modelOptions,
     parseModelId,
     pickedSelection,
+    remoteAgents,
     remoteModelOptions,
     remoteSelection,
     resolveModelSelection,
@@ -188,6 +189,8 @@ interface WireLink {
 interface RemoteModels {
     /** Undefined when its T3 Code is too old to list them. */
     models: ProviderModel[] | undefined;
+    /** The agents that can start one, also when T3 Code's short list has none of their models. */
+    agents?: string[];
     /** What runs when nothing is picked; `own` when it's the default of the project there. */
     fallback?: ModelSelection & { own: boolean };
 }
@@ -444,14 +447,21 @@ export class T3CodeProvider implements Provider {
         return this.#connection ? this.#threadUrl(this.#connection, providerThreadId) : undefined;
     }
 
-    async listModels(machine?: string): Promise<ProviderModels> {
+    async listModels(machine?: string, picked?: string): Promise<ProviderModels> {
         const connection = this.#requireConnection();
         // Auto balance may pick this machine, so it offers this one's.
         if (machine && machine !== AUTO_MACHINE && machine !== connection.environmentId) {
             try {
                 const link = (await this.#links()).find(known => known.environmentId === machine);
                 if (!link) return { models: [] };
-                const { models, fallback } = await this.#readRemoteModels(connection, link);
+                const read = await this.#readRemoteModels(connection, link);
+                const { models, fallback } = await this.#withRemotePick(link, read, picked).catch(
+                    (error: unknown) => {
+                        // The launch looks again, and starts nothing when it still can't.
+                        this.#log(`No picked model for ${link.label}: ${errorMessage(error)}`);
+                        return read;
+                    },
+                );
                 return {
                     models: models ?? [],
                     ...(fallback ? { defaultModel: modelId(fallback) } : {}),
@@ -992,21 +1002,25 @@ export class T3CodeProvider implements Provider {
             throw new Error(`${link.label} can't be reached: ${linkDetail(link)}`);
         }
         const projectId = await this.#remoteProject(connection, link);
-        // A list that can't be read now fails a pick rather than run another model; without a
+        // A list or search that fails now fails a pick rather than run another model; without a
         // pick there is nothing to check, and T3 Code chooses.
         const { models, fallback } = await this.#remoteModels(
             connection,
             link,
             input.model ? this.#timeouts.remoteModelsMs : this.#timeouts.remoteDefaultMs,
-        ).catch((error: unknown): RemoteModels => {
-            if (input.model) {
-                throw new Error(
-                    `Couldn't check that ${link.label} has the picked model, so no thread was started: ${errorMessage(error)}`,
+        )
+            .then(read => this.#withRemotePick(link, read, input.model))
+            .catch((error: unknown): RemoteModels => {
+                if (input.model) {
+                    throw new Error(
+                        `Couldn't check that ${link.label} has the picked model, so no thread was started: ${errorMessage(error)}`,
+                    );
+                }
+                this.#log(
+                    `No models for ${link.label}, so T3 Code chooses: ${errorMessage(error)}`,
                 );
-            }
-            this.#log(`No models for ${link.label}, so T3 Code chooses: ${errorMessage(error)}`);
-            return { models: undefined };
-        });
+                return { models: undefined };
+            });
         // The pick is per provider, not per machine: one this machine doesn't have runs its
         // default. So does every pick on a T3 Code too old to list its models, where the
         // composer offers none.
@@ -1229,7 +1243,7 @@ export class T3CodeProvider implements Provider {
         } catch (error) {
             // Not kept: the launch tries again.
             this.#log(`No default model for ${link.label}: ${errorMessage(error)}`);
-            return { models: remoteModelOptions(providers) };
+            return { models: remoteModelOptions(providers), agents: remoteAgents(providers) };
         }
     }
 
@@ -1256,28 +1270,30 @@ export class T3CodeProvider implements Provider {
         providers: WireCapabilityProvider[],
     ): Promise<RemoteModels> {
         const models = remoteModelOptions(providers);
+        const agents = remoteAgents(providers);
         /** The list with `selection` in it, which is the default; undefined when it's not there. */
         const having = async (
             selection: ModelSelection,
             own: boolean,
         ): Promise<RemoteModels | undefined> => {
-            const same = (model: ProviderModel) => model.id === modelId(selection);
-            if (models.some(same)) {
-                return { models, fallback: { own, ...remoteSelection(providers, selection) } };
+            if (models.some(model => model.id === modelId(selection))) {
+                return {
+                    models,
+                    agents,
+                    fallback: { own, ...remoteSelection(providers, selection) },
+                };
             }
-            if (!models.some(model => model.id.startsWith(`${selection.instanceId}/`))) return;
-            // The list is T3 Code's short one; the agent's other models are found by name.
-            const found = await this.#remoteCapabilities(link.environmentId, selection.model);
-            const model = remoteModelOptions(found).find(same);
+            const unlisted = await this.#unlistedModel(link, agents, selection);
             return (
-                model && {
-                    models: [...models, model],
-                    fallback: { own, ...remoteSelection(found, selection) },
+                unlisted && {
+                    models: [...models, unlisted.model],
+                    agents,
+                    fallback: { own, ...remoteSelection(unlisted.found, selection) },
                 }
             );
         };
         const own = await this.#remoteProjectDefault(connection, link);
-        if (own) return (await having(own, true)) ?? { models };
+        if (own) return (await having(own, true)) ?? { models, agents };
         const here =
             this.#options.modelSelection ??
             resolveModelSelection(await this.#modelSources(connection));
@@ -1285,9 +1301,49 @@ export class T3CodeProvider implements Provider {
         return (
             (here && (await having(here, false))) ?? {
                 models,
+                agents,
                 ...(first ? { fallback: { own: false, ...first } } : {}),
             }
         );
+    }
+
+    /**
+     * The list with the picked model in it, when the machine has it but T3 Code left it off;
+     * the list as it is otherwise. Throws when that can't be read now.
+     */
+    async #withRemotePick(
+        link: WireLink,
+        read: RemoteModels,
+        picked: string | undefined,
+    ): Promise<RemoteModels> {
+        const { models, agents } = read;
+        const selection = picked ? parseModelId(picked) : undefined;
+        if (!models || !agents || !selection) return read;
+        if (models.some(model => model.id === picked)) return read;
+        const unlisted = await this.#unlistedModel(link, agents, selection);
+        if (!unlisted) return read;
+        const withPick = { ...read, models: [...models, unlisted.model] };
+        // Kept with the list it belongs to, so the launch doesn't search again.
+        const known = this.#remoteModelLists.get(link.environmentId);
+        if (known?.models === models) {
+            this.#remoteModelLists.set(link.environmentId, { ...withPick, at: known.at });
+        }
+        return withPick;
+    }
+
+    /**
+     * A model T3 Code left off a linked machine's list, which is a short one: an agent's other
+     * models are found by name. Undefined when it isn't there, or its agent can't run.
+     */
+    async #unlistedModel(
+        link: WireLink,
+        agents: string[],
+        selection: ModelSelection,
+    ): Promise<{ model: ProviderModel; found: WireCapabilityProvider[] } | undefined> {
+        if (!agents.includes(selection.instanceId)) return undefined;
+        const found = await this.#remoteCapabilities(link.environmentId, selection.model);
+        const model = remoteModelOptions(found).find(({ id }) => id === modelId(selection));
+        return model && { model, found };
     }
 
     /** The default model of a linked machine's project; none when it isn't there yet. */

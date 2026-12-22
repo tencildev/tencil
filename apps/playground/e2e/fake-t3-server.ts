@@ -69,6 +69,7 @@ const server = await FakeT3Server.start({
                         { id: 'claude-mac', label: 'Claude on the Mac' },
                         { id: 'claude-mac-mini', label: 'Small Claude on the Mac' },
                     ],
+                    unlisted: [{ id: 'claude-test-mini', label: 'Claude Test Mini' }],
                     constraints: [],
                 },
             ],

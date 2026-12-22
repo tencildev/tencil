@@ -34,9 +34,11 @@ export interface Provider {
     listThreads(): Promise<{ project: ProviderProject; threads: ProviderThreadSummary[] }>;
     /**
      * Models new threads can run on, and the one they use by default. Optional. With
-     * `machine` (a `ProviderMachine.id`): the models of new threads on that machine.
+     * `machine` (a `ProviderMachine.id`): the models of new threads on that machine. `picked`
+     * is the saved pick (a `ProviderModel.id`): a provider that leaves models off its list
+     * adds that one when it would run, so the overlay can show it.
      */
-    listModels?(machine?: string): Promise<ProviderModels>;
+    listModels?(machine?: string, picked?: string): Promise<ProviderModels>;
     /**
      * Models an existing thread can switch to, with `defaultModel` the one it runs
      * on now. Only providers that can change a thread's model mid-way have it.

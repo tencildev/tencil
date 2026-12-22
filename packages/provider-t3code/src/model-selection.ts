@@ -91,16 +91,19 @@ export interface WireCapabilityProvider {
 
 /** The models of a linked machine's agents that can start a thread, in the same shape as here. */
 export function remoteModelOptions(providers: WireCapabilityProvider[]): ProviderModel[] {
-    return providers
-        .filter(provider => !provider.constraints?.length)
-        .flatMap(provider =>
-            provider.models.map(model => ({
-                id: modelId({ instanceId: provider.providerInstanceId, model: model.id }),
-                label: model.label ?? model.id,
-                group: provider.displayName ?? provider.providerInstanceId,
-                agent: provider.driverKind ?? provider.providerInstanceId,
-            })),
-        );
+    return usableRemotely(providers).flatMap(provider =>
+        provider.models.map(model => ({
+            id: modelId({ instanceId: provider.providerInstanceId, model: model.id }),
+            label: model.label ?? model.id,
+            group: provider.displayName ?? provider.providerInstanceId,
+            agent: provider.driverKind ?? provider.providerInstanceId,
+        })),
+    );
+}
+
+/** The instance ids of a linked machine's agents that can start a thread. */
+export function remoteAgents(providers: WireCapabilityProvider[]): string[] {
+    return usableRemotely(providers).map(provider => provider.providerInstanceId);
 }
 
 /**
@@ -142,6 +145,10 @@ export function parseModelId(id: string): ModelSelection | undefined {
     const slash = id.indexOf('/');
     if (slash <= 0 || slash === id.length - 1) return undefined;
     return { instanceId: id.slice(0, slash), model: id.slice(slash + 1) };
+}
+
+function usableRemotely(providers: WireCapabilityProvider[]): WireCapabilityProvider[] {
+    return providers.filter(provider => !provider.constraints?.length);
 }
 
 function usableProviders(providers: WireServerProvider[]): WireServerProvider[] {
