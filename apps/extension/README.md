@@ -250,6 +250,7 @@ same page in a window of its own (`popup` in `e2e/browser.ts`); a few drive Chro
 over the debugging protocol (`RealPopup`), and save pictures of it in `test-results`. It builds its own copy
 for that, in `node_modules/.cache`, with a certificate of its own for an `https` test site
 (it needs `openssl`), and hides a daemon that runs on this machine from that browser only.
+The tests use ports 47393-47399; `TENCIL_E2E_BASE_PORT` moves them (`e2e/ports.ts`).
 
 ## Releasing
 
