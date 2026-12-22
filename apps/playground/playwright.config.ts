@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+import { noRealAgents } from '@tencildev/testing/no-real-agents';
 import { ports } from './e2e/ports';
 
 const FAKE_T3_PORT = ports.fakeT3;
@@ -23,6 +24,8 @@ writeFileSync(
     join(t3Home, 'userdata', 'client-settings.json'),
     JSON.stringify({ loadBalancingEnabled: true, loadBalancingWeights: {} }),
 );
+// Playwright reads this file again in the process that runs the tests: they need the same path.
+process.env.TENCIL_REFUSED_AGENTS ??= join(configHome, 'refused-agents.log');
 
 export default defineConfig({
     testDir: 'e2e',
@@ -51,9 +54,10 @@ export default defineConfig({
         {
             // The real daemon from the built CLI; it finds the playground's folder
             // from the Vite dev server's port, like it would on a developer's machine.
-            command: `node ../../packages/tencil/dist/cli.mjs daemon --port ${DAEMON_PORT}`,
+            command: `node ../../packages/tencil/dist/cli.mjs daemon --port ${DAEMON_PORT} --provider t3code`,
             url: `http://127.0.0.1:${DAEMON_PORT}/health`,
             env: {
+                ...noRealAgents(process.env.TENCIL_REFUSED_AGENTS),
                 TENCIL_T3_URL: `http://127.0.0.1:${FAKE_T3_PORT}`,
                 TENCIL_T3_TOKEN: 'test-token',
                 XDG_CONFIG_HOME: configHome,

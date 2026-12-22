@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { takeRefusals } from '@tencildev/testing/no-real-agents';
 import { cleanSlate } from './clean-slate';
 import { ports } from './ports';
 
@@ -36,6 +37,10 @@ async function openWithPin(page: Page, prompt = 'Make this button green') {
 }
 
 test.beforeEach(cleanSlate);
+// Every comment is for the fake T3 Code: one that went to another agent fails its test.
+test.afterEach(() => {
+    expect(takeRefusals(process.env.TENCIL_REFUSED_AGENTS as string)).toEqual([]);
+});
 
 test('connects to the agent through the bridge', async ({ page }) => {
     await openPlayground(page);
