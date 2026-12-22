@@ -702,7 +702,8 @@ kbd {
     color-mix(in oklab, var(--accent), transparent 40%) 40deg, transparent 120deg 300deg, var(--accent) 360deg);
   filter: blur(8px); opacity: 0.45;
 }
-.message-comment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* On the edge: the messages cut off what sticks out further. */
+.message-comment:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .message-edited { margin-left: 8px; color: var(--n-500); font-size: 11px; }
 .message-edit { align-self: stretch; }
 .message-edit .hint { margin: 6px 4px 0; color: var(--n-600); }
@@ -896,7 +897,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 
 /* ---------------------------------- inbox --------------------------------- */
 .inbox {
-  position: fixed; right: 16px; top: 16px; bottom: 84px; width: 340px;
+  position: fixed; right: 16px; top: 16px; bottom: 84px; width: min(340px, calc(100vw - 32px));
   display: flex; flex-direction: column;
   pointer-events: auto;
   background: var(--n-50); border-radius: var(--radius); box-shadow: var(--shadow);
@@ -1329,6 +1330,8 @@ a.settings-nav-item { text-decoration: none; }
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   @starting-style { opacity: 0; transform: translate(-50%, 6px); }
 }
+/* Above what the toolbar says, such as how to connect again. */
+.root:has(.toolbar-hint) .toast { bottom: 112px; }
 /* No toolbar to stand above when the dock is hidden. */
 .toast-info {
   bottom: 20px; display: flex; align-items: center; gap: 8px; padding-right: 6px;
