@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { batch, signal } from '@preact/signals';
 import {
     type Anchor,
     AUTO_MACHINE,
@@ -59,6 +59,7 @@ import {
     otherMachinesAvailable,
     pageKey,
     queuedThreads,
+    rulerAnchor,
     rulerOn,
     screenshotAvailable,
     settingsOpen,
@@ -104,11 +105,27 @@ const unsentDrafts = signal<Draft[]>([]);
 /** Opens the next unsent comment of this page, never over something the user is busy with. */
 function reopenUnsent(): void {
     if (draft.value || mode.value !== 'idle' || openThreadId.value || settingsOpen.value) return;
-    const page = pageKey(location.href);
-    const next = unsentDrafts.value.find(({ unsent }) => unsent?.page === page);
-    if (!next) return;
-    unsentDrafts.value = unsentDrafts.value.filter(other => other !== next);
-    draft.value = next;
+    if (rulerAnchor.value) return;
+    const page = currentPage.value;
+    // Just gone to another page: noticing that closes the box, and would take the comment along.
+    if (page !== pageKey(location.href)) return;
+    const next = unsentDrafts.value.find(
+        // One for Tencil Cloud must not end up on this computer.
+        ({ unsent }) => unsent?.page === page && (unsent.to.side === 'local' || cloudSide.value),
+    );
+    if (!next?.unsent) return;
+    const { to } = next.unsent;
+    const focused = document.activeElement;
+    const inPage = focused !== null && focused !== document.body && focused !== getHost();
+    batch(() => {
+        unsentDrafts.value = unsentDrafts.value.filter(other => other !== next);
+        runOn.value = to.side;
+        if (to.side === 'local') {
+            batchToggle.value = to.batch;
+            if (!to.batch) composerTarget.value = to.thread;
+        }
+        draft.value = { ...next, unsent: { ...next.unsent!, leaveFocus: inPage } };
+    });
 }
 
 export function Composer() {
@@ -138,6 +155,8 @@ export function Composer() {
         mode.value,
         openThreadId.value,
         settingsOpen.value,
+        rulerAnchor.value,
+        cloudSide.value,
         currentPage.value,
     ]);
 
@@ -173,7 +192,8 @@ export function Composer() {
     const existing = batchMode.value || cloud ? null : composerTarget.value;
     // Another thread, or the next comment, starts from what that thread runs on.
     useEffect(() => {
-        setThreadModel(null);
+        const to = pending?.unsent?.to;
+        setThreadModel(existing && to?.thread?.id === existing.id ? to.model : null);
         if (existing && pending && providerReady) {
             refreshThreadModels({ providerThreadId: existing.id });
         }
@@ -268,10 +288,19 @@ export function Composer() {
                 runSide,
             );
             if (!ok) {
-                if (draft.value?.anchor === pending.anchor) return false;
+                const page = pageKey(pageUrl);
+                // On another page the box is about to close, if it didn't yet.
+                const open = draft.value?.anchor === pending.anchor;
+                if (open && page === pageKey(location.href)) return false;
                 // Closed meanwhile. The box may hold another comment by now: this one waits
                 // for its own.
-                const unsent = { text: prompt, images: pasted, page: pageKey(pageUrl), point };
+                const unsent = {
+                    text: prompt,
+                    images: pasted,
+                    page,
+                    point,
+                    to: { side: runSide, batch: batching, thread: existing, model: threadModel },
+                };
                 unsentDrafts.value = [...unsentDrafts.value, { ...pending, unsent }];
                 return true;
             }
@@ -414,7 +443,7 @@ export function Composer() {
                                 ? COMMENT_PLACEHOLDER
                                 : 'What should change here?'
                 }
-                autoFocus
+                autoFocus={!pending.unsent?.leaveFocus}
                 initialText={pending.unsent?.text}
                 initialImages={pending.unsent?.images}
                 busy={sending === pending.anchor}

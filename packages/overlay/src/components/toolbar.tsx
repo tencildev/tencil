@@ -28,6 +28,7 @@ import {
     draft,
     hidden,
     inboxOpen,
+    listInFront,
     mode,
     queuedThreads,
     rulerAnchor,
@@ -155,6 +156,7 @@ export function Toolbar() {
                     title="Pins"
                     onClick={() => {
                         inboxOpen.value = !inboxOpen.value;
+                        listInFront.value = inboxOpen.value;
                         settingsOpen.value = false;
                     }}
                 >

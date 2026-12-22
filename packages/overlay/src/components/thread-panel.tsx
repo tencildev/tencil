@@ -41,6 +41,7 @@ import { keepOnScreen, MARGIN, popoverPosition, resolveAnchor } from '../lib/pos
 import {
     inboxOpen,
     layoutTick,
+    listInFront,
     openThreadId,
     pinDrag,
     queuedThreads,
@@ -99,8 +100,9 @@ export function ThreadPanel() {
     const size = { width, height };
     const besideList = window.innerWidth - LIST_WIDTH - width;
     // Too narrow for both: the thread goes over the list, which is there again once it closes.
-    const overList = inboxOpen.value && besideList < MARGIN;
-    const docked = inboxOpen.value && !overList ? besideList : window.innerWidth - width - 16;
+    const noRoom = inboxOpen.value && besideList < MARGIN;
+    const overList = noRoom && !listInFront.value;
+    const docked = inboxOpen.value && !noRoom ? besideList : window.innerWidth - width - 16;
     const placement = point
         ? popoverPosition(point, size)
         : { ...keepOnScreen({ left: docked, top: 16 }, size), origin: 'top right' };
@@ -613,25 +615,31 @@ function PersonMessage({
     const own = isOwn(message, scope);
     // What went to the agent stays as it read it.
     const changeable = onMenu && scope.on && own && message.role === 'comment';
-    const bubble =
-        editing && changeable ? (
-            <EditComment threadId={threadId} scope={scope} comment={message} onDone={onEditEnd} />
-        ) : (
-            <div
-                class={`message message-${message.role}${working ? ' message-working' : ''}`}
-                {...(changeable && {
-                    tabIndex: 0,
-                    title: 'Right-click to edit or delete',
-                    onContextMenu: (event: MouseEvent) => {
-                        event.preventDefault();
-                        onMenu({ id: message.id, x: event.clientX, y: event.clientY });
-                    },
-                })}
-            >
-                <MessageText text={message.text} scope={scope} />
-                {message.edited && <span class="message-edited">edited</span>}
-            </div>
-        );
+    const bubble = editing ? (
+        <EditComment
+            threadId={threadId}
+            scope={scope}
+            comment={message}
+            // Such as while signing in again: what is typed waits for it.
+            disabled={!changeable}
+            onDone={onEditEnd}
+        />
+    ) : (
+        <div
+            class={`message message-${message.role}${working ? ' message-working' : ''}`}
+            {...(changeable && {
+                tabIndex: 0,
+                title: 'Right-click to edit or delete',
+                onContextMenu: (event: MouseEvent) => {
+                    event.preventDefault();
+                    onMenu({ id: message.id, x: event.clientX, y: event.clientY });
+                },
+            })}
+        >
+            <MessageText text={message.text} scope={scope} />
+            {message.edited && <span class="message-edited">edited</span>}
+        </div>
+    );
     if (!author) return bubble;
     return (
         <div
@@ -653,11 +661,13 @@ function EditComment({
     threadId,
     scope,
     comment,
+    disabled,
     onDone,
 }: {
     threadId: string;
     scope: CommentScope;
     comment: ThreadMessage;
+    disabled: boolean;
     onDone: () => void;
 }) {
     return (
@@ -668,6 +678,7 @@ function EditComment({
                 placeholder="Edit your comment"
                 pasteImages={false}
                 scope={scope}
+                disabled={disabled}
                 onSubmit={text => {
                     const saved =
                         text === comment.text ||
