@@ -73,7 +73,12 @@ export interface WireCapabilityProvider {
     driverKind?: string;
     displayName?: string;
     /** T3 Code's short list: the agent's main models, not every one it has. */
-    models: Array<{ id: string; label?: string }>;
+    models: Array<{
+        id: string;
+        label?: string;
+        /** What can be set on it, such as reasoning effort. */
+        options?: Array<{ id: string; values: Array<string | boolean> }>;
+    }>;
     /**
      * Why the agent can't run a thread now. T3 Code's `providerConstraints` adds one for an
      * agent that is disabled (or turned off for the project), not installed, in an error or
@@ -96,6 +101,27 @@ export function remoteModelOptions(providers: WireCapabilityProvider[]): Provide
                 agent: provider.driverKind ?? provider.providerInstanceId,
             })),
         );
+}
+
+/**
+ * A selection from this machine, for a linked one: with only the options its model has there,
+ * as T3 Code refuses a thread with any other.
+ */
+export function remoteSelection(
+    providers: WireCapabilityProvider[],
+    { instanceId, model, options }: ModelSelection,
+): ModelSelection {
+    const there = providers
+        .find(provider => provider.providerInstanceId === instanceId)
+        ?.models.find(candidate => candidate.id === model)?.options;
+    const known = (Array.isArray(options) ? options : []).filter(
+        (option: { id?: unknown; value?: unknown }) =>
+            there?.some(
+                ({ id, values }) =>
+                    id === option.id && values.some(candidate => candidate === option.value),
+            ),
+    );
+    return { instanceId, model, ...(known.length > 0 ? { options: known } : {}) };
 }
 
 /** A picked model, if its agent can still start threads. */
