@@ -191,6 +191,8 @@ interface RemoteModels {
     models: ProviderModel[] | undefined;
     /** The agents that can start one, also when T3 Code's short list has none of their models. */
     agents?: string[];
+    /** Picks searched for that it doesn't have. */
+    missing?: string[];
     /** What runs when nothing is picked; `own` when it's the default of the project there. */
     fallback?: ModelSelection & { own: boolean };
 }
@@ -1316,19 +1318,21 @@ export class T3CodeProvider implements Provider {
         read: RemoteModels,
         picked: string | undefined,
     ): Promise<RemoteModels> {
-        const { models, agents } = read;
+        const { models, agents, missing = [] } = read;
         const selection = picked ? parseModelId(picked) : undefined;
-        if (!models || !agents || !selection) return read;
-        if (models.some(model => model.id === picked)) return read;
+        if (!picked || !models || !agents || !selection) return read;
+        if (missing.includes(picked) || models.some(model => model.id === picked)) return read;
         const unlisted = await this.#unlistedModel(link, agents, selection);
-        if (!unlisted) return read;
-        const withPick = { ...read, models: [...models, unlisted.model] };
-        // Kept with the list it belongs to, so the launch doesn't search again.
+        const searched: RemoteModels = unlisted
+            ? { ...read, models: [...models, unlisted.model] }
+            : { ...read, missing: [...missing, picked] };
+        // Kept with the list it belongs to: the launch runs what the composer showed, and
+        // doesn't search again.
         const known = this.#remoteModelLists.get(link.environmentId);
         if (known?.models === models) {
-            this.#remoteModelLists.set(link.environmentId, { ...withPick, at: known.at });
+            this.#remoteModelLists.set(link.environmentId, { ...searched, at: known.at });
         }
-        return withPick;
+        return searched;
     }
 
     /**

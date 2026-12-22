@@ -1392,8 +1392,11 @@ describe('T3 Code provider, linked machines', () => {
         it("runs the machine's default when it isn't there either", async () => {
             const { provider, launched, asked } = await linkedWithAgents();
             // Only part of a model's name: the search finds others, not this one.
-            await provider.createThread({ ...input, model: 'claudeAgent/claude' });
+            const missing = 'claudeAgent/claude';
+            expect((await provider.listModels('env/mac', missing)).models).toHaveLength(2);
+            await provider.createThread({ ...input, model: missing });
             expect(launched()).toEqual([{ instanceId: 'codex', model: 'gpt-test' }]);
+            // The launch goes by what the composer found.
             expect(asked()).toEqual([undefined, 'claude']);
         });
 
