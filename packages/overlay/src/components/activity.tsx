@@ -209,7 +209,7 @@ function StepRow({ step }: { step: ThreadStep }) {
     );
 }
 
-/** A finished turn: one quiet line, the whole list behind it. No check on one that failed. */
+/** A finished turn: one quiet line, the whole list behind it. No check when it ended in an error. */
 function DoneActivity({ steps, failed }: { steps: ThreadStep[]; failed: boolean }) {
     const [open, setOpen] = useState(false);
     const top = steps.filter(step => !step.parentId);
@@ -222,9 +222,11 @@ function DoneActivity({ steps, failed }: { steps: ThreadStep[]; failed: boolean 
                 aria-expanded={open}
                 onClick={() => setOpen(!open)}
             >
-                <span class={`activity-icon ${failed ? 'activity-failed' : 'activity-check'}`}>
-                    {failed ? <CloseIcon /> : <CheckIcon />}
-                </span>
+                {!failed && (
+                    <span class="activity-icon activity-check">
+                        <CheckIcon />
+                    </span>
+                )}
                 <span class="activity-label">{summary(top)}</span>
                 {total && <span class="activity-time">· {total}</span>}
                 <ChevronIcon />

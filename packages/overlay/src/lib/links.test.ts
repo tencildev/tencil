@@ -28,6 +28,13 @@ describe('linkParts', () => {
         ]);
     });
 
+    it('keeps a closing bracket the address opened itself', () => {
+        const url = 'https://example.com/wiki/Foo_(bar)';
+        expect(linkParts(`See ${url}.`)[1]).toEqual({ text: 'example.com/wiki/Foo_(bar)', url });
+        expect(linkParts(`(${url})`)[1]?.url).toBe(url);
+        expect(linkParts('http://[::1]')[0]?.url).toBe('http://[::1]');
+    });
+
     it('never links another scheme, or a scheme alone', () => {
         expect(linkParts('javascript:alert(1)').some(part => part.url)).toBe(false);
         expect(linkParts('Starts with https://...').some(part => part.url)).toBe(false);

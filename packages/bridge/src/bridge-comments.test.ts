@@ -1,4 +1,4 @@
-import type { ServerMessage, Viewer } from '@tencildev/protocol';
+import type { ImageAttachment, ServerMessage, Viewer } from '@tencildev/protocol';
 import { FakeAgentProvider } from '@tencildev/testing';
 import { describe, expect, it } from 'vitest';
 import { Bridge, type BridgeClient, mergeMessage } from './bridge.ts';
@@ -305,6 +305,30 @@ describe('comments', () => {
         expect(provider.created[0]?.text).toContain('make it red');
         expect(provider.created[0]?.text).toContain('<h1>Hi</h1>');
         expect(provider.created[0]?.attachments).toEqual([screenshot]);
+    });
+
+    it('keeps the screenshot of the element over pasted images when a start fails', async () => {
+        const { bridge, client, provider } = setup();
+        const paste = (name: string) => ({ ...screenshot, name, pasted: true });
+        const first = [screenshot, paste('1'), paste('2'), paste('3')];
+        await pin(bridge, client(ada), 'Too small', { attachments: first });
+        const ask = (attachments: ImageAttachment[]) =>
+            bridge.handle(client(ada), {
+                type: 'thread.reply',
+                threadId: 'pin1',
+                text: '@tencil',
+                attachments,
+            });
+        provider.failCreate = true;
+        await ask([paste('4')]);
+        provider.failCreate = false;
+        await ask([]);
+        expect(provider.created[0]?.attachments).toEqual([
+            screenshot,
+            paste('2'),
+            paste('3'),
+            paste('4'),
+        ]);
     });
 
     it("doesn't start a second agent thread while one is starting", async () => {

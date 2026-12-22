@@ -841,7 +841,6 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .activity-summary > svg { flex: none; color: var(--n-500); transition: transform 150ms var(--ease-out); }
 .activity-done.open .activity-summary > svg { transform: rotate(180deg); }
 .activity-check { color: var(--done); }
-.activity-failed { color: var(--error); }
 .activity-all {
   max-height: 220px; overflow-y: auto; padding: 8px 10px;
   border-radius: 0.875rem; background: var(--n-100);

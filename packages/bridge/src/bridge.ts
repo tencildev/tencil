@@ -451,13 +451,13 @@ export class Bridge {
             this.#watch(provider.id, created.providerThreadId);
             this.#options.log?.(`Pin "${title}" → ${provider.label}${onMachine(created)}`);
         } catch (error) {
-            // It can start after all, once the project is cloned there or someone asks again: with its images.
-            this.#keepImages(threadId, [...attachments, ...added()]);
-            this.#update(threadId, current => ({
-                ...current,
-                status: 'error',
-                ...startFailure(error),
-            }));
+            const failure = startFailure(error);
+            const images = [...attachments, ...added()];
+            // It can start after all, with its images: once the project is cloned there,
+            // or, where pins have comments, when someone asks again.
+            if (failure.missingProject) this.#keepImages(threadId, images);
+            else this.#keepImages(threadId, this.#options.comments ? latestImages(images) : []);
+            this.#update(threadId, current => ({ ...current, status: 'error', ...failure }));
         }
     }
 
@@ -1056,13 +1056,13 @@ export class Bridge {
     #hold(threadId: string, attachments: ImageAttachment[]): void {
         if (attachments.length === 0) return;
         const held = [...(this.#draftAttachments.get(threadId) ?? []), ...attachments];
-        this.#draftAttachments.set(threadId, held.slice(-MAX_HELD_ATTACHMENTS));
+        this.#draftAttachments.set(threadId, latestImages(held));
     }
 
     /** The images a pin still has to send, if it's still there. */
     #keepImages(threadId: string, images: ImageAttachment[]): void {
         if (images.length > 0 && this.#options.store.get(threadId)) {
-            this.#draftAttachments.set(threadId, images.slice(-MAX_HELD_ATTACHMENTS));
+            this.#draftAttachments.set(threadId, images);
         } else {
             this.#draftAttachments.delete(threadId);
         }
@@ -1436,6 +1436,12 @@ export function mergeStep(thread: Thread, step: ThreadStep): Thread {
         steps = steps.filter((_, i) => i !== (drop === -1 ? 0 : drop));
     }
     return { ...thread, steps };
+}
+
+/** The latest few images to hold for the agent. Pasted ones go before the element's screenshot. */
+function latestImages(images: ImageAttachment[]): ImageAttachment[] {
+    let extra = images.length - MAX_HELD_ATTACHMENTS;
+    return images.filter(image => !image.pasted || extra-- <= 0).slice(-MAX_HELD_ATTACHMENTS);
 }
 
 function imageCounts(attachments: ImageAttachment[]) {
