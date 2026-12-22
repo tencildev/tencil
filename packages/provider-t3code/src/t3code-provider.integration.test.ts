@@ -43,11 +43,16 @@ function projectDir(): string {
 
 async function setup(
     protocol: 1 | 2,
-    options: Partial<T3CodeProviderOptions> & { seedProject?: boolean; paired?: boolean } = {},
+    options: Partial<T3CodeProviderOptions> & {
+        seedProject?: boolean;
+        paired?: boolean;
+        chunkDelayMs?: number;
+    } = {},
 ) {
     const root = projectDir();
     const server = await FakeT3Server.start({
         protocol,
+        ...(options.chunkDelayMs ? { chunkDelayMs: options.chunkDelayMs } : {}),
         projects:
             options.seedProject === false
                 ? []
@@ -661,6 +666,8 @@ describe('T3 Code provider, linked machines', () => {
         options: {
             status?: 'reachable' | 'expired';
             repository?: FakeProject['repositoryIdentity'];
+            chunkDelayMs?: number;
+            timeouts?: T3CodeProviderOptions['timeouts'];
         } = {},
     ) {
         let server: FakeT3Server | undefined;
@@ -669,6 +676,8 @@ describe('T3 Code provider, linked machines', () => {
         const context = await setup(2, {
             createPairingCode: async () => server?.issuePairingCode(),
             t3Home,
+            ...(options.chunkDelayMs ? { chunkDelayMs: options.chunkDelayMs } : {}),
+            ...(options.timeouts ? { timeouts: options.timeouts } : {}),
         });
         server = context.server;
         server.projects[0]!.repositoryIdentity = options.repository ?? { canonicalKey: REPO };
@@ -1607,9 +1616,15 @@ describe('T3 Code provider, linked machines', () => {
                 sessionStatus: 'running',
                 ...(worktreePath ? { worktreePath } : {}),
             });
+        /** Turns that don't end during a test, for one that counts on agents still working. */
+        const TURNS_STAY_OPEN = { chunkDelayMs: 60_000 };
         /** This machine at half load, the MacBook with more room to spare. */
-        async function balanced() {
-            const context = await linked();
+        async function balanced(options: { chunkDelayMs?: number } = {}) {
+            const context = await linked({
+                ...options,
+                // A machine that doesn't answer in time isn't picked, so a busy one gets longer.
+                timeouts: { ...FAST, httpMs: 30_000, rpcMs: 30_000 },
+            });
             context.server.load = load(8, 50, 8);
             context.server.linkedMachines[0]!.load = load(12, 10, 12);
             return context;
@@ -1641,7 +1656,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('leaves out a machine where an agent works in the checkout, not in a worktree', async () => {
-            const { provider, server } = await balanced();
+            const { provider, server } = await balanced(TURNS_STAY_OPEN);
             server.load = load(16, 0, 16);
             // An agent in a worktree of its own doesn't touch these files.
             busyHere(server, '/worktrees/acme-other');
@@ -1657,7 +1672,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('spreads comments sent together, roomiest first', async () => {
-            const { provider, server } = await balanced();
+            const { provider, server } = await balanced(TURNS_STAY_OPEN);
             server.load = load(4, 50, 4);
             server.linkedMachines.push({
                 environmentId: 'env/box',
@@ -1688,7 +1703,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('counts a thread just started on a picked machine as working there', async () => {
-            const { provider, server } = await balanced();
+            const { provider, server } = await balanced(TURNS_STAY_OPEN);
             await provider.createThread({ ...auto, machine: 'env/mac' });
             busyHere(server);
             // Both have an agent now, so it picks among all: this one has more room.
