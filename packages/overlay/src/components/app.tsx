@@ -41,8 +41,10 @@ export function App() {
             <MeasureGuides />
             <Pins />
             <PinPeek />
-            <ThreadPanel />
-            <Inbox />
+            <div class="panels">
+                <ThreadPanel />
+                <Inbox />
+            </div>
             <Toolbar />
             {/* Over the dock: on a short or narrow window the dock would cover its last row. */}
             <Composer />

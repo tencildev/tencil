@@ -37,7 +37,7 @@ import {
 import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
-import { popoverPosition, resolveAnchor } from '../lib/position.ts';
+import { keepOnScreen, MARGIN, popoverPosition, resolveAnchor } from '../lib/position.ts';
 import {
     inboxOpen,
     layoutTick,
@@ -72,6 +72,8 @@ import { pinNumbers, queuedDrafts, sendQueued } from './pins.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
 const WIDTH = 380;
+/** What the open pins list takes on the right, with the space on both sides of it. */
+const LIST_WIDTH = 372;
 
 type HeaderHandle = ReturnType<ReturnType<typeof usePopoverDrag>['headerProps']>;
 
@@ -95,19 +97,19 @@ export function ThreadPanel() {
     // Narrower on a phone.
     const width = Math.min(WIDTH, window.innerWidth - 24);
     const size = { width, height };
+    const besideList = window.innerWidth - LIST_WIDTH - width;
+    // Too narrow for both: the thread goes over the list, which is there again once it closes.
+    const overList = inboxOpen.value && besideList < MARGIN;
+    const docked = inboxOpen.value && !overList ? besideList : window.innerWidth - width - 16;
     const placement = point
         ? popoverPosition(point, size)
-        : {
-              left: window.innerWidth - width - (inboxOpen.value ? 372 : 16),
-              top: 16,
-              origin: 'top right',
-          };
+        : { ...keepOnScreen({ left: docked, top: 16 }, size), origin: 'top right' };
     const { left, top, origin } = popoverDrag.place(placement, size);
 
     return (
         <div
             ref={ref}
-            class={`popover thread${point ? '' : ' thread-docked'}${popoverDrag.dragging ? ' popover-dragging' : ''}`}
+            class={`popover thread${point ? '' : ' thread-docked'}${overList ? ' thread-over-list' : ''}${popoverDrag.dragging ? ' popover-dragging' : ''}`}
             style={{
                 left: `${left}px`,
                 top: `${top}px`,

@@ -590,6 +590,9 @@ kbd {
 .thread-tools { display: flex; gap: 2px; flex: none; }
 .thread-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
 .thread-docked { --tallest: calc(100vh - 100px); }
+/* The order of the two is their own: the toolbar and what opens after it stay on top. */
+.panels { isolation: isolate; }
+.thread-over-list { z-index: 1; }
 /* On the panel's floor, also in a queued comment, which has no messages to fill it. */
 .thread > .prompt-input { margin-top: auto; }
 .icon-button {
