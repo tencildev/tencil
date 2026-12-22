@@ -26,8 +26,15 @@ declare global {
          * then sends a `tencil:cloud` event on the window, and the overlay looks again.
          * `retry`: its relay passes `thread.retry` on. The daemon's overlay can be newer
          * than the extension, whose relay drops what it doesn't know.
+         * `agentUnavailable`: the same for `agent.unavailable`, on its way to the overlay.
          */
-        __TENCIL_CLOUD__?: { version: 1; known?: boolean; taken?: boolean; retry?: boolean };
+        __TENCIL_CLOUD__?: {
+            version: 1;
+            known?: boolean;
+            taken?: boolean;
+            retry?: boolean;
+            agentUnavailable?: boolean;
+        };
     }
 }
 

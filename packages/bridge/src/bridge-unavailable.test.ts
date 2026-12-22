@@ -37,6 +37,19 @@ describe("saying why the agent can't start", () => {
         expect(grace.received[0]).not.toHaveProperty('agentUnavailable');
     });
 
+    it('takes a blank reason for none, also in what the host set itself', async () => {
+        const { bridge, connect } = setup();
+        const ada = connect({ agentUnavailable: ' ' });
+        await bridge.handle(ada.client, hello);
+        expect(ada.received[0]).not.toHaveProperty('agentUnavailable');
+
+        const grace = connect({ agentUnavailable: `${PAUSED}\n` });
+        await bridge.handle(grace.client, hello);
+        expect(grace.received[0]).toMatchObject({ agentUnavailable: PAUSED });
+        bridge.setAgentUnavailable(grace.client, PAUSED);
+        expect(grace.received).toHaveLength(1);
+    });
+
     it('changes and goes away while the page is open, said once each time', async () => {
         const { bridge, connect } = setup();
         const ada = connect();

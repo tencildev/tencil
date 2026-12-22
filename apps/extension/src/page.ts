@@ -11,7 +11,13 @@ type PageWindow = Window & {
     /** Set when the overlay reaches Tencil Cloud through the extension's relay. */
     __TENCIL_RELAY__?: { version: 1 };
     /** Set when the relay is on the page next to the daemon's overlay (`markCloud`). */
-    __TENCIL_CLOUD__?: { version: 1; known: boolean; taken?: boolean; retry: true };
+    __TENCIL_CLOUD__?: {
+        version: 1;
+        known: boolean;
+        taken?: boolean;
+        retry: true;
+        agentUnavailable: true;
+    };
 };
 
 /** `blocked` when the page refused the tag, usually its Content-Security-Policy. */
@@ -51,9 +57,15 @@ export function markRelay(): void {
  * used Tencil Cloud from this browser before, so the overlay may ask for its socket at
  * once. Not `__TENCIL_RELAY__`: that one says there is no daemon, and an overlay from
  * before this would leave its daemon for it. `retry`: this relay passes `thread.retry` on.
+ * `agentUnavailable`: and `agent.unavailable` down.
  */
 export function markCloud(known: boolean): void {
-    (window as PageWindow).__TENCIL_CLOUD__ = { version: 1, known, retry: true };
+    (window as PageWindow).__TENCIL_CLOUD__ = {
+        version: 1,
+        known,
+        retry: true,
+        agentUnavailable: true,
+    };
     // An overlay that was on the page first (a site with Tencil built in) looked for the
     // mark when it started, and looks again when it hears this.
     window.dispatchEvent(new Event('tencil:cloud'));

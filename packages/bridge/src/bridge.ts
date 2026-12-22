@@ -166,8 +166,8 @@ export class Bridge {
      * It refuses nothing: a message that comes in anyway goes to the provider as always.
      */
     setAgentUnavailable(client: BridgeClient, reason?: string): void {
-        const next = reason?.trim() || undefined;
-        if (next === client.agentUnavailable) return;
+        const next = saidReason(reason);
+        if (next === saidReason(client.agentUnavailable)) return;
         client.agentUnavailable = next;
         // Not connected (yet): its `ready` brings it.
         if (!this.#clients.has(client)) return;
@@ -186,7 +186,8 @@ export class Bridge {
         const message = parsed.data;
         try {
             switch (message.type) {
-                case 'hello':
+                case 'hello': {
+                    const agentUnavailable = saidReason(client.agentUnavailable);
                     client.send({
                         type: 'ready',
                         protocol: PROTOCOL_VERSION,
@@ -199,12 +200,11 @@ export class Bridge {
                         ...(this.#options.comments && { comments: true }),
                         ...(client.members && { members: client.members }),
                         ...(this.#options.retry && { retry: true }),
-                        ...(client.agentUnavailable && {
-                            agentUnavailable: client.agentUnavailable,
-                        }),
+                        ...(agentUnavailable && { agentUnavailable }),
                         ...(this.#options.update && { update: this.#options.update() }),
                     });
                     return;
+                }
                 case 'thread.create':
                     if (message.draft) this.#queue(client, message);
                     else if (message.providerThreadId) await this.#continue(client, message);
@@ -1454,6 +1454,11 @@ export class Bridge {
     #broadcast(message: ServerMessage): void {
         for (const client of this.#clients) client.send(message);
     }
+}
+
+/** Why the agent can't start, if there is anything in it to read. */
+function saidReason(reason: string | undefined): string | undefined {
+    return reason?.trim() || undefined;
 }
 
 /** What a pin says when its agent thread didn't start. */

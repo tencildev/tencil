@@ -777,7 +777,10 @@ function handleCloud(message: ServerMessage): void {
                     members: message.members ?? [],
                     // An extension from before this drops the message without a word.
                     retry: message.retry === true && window.__TENCIL_CLOUD__?.retry === true,
-                    agentUnavailable: message.agentUnavailable ?? null,
+                    // Nor would one from before this say when the agent can start again.
+                    agentUnavailable:
+                        (window.__TENCIL_CLOUD__?.agentUnavailable && message.agentUnavailable) ||
+                        null,
                 });
                 replaceThreads('cloud', message.threads);
             });

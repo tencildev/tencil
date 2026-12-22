@@ -668,7 +668,13 @@ describe('connection through the extension relay', () => {
  * place to run a comment. The relay's side is played by the test, the daemon's by `DaemonSocket`.
  */
 class BothPage extends RelayPage {
-    __TENCIL_CLOUD__: { version: number; known?: boolean; taken?: boolean; retry?: boolean };
+    __TENCIL_CLOUD__: {
+        version: number;
+        known?: boolean;
+        taken?: boolean;
+        retry?: boolean;
+        agentUnavailable?: boolean;
+    };
 
     constructor(known = false) {
         super();
@@ -1225,6 +1231,11 @@ describe('Tencil Cloud next to the daemon', () => {
         expect(reason('local')).toBeNull();
         expect(reason('cloud')).toBeNull();
 
+        // The extension's relay is from before this: it would never say that it's over.
+        site.server({ ...ready, agentUnavailable: 'The agent is paused.', threads: [] });
+        expect(reason('cloud')).toBeNull();
+
+        site.__TENCIL_CLOUD__.agentUnavailable = true;
         site.server({ ...ready, agentUnavailable: 'The agent is paused.', threads: [] });
         expect(reason('cloud')).toBe('The agent is paused.');
         expect(reason('local')).toBeNull();
@@ -1244,7 +1255,10 @@ describe('Tencil Cloud next to the daemon', () => {
     it('forgets why the agent could not start with who that was for', () => {
         const daemon = both();
         daemon.server({ ...daemonReady, agentUnavailable: 'The agent is paused.', threads: [] });
+        site.__TENCIL_CLOUD__.agentUnavailable = true;
         site.server({ ...ready, agentUnavailable: 'The agent is paused.', threads: [] });
+
+        expect(commentScope('cloud').agentUnavailable).toBe('The agent is paused.');
 
         daemon.server({ type: 'auth.required', signIn: {} });
         site.down({ kind: 'setup', pending: true });
