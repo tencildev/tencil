@@ -222,9 +222,9 @@ function Conversation({ thread }: { thread: Thread }) {
                 scope={scope}
                 disabled={!canReply || blocked !== null}
                 pasteImages={scope.on || imagesReachAgent}
-                onSubmit={(text, attachments) => {
-                    send({ type: 'thread.reply', threadId: thread.id, text, attachments });
-                }}
+                onSubmit={(text, attachments) =>
+                    send({ type: 'thread.reply', threadId: thread.id, text, attachments })
+                }
                 // Enter with nothing typed answers "Hand this to Tencil?" with Yes.
                 onEnterEmpty={handOff ? () => handOver(handOff) : undefined}
                 onCancel={() => {
@@ -330,15 +330,17 @@ function QueuedComment({ thread }: { thread: Thread }) {
                     providerMachines.value,
                 )}
                 onSubmit={(text, attachments) => {
-                    if (text !== comment || attachments.length > 0) {
+                    const changed = text !== comment || attachments.length > 0;
+                    const saved =
+                        !changed ||
                         send({
                             type: 'thread.edit',
                             threadId: thread.id,
                             prompt: text,
                             attachments,
                         });
-                    }
-                    openThreadId.value = null;
+                    if (saved) openThreadId.value = null;
+                    return saved;
                 }}
                 onCancel={() => {
                     openThreadId.value = null;
@@ -665,15 +667,16 @@ function EditComment({
                 pasteImages={false}
                 scope={scope}
                 onSubmit={text => {
-                    if (text !== comment.text) {
+                    const saved =
+                        text === comment.text ||
                         send(
                             // Tagging the agent hands the comment over, as "Yes" does.
                             mentionsAgent(text)
                                 ? { type: 'thread.reply', threadId, text, replaces: comment.id }
                                 : { type: 'comment.edit', threadId, commentId: comment.id, text },
                         );
-                    }
-                    onDone();
+                    if (saved) onDone();
+                    return saved;
                 }}
                 onCancel={onDone}
             />

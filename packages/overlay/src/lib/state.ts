@@ -2,6 +2,7 @@ import { computed, signal } from '@preact/signals';
 import type { Anchor, ElementContext, ProviderInfo, Workspace } from '@tencildev/protocol';
 import { pinBlocked } from './cloud-auth.ts';
 import { provider, send, settings, threads } from './connection.ts';
+import type { PastedImage } from './pasted-image.ts';
 import type { Point } from './position.ts';
 
 export type Mode = 'idle' | 'picking';
@@ -17,6 +18,17 @@ export interface Draft {
     measuredTo?: { element: Element; label: string; parent: boolean };
     /** Made by dragging a box: `element` is the one holding everything in it. */
     area?: DraftArea;
+    /** Closed while it was being sent, and then it couldn't be: what its box opens with. */
+    unsent?: UnsentComment;
+}
+
+export interface UnsentComment {
+    text: string;
+    images: PastedImage[];
+    /** The page it was made on, the only one it comes back on. */
+    page: string;
+    /** Where its box was, for when its element is gone. */
+    point: Point;
 }
 
 export interface DraftArea {

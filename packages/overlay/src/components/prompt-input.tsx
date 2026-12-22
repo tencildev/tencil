@@ -26,13 +26,20 @@ interface Props {
     toAgent?: boolean;
     /** Text to start from, e.g. a queued comment being rewritten. */
     initialText?: string;
+    /** Images to start from, e.g. of a comment that couldn't be sent. */
+    initialImages?: PastedImage[];
     autoFocus?: boolean;
     disabled?: boolean;
     busy?: boolean;
     /** Off where the message can't carry images. */
     pasteImages?: boolean;
     /** `false` when nothing went out: the text and images stay, to try again. */
-    onSubmit: (text: string, images: ImageAttachment[]) => Promise<boolean> | undefined;
+    onSubmit: (
+        text: string,
+        images: ImageAttachment[],
+        /** The same images as shown here, to start another box from. */
+        pasted: PastedImage[],
+    ) => boolean | Promise<boolean>;
     /** Enter with nothing typed or pasted, e.g. to accept a suggestion shown above. */
     onEnterEmpty?: () => void;
     onCancel?: () => void;
@@ -50,6 +57,7 @@ export function PromptInput({
     toAgent = false,
     pasteImages = true,
     initialText = '',
+    initialImages = [],
     autoFocus,
     disabled,
     busy,
@@ -59,7 +67,7 @@ export function PromptInput({
     children,
 }: Props) {
     const [text, setText] = useState(initialText);
-    const [images, setImages] = useState<PastedImage[]>([]);
+    const [images, setImages] = useState(initialImages);
     /** Pasted images still being read; sending waits for them. */
     const [reading, setReading] = useState(0);
     const [caret, setCaret] = useState(initialText.length);
@@ -108,6 +116,7 @@ export function PromptInput({
         const sent = await onSubmit(
             value,
             images.map(image => image.attachment),
+            images,
         );
         if (sent === false) return;
         // Only what was sent: the next comment may already be typed in this box.
