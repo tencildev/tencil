@@ -8,7 +8,13 @@ import {
     type ThreadSink,
     type ThreadStatus,
 } from '@tencildev/protocol';
-import { CODEX_PROVIDER, type FakeProject, FakeT3Server, waitFor } from '@tencildev/testing';
+import {
+    CODEX_PROVIDER,
+    type FakeProject,
+    type FakeProvider,
+    FakeT3Server,
+    waitFor,
+} from '@tencildev/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CredentialStore } from './auth.ts';
 import { suggestFolder, T3CodeProvider, type T3CodeProviderOptions } from './t3code-provider.ts';
@@ -271,6 +277,42 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
             instanceId: 'claudeAgent',
             model: 'claude-test',
         });
+    });
+
+    it('offers no models of a signed-out agent until it is signed in again', async () => {
+        const { provider, server } = await setup(protocol);
+        const signedOut: FakeProvider = {
+            ...CLAUDE_PROVIDER,
+            status: 'warning',
+            auth: { status: 'unauthenticated' },
+        };
+        const input = {
+            title: 't',
+            text: 'hi',
+            attachments: [],
+            model: 'claudeAgent/claude-test-mini',
+        };
+        const ids = async () => (await provider.listModels()).models.map(model => model.id);
+        const ranOn = async () => {
+            const { providerThreadId } = await provider.createThread(input);
+            return server.threads.get(providerThreadId)?.modelSelection;
+        };
+        server.providers = [CODEX_PROVIDER, signedOut];
+        await provider.start();
+        await ready(provider);
+        expect(await ids()).toEqual(['codex/gpt-test']);
+        // A model picked before it signed out: the default runs.
+        expect(await ranOn()).toEqual({ instanceId: 'codex', model: 'gpt-test' });
+
+        // With every agent signed out, starting a thread says what to do.
+        server.providers = [signedOut];
+        expect(await provider.listModels()).toEqual({ models: [] });
+        await expect(provider.createThread(input)).rejects.toThrow(/sign in to one, in T3 Code/);
+
+        // Signed in again: no restart needed.
+        server.providers = [CODEX_PROVIDER, CLAUDE_PROVIDER];
+        expect(await ids()).toContain(input.model);
+        expect(await ranOn()).toEqual({ instanceId: 'claudeAgent', model: 'claude-test-mini' });
     });
 
     it('lists models and starts threads on the one picked', async () => {

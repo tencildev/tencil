@@ -627,7 +627,7 @@ export class T3CodeProvider implements Provider {
             resolveModelSelection(sources);
         if (!modelSelection) {
             throw new Error(
-                'T3 Code has no usable provider. Set one up in T3 Code → Settings → Providers.',
+                'T3 Code has no usable provider. Set one up, or sign in to one, in T3 Code → Settings → Providers.',
             );
         }
         const workspace: WorkspaceStrategy =

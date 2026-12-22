@@ -8,6 +8,8 @@ export interface WireServerProvider {
     enabled: boolean;
     installed: boolean;
     status: string;
+    /** `authenticated`, `unauthenticated` or `unknown`; absent on servers that don't send it. */
+    auth?: { status?: string };
     models: Array<{ slug: string; name?: string; isDefault?: boolean; isCustom?: boolean }>;
 }
 
@@ -151,13 +153,18 @@ function usableRemotely(providers: WireCapabilityProvider[]): WireCapabilityProv
     return providers.filter(provider => !provider.constraints?.length);
 }
 
+/**
+ * The agents of this machine that can start a thread. Some are signed out without being in an
+ * error state; only a plain `unauthenticated` counts, as `unknown` may just not be checked yet.
+ */
 function usableProviders(providers: WireServerProvider[]): WireServerProvider[] {
     return providers.filter(
         provider =>
             provider.enabled &&
             provider.installed &&
             provider.status !== 'error' &&
-            provider.status !== 'disabled',
+            provider.status !== 'disabled' &&
+            provider.auth?.status !== 'unauthenticated',
     );
 }
 
