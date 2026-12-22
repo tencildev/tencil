@@ -177,32 +177,46 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
 });
 
 test('keeps the buttons of a thread under the pointer when it gets shorter', async ({ page }) => {
-    await openPlayground(page);
-    await pinElement(page, 'Choose Pro', 'Make this button green');
     const thread = overlay(page).locator('.thread');
-    const working = thread.getByText('Working…');
-    await expect(thread.locator('.message-assistant')).toHaveCount(1, { timeout: 10_000 });
-    await expect(working).toHaveCount(0);
-
-    // Low on the page the panel stands on the window's edge: its header moves with its height.
-    const reply = thread.locator('textarea');
+    const text = thread.locator('textarea');
     const height = () => thread.evaluate(panel => (panel as HTMLElement).offsetHeight);
-    const before = await height();
-    await reply.fill('One\nTwo\nThree\nFour');
-    await expect.poll(height).toBeGreaterThan(before);
-    const tall = await height();
-    for (const button of ['Send', 'Delete']) {
-        await thread.getByRole('button', { name: button }).hover();
-        await reply.fill('');
+    // Low on the page the panel stands on the window's edge: its header moves with its height.
+    const checkButtons = async () => {
+        await text.fill('One');
+        await page.mouse.move(5, 5);
         await nextFrames(page);
-        expect(await height()).toBe(tall);
-        await reply.fill('One\nTwo\nThree\nFour');
-    }
+        const short = await height();
+        for (const name of ['Send', 'Delete']) {
+            await text.fill('One\nTwo\nThree\nFour');
+            await expect.poll(height).toBeGreaterThan(short);
+            const button = thread.getByRole('button', { name, exact: name === 'Send' });
+            await button.hover();
+            const before = await button.boundingBox();
+            await text.fill('One');
+            await nextFrames(page);
+            expect(await button.boundingBox()).toEqual(before);
+        }
+        // Off the panel it takes the height it needs again.
+        await page.mouse.move(5, 5);
+        await expect.poll(height).toBe(short);
+    };
 
-    // Off the panel it takes the height it needs again.
-    await reply.fill('');
-    await page.mouse.move(5, 5);
-    await expect.poll(height).toBe(before);
+    await openWithPin(page);
+    await overlay(page).locator('.pin .pin-body').click();
+    await settledBox(thread, 380);
+    await checkButtons();
+    await page.keyboard.press('Escape');
+
+    // A queued comment has no messages, only its text.
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await overlay(page).locator('.composer').getByRole('button', { name: 'Batch' }).click();
+    await overlay(page).locator('.composer textarea').fill('Rename to Business');
+    await overlay(page).locator('.composer textarea').press('Enter');
+    await page.keyboard.press('Escape');
+    await overlay(page).locator('.pin.pin-queued .pin-body').click();
+    await settledBox(thread, 380);
+    await checkButtons();
 });
 
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {

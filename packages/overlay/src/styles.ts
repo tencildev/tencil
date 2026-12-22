@@ -570,6 +570,8 @@ kbd {
 .thread-tools { display: flex; gap: 2px; flex: none; }
 .thread-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
 .thread-docked { --tallest: calc(100vh - 100px); }
+/* On the panel's floor, also in a queued comment, which has no messages to fill it. */
+.thread > .prompt-input { margin-top: auto; }
 .icon-button {
   width: 26px; height: 26px; border-radius: 7px;
   display: grid; place-items: center; color: var(--n-600);
