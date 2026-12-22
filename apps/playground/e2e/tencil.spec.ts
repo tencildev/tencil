@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { cleanSlate } from './clean-slate';
 import { ports } from './ports';
 
 /**
@@ -24,6 +25,17 @@ async function pinElement(page: Page, target: string, prompt: string) {
     await composer.fill(prompt);
     await composer.press('Enter');
 }
+
+/** The playground with one pin whose agent is done, its thread closed. */
+async function openWithPin(page: Page, prompt = 'Make this button green') {
+    await openPlayground(page);
+    await pinElement(page, 'Choose Pro', prompt);
+    await expect(overlay(page).locator('.pin.pin-done')).toHaveCount(1, { timeout: 10_000 });
+    await overlay(page).locator('.thread').getByTitle('Close (Esc)').click();
+    await expect(overlay(page).locator('.thread')).toHaveCount(0);
+}
+
+test.beforeEach(cleanSlate);
 
 test('connects to the agent through the bridge', async ({ page }) => {
     await openPlayground(page);
@@ -85,9 +97,8 @@ test('shows the screenshot the agent takes and opens it full size', async ({ pag
     await expect(overlay(page).locator('.status-dot.status-ok')).toBeVisible({ timeout: 15_000 });
     await overlay(page).locator('.pin .pin-body').last().click();
     await expect(overlay(page).locator('.thread .message-image img')).toBeVisible();
-    // Later tests count the pins on the page.
     await overlay(page).getByRole('button', { name: 'Delete' }).click();
-    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+    await expect(overlay(page).locator('.pin')).toHaveCount(0);
 });
 
 test('sends pasted images along with a comment and a reply', async ({ page }) => {
@@ -159,9 +170,10 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
         expect.objectContaining(image),
     ]);
 
-    // The other tests count pins from a clean slate.
+    // The panel gets shorter once the agent is done, which moves its buttons.
+    await expect(thread.getByText('Working…')).toHaveCount(0);
     await thread.getByRole('button', { name: 'Delete' }).click();
-    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+    await expect(overlay(page).locator('.pin')).toHaveCount(0);
 });
 
 test('keeps the buttons of a thread under the pointer when it gets shorter', async ({ page }) => {
@@ -194,7 +206,7 @@ test('keeps the buttons of a thread under the pointer when it gets shorter', asy
 });
 
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     // The pin itself is a 0×0 anchor; its body is what you see and click.
     await overlay(page).locator('.pin .pin-body').first().click();
     const reply = overlay(page).locator('.thread textarea');
@@ -209,13 +221,13 @@ test('continues the conversation and keeps pins across reloads', async ({ page }
 });
 
 test('opens a thread at its latest message', async ({ page }) => {
+    await openWithPin(page, ['Make this button', 'green', 'and', 'a', 'bit', 'bigger'].join('\n'));
     // A short window so the conversation overflows the thread panel.
     await page.setViewportSize({ width: 1280, height: 360 });
-    await openPlayground(page);
     await page.getByRole('button', { name: 'Choose Pro' }).scrollIntoViewIfNeeded();
     await overlay(page).locator('.pin .pin-body').first().click();
     const messages = overlay(page).locator('.thread .messages');
-    await expect(messages.locator('.message-assistant')).toHaveCount(2);
+    await expect(messages.locator('.message-assistant')).toHaveCount(1);
     await expect
         .poll(() =>
             messages.evaluate(element => ({
@@ -227,7 +239,7 @@ test('opens a thread at its latest message', async ({ page }) => {
 });
 
 test('drags a pin onto another element and keeps it there', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     const pin = overlay(page).locator('.pin .pin-body').first();
     const from = (await pin.boundingBox())!;
     const heading = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
@@ -251,7 +263,7 @@ test('drags a pin onto another element and keeps it there', async ({ page }) => 
 });
 
 test('keeps a pin dragged past the window edge at that edge', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     const pin = overlay(page).locator('.pin .pin-body').first();
     const from = (await pin.boundingBox())!;
     const grab = { x: from.x + 6, y: from.y + from.height / 2 };
@@ -311,16 +323,16 @@ test('drags the composer out of the way until it closes', async ({ page }) => {
 });
 
 test('drags the thread panel by its header and puts it back on reopen', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     await overlay(page).locator('.pin .pin-body').first().click();
     const thread = overlay(page).locator('.thread');
     const header = thread.locator('.thread-header');
     const from = await settledBox(thread, 380);
 
     const number = (await header.locator('.thread-number').boundingBox())!;
-    await dragBy(page, number.x + 4, number.y + number.height / 2, 300, -150);
+    await dragBy(page, number.x + 4, number.y + number.height / 2, -300, -150);
     const moved = (await thread.boundingBox())!;
-    expect(Math.abs(moved.x - (from.x + 300))).toBeLessThan(2);
+    expect(Math.abs(moved.x - (from.x - 300))).toBeLessThan(2);
     expect(Math.abs(moved.y - (from.y - 150))).toBeLessThan(2);
 
     // Buttons in the header still click instead of dragging.
@@ -331,7 +343,7 @@ test('drags the thread panel by its header and puts it back on reopen', async ({
 });
 
 test("lists the agent's threads and opens one in the dock", async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     await overlay(page).locator('.tool[title="Pins"]').click();
     await overlay(page).getByRole('button', { name: 'T3 Code', exact: true }).click();
     const row = overlay(page).locator('.provider-item').first();
@@ -495,7 +507,7 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
     };
 
     // Added once the overlay is there: the page never hears the key.
-    await openPlayground(page);
+    await openWithPin(page);
     await page.evaluate(shortcut, 'document' as const);
     await typeReply();
     expect(await taken()).toEqual({ count: 0 });
@@ -516,7 +528,7 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
 
 test('keeps the shortcuts on after a click on a button in a thread', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-write']);
-    await openPlayground(page);
+    await openWithPin(page);
     const pin = overlay(page).locator('.pin .pin-body').first();
     const thread = overlay(page).locator('.thread');
     const commenting = overlay(page).locator('.tool-active', { hasText: 'Comment' });
@@ -627,7 +639,7 @@ test('comments on the selected text without picking', async ({ page }) => {
 });
 
 test('closes the thread once it is resolved', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     await overlay(page).locator('.pin .pin-body').first().click();
     const thread = overlay(page).locator('.thread');
     await expect(thread).toBeVisible();
@@ -670,7 +682,7 @@ test('picks the agent and model new threads run on', async ({ page }) => {
     await page.getByRole('heading', { level: 1 }).click();
     const composer = overlay(page).locator('.composer');
     const toggle = composer.locator('.model-toggle');
-    // Nothing set in T3 Code: its first ready agent's default model.
+    // The default set in T3 Code.
     await expect(toggle).toHaveText('GPT Test');
     await toggle.click();
     await composer.getByRole('option', { name: 'Claude Test Mini' }).click();
@@ -1356,10 +1368,8 @@ test('hides the whole dock from settings and brings it back with Alt+T', async (
     await openPlayground(page);
     await pinElement(page, 'Choose Pro', 'Round the corners');
     const toolbar = overlay(page).locator('.toolbar');
-    // Earlier tests leave pins in the shared store: count from here.
     const pins = overlay(page).locator('.pin');
-    await expect(overlay(page).locator('.pin[title$="Round the corners"]')).toHaveCount(1);
-    const count = await pins.count();
+    await expect(pins).toHaveCount(1);
 
     await overlay(page).locator('.tool[title="Settings"]').click();
     await overlay(page).getByRole('button', { name: 'Dock' }).click();
@@ -1382,7 +1392,7 @@ test('hides the whole dock from settings and brings it back with Alt+T', async (
 
     await page.keyboard.press('Alt+t');
     await expect(toolbar).toBeVisible({ timeout: 15_000 });
-    await expect(pins).toHaveCount(count);
+    await expect(pins).toHaveCount(1);
     await page.keyboard.press('Alt+t');
     await expect(toolbar).toHaveCount(0);
     await overlay(page).getByRole('status').getByRole('button', { name: 'Undo' }).click();
