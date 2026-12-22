@@ -1115,6 +1115,67 @@ test('lets Auto balance start a pin here, and the next one elsewhere while that 
     await expect(machine).toHaveText('Studio');
 });
 
+test('leaves what you do while a comment saves alone', async ({ page }) => {
+    await openPlayground(page);
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    const batchToggle = composer.getByRole('button', { name: 'Batch' });
+    const comment = overlay(page).locator('.tool[title="Comment (C)"]');
+    const queued = overlay(page).locator('.pin.pin-queued');
+    // A comment waits for its element's source file; a slow page is one that holds it.
+    let release = () => {};
+    const slowSource = async (file: string) => {
+        const held = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        await page.route(`**/${file}`, async route => {
+            await held;
+            await route.continue();
+        });
+    };
+
+    await slowSource('hero.tsx');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await batchToggle.click();
+    await input.fill('Make the heading bigger');
+    await input.press('Enter');
+    // Done commenting: the next element isn't up for picking once this one is queued.
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+    await expect(queued).toHaveCount(0);
+    release();
+    await expect(queued).toHaveCount(1);
+    await expect(comment).not.toHaveClass(/tool-active/);
+
+    // On to another element already: what is typed there stays.
+    await slowSource('pricing-card.tsx');
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await input.fill('Rename to Business');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Book a demo' }).click();
+    await input.fill('Make this one blue');
+    await expect(queued).toHaveCount(1);
+    release();
+    await expect(queued).toHaveCount(2);
+    await expect(input).toHaveValue('Make this one blue');
+
+    // One comment at a time and an empty queue again, for the tests after this one.
+    await batchToggle.click();
+    await page.keyboard.press('Escape');
+    for (const left of [1, 0]) {
+        await queued.first().locator('.pin-body').click();
+        await overlay(page)
+            .locator('.thread')
+            .getByTitle(/^Delete pin/)
+            .click();
+        await expect(queued).toHaveCount(left);
+    }
+});
+
 test('queues several comments and sends them as one thread', async ({ page }) => {
     await openPlayground(page);
     const composer = overlay(page).locator('.composer');

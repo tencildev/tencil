@@ -272,6 +272,9 @@ export function Composer() {
                 updatedAt: now,
             };
             upsertLocal(optimistic, runSide);
+            // Closed while it was being sent (Escape), or on to another element already:
+            // the comment is on its way, and what the user did since stays as it is.
+            if (draft.value?.anchor !== pending.anchor) return;
             draft.value = null;
             // Queued: straight on to the next element.
             if (batching) startPicking();
