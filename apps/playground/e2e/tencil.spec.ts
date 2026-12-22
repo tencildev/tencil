@@ -929,6 +929,48 @@ test('closes the workspace menu where no press is heard, and before the next com
     await expect(menu).toHaveCount(0);
 });
 
+test('tries a pin that could not start again, on the machine picked now', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    await machine.click();
+    await composer.getByRole('option', { name: 'Mac mini' }).click();
+    await expect(machine).toHaveText('Mac mini');
+    await composer.locator('textarea').fill('Make the heading blue');
+    await composer.locator('textarea').press('Enter');
+
+    // The project isn't there: trying again says so again.
+    const thread = overlay(page).locator('.thread');
+    const reason = thread.locator('.status-error');
+    const tryAgain = thread.getByRole('button', { name: 'Try again' });
+    await expect(reason).toContainText('Mac mini has no T3 Code project');
+    await tryAgain.click();
+    await expect(reason).toContainText('Mac mini has no T3 Code project');
+
+    // Back to this machine, for this pin and the tests after this one.
+    await thread.getByTitle('Close (Esc)').click();
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+
+    await overlay(page).locator('.pin .pin-body').last().click();
+    await expect(thread.locator('.message-user')).toHaveText('Make the heading blue');
+    await tryAgain.click();
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 15_000,
+    });
+    await expect(tryAgain).toHaveCount(0);
+    await expect(thread.locator('.message-user')).toHaveCount(1);
+    await expect(thread.locator('.machine-tag')).toHaveCount(0);
+    await thread.getByTitle(/^Delete pin/).click();
+});
+
 test('clones the project onto a machine that lacks it, then starts there', async ({ page }) => {
     await openPlayground(page);
     await page.keyboard.press('c');
@@ -1735,9 +1777,13 @@ test('comments inside an open select without closing it', async ({ page }) => {
 
 /**
  * Opens a made-up pin with one comment of the viewer's own, and collects what is sent to it.
- * `fields` replace the pin's own.
+ * `fields` replace the pin's own, `ready` what the daemon says about itself.
  */
-async function openOwnComment(page: Page, fields: Record<string, unknown> = {}) {
+async function openOwnComment(
+    page: Page,
+    fields: Record<string, unknown> = {},
+    ready: Record<string, unknown> = {},
+) {
     // Comments are Tencil Cloud's: turn them on in the daemon's `ready`, with a comment of the viewer's.
     const viewer = { id: '1', name: 'Ada', login: 'ada', access: 'write' };
     const now = new Date().toISOString();
@@ -1772,6 +1818,7 @@ async function openOwnComment(page: Page, fields: Record<string, unknown> = {}) 
                         ...fields,
                     },
                 ];
+                Object.assign(message, ready);
             }
             ws.send(JSON.stringify(message));
         });
@@ -1838,6 +1885,50 @@ test('says why the agent did not start, with a link to what helps', async ({ pag
     // A turn that failed gets no check.
     await expect(thread.locator('.activity-summary')).toBeVisible();
     await expect(thread.locator('.activity-check')).toHaveCount(0);
+});
+
+/** A pin that was handed to the agent, which never started. */
+const neverStarted = () => ({
+    status: 'error',
+    statusDetail: 'Out of credits. Get more at https://example.com/billing, then try again.',
+    pageUrl: 'http://localhost/',
+    context: {
+        tagName: 'h1',
+        selector: 'h1',
+        html: '<h1>Pricing</h1>',
+        components: [],
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        viewport: { width: 1280, height: 720, dpr: 1 },
+    },
+    messages: [
+        {
+            id: 'local:1',
+            role: 'user',
+            text: '@tencil Stretch the period',
+            streaming: false,
+            createdAt: new Date().toISOString(),
+            author: { id: '1', name: 'Ada', login: 'ada' },
+        },
+    ],
+});
+
+test('tries a pin with comments again, for who can write', async ({ page }) => {
+    const sent = await openOwnComment(page, neverStarted());
+    await overlay(page).getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(() => sent).toEqual([{ type: 'thread.retry', threadId: 'hand-off-pin' }]);
+});
+
+test('offers no second try to a reader, or where the bridge knows none', async ({ page }) => {
+    await openOwnComment(page, neverStarted(), { viewer: { name: 'Ada', access: 'read' } });
+    const reason = overlay(page).locator('.thread .status-long');
+    const tryAgain = overlay(page).getByRole('button', { name: 'Try again' });
+    await expect(reason).toBeVisible();
+    await expect(tryAgain).toHaveCount(0);
+
+    await page.unrouteAll();
+    await openOwnComment(page, neverStarted(), { retry: undefined });
+    await expect(reason).toBeVisible();
+    await expect(tryAgain).toHaveCount(0);
 });
 
 test('closes the menu of your own comment on a press elsewhere in the overlay', async ({

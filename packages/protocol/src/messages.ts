@@ -172,6 +172,12 @@ export const ClientMessage = z.discriminatedUnion('type', [
         /** For a queued comment: the batch to send once the project is there. */
         drafts: QueuedDrafts.optional(),
     }),
+    /**
+     * Start a pin whose agent never started again (`error`, no `provider.threadId`): the same
+     * comment, element and images, with the provider, model and machine picked now. Only
+     * where `ready.retry` is set.
+     */
+    z.object({ type: z.literal('thread.retry'), threadId: z.string() }),
     /** Track an existing provider thread without pinning it to an element. */
     z.object({
         type: z.literal('thread.open'),
@@ -384,6 +390,8 @@ export type ServerMessage =
           comments?: boolean;
           /** Who can be mentioned, when `comments` is on. */
           members?: Member[];
+          /** Takes `thread.retry`. Older bridges leave it out: the overlay then doesn't offer it. */
+          retry?: boolean;
           /** Local daemon only: the latest version and any update in progress. */
           update?: UpdateStatus;
       }

@@ -81,6 +81,8 @@ export const siteLink = signal<{ origin: string; repo: string; branch: string } 
  * `null` while asked for, `false` when the bridge doesn't have it.
  */
 export const images = signal<ReadonlyMap<string, string | null | false>>(new Map());
+/** The bridge can start a pin whose agent never started again (`ready.retry`). */
+const retries = signal(false);
 export const lastError = signal<{ message: string; threadId?: string; at: number } | null>(null);
 
 /** Where a comment runs: the daemon on this machine, or Tencil Cloud next to it. */
@@ -101,6 +103,8 @@ export interface CloudSide {
     comments: boolean;
     /** Who can be mentioned on its pins. */
     members: Member[];
+    /** It can start a pin again, and the extension's relay passes that on. */
+    retry: boolean;
 }
 
 /**
@@ -156,6 +160,23 @@ export function commentScope(side: RunSide): CommentScope {
         return { on: cloud.comments, members: cloud.members, viewer: cloud.viewer };
     }
     return { on: commentsOn.value, members: members.value, viewer: viewer.value };
+}
+
+/**
+ * Whether "Try again" can start this pin: its agent never started, its side can start it
+ * again, and the viewer may put the agent to work. A resolved pin is reopened first.
+ */
+export function canRetry(thread: Thread): boolean {
+    const cloud = isCloudThread(thread.id);
+    if (!(cloud ? cloudSide.value?.retry : retries.value)) return false;
+    if (thread.status !== 'error' || thread.provider.threadId || thread.resolved) return false;
+    if (commentScope(cloud ? 'cloud' : 'local').viewer?.access === 'read') return false;
+    const ask = thread.messages.findLast(message => message.role === 'user');
+    if (!ask || !thread.context || !thread.pageUrl) return false;
+    // Cut short while its batch was sent: every pin of it has the words of them all.
+    return ![...threads.value.values()].some(
+        other => other.id !== thread.id && other.messages.some(message => message.id === ask.id),
+    );
 }
 
 /** What the connection uses of a socket: the browser's, or the one the relay holds. */
@@ -461,6 +482,7 @@ function handle(message: ServerMessage): void {
                 viewer.value = message.viewer ?? null;
                 commentsOn.value = message.comments ?? false;
                 members.value = message.members ?? [];
+                retries.value = message.retry ?? false;
                 projectChoices.value = null;
                 // Sent again right after, when this page is a linked site.
                 siteLink.value = null;
@@ -613,6 +635,7 @@ function offerCloud(): void {
             viewer: null,
             comments: false,
             members: [],
+            retry: false,
         };
         runOn.value = known && storedRunOn() !== 'local' ? 'cloud' : 'local';
     });
@@ -735,6 +758,8 @@ function handleCloud(message: ServerMessage): void {
                     viewer: message.viewer ?? null,
                     comments: message.comments ?? false,
                     members: message.members ?? [],
+                    // An extension from before this drops the message without a word.
+                    retry: message.retry === true && window.__TENCIL_CLOUD__?.retry === true,
                 });
                 replaceThreads('cloud', message.threads);
             });

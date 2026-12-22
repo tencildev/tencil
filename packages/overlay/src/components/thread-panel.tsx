@@ -17,6 +17,7 @@ import {
 } from '../lib/comments.ts';
 import {
     bridgeState,
+    canRetry,
     cloudBlocked,
     cloudSide,
     commentScope,
@@ -188,7 +189,7 @@ function Conversation({ thread }: { thread: Thread }) {
                     onClose={() => setCommentMenu(null)}
                 />
             )}
-            <RunStatus thread={thread} />
+            <RunStatus thread={thread} blocked={blocked} />
             {handOff && (
                 <HandOffSuggestion
                     key={handOff.id}
@@ -745,10 +746,10 @@ function AgentImage({ image, threadId }: { image: MessageImage; threadId: string
 }
 
 /** Starting, working and waiting show as the turn's activity; this is what's left. */
-function RunStatus({ thread }: { thread: Thread }) {
+function RunStatus({ thread, blocked }: { thread: Thread; blocked: string | null }) {
     return (
         <>
-            <StatusLine thread={thread} />
+            <StatusLine thread={thread} blocked={blocked} />
             {thread.delivery && thread.status !== 'working' && (
                 <DeliveryLine delivery={thread.delivery} />
             )}
@@ -756,7 +757,7 @@ function RunStatus({ thread }: { thread: Thread }) {
     );
 }
 
-function StatusLine({ thread }: { thread: Thread }) {
+function StatusLine({ thread, blocked }: { thread: Thread; blocked: string | null }) {
     if (thread.status === 'error') {
         return (
             <>
@@ -765,6 +766,17 @@ function StatusLine({ thread }: { thread: Thread }) {
                     <span>
                         <LinkedText text={thread.statusDetail ?? 'Something went wrong'} />
                     </span>
+                    {canRetry(thread) && (
+                        <button
+                            type="button"
+                            class="stop"
+                            title={blocked ?? 'Start it with the model and machine picked now'}
+                            disabled={blocked !== null}
+                            onClick={() => send({ type: 'thread.retry', threadId: thread.id })}
+                        >
+                            Try again
+                        </button>
+                    )}
                 </div>
                 {thread.missingProject && !isCloudThread(thread.id) && (
                     <CloneProject

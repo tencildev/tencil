@@ -238,6 +238,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
                     version: VERSION,
                     update: () => updater?.status() ?? { state: 'idle' },
                     globalContext,
+                    retry: true,
                     log: message => log(`[${basename(key)}] ${message}`),
                 });
                 log(`Serving ${key} with ${providers.default().label}`);

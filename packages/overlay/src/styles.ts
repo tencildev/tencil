@@ -730,6 +730,9 @@ kbd {
 /* Why a run didn't start can be a few sentences (no credits, with where to get them): the line grows with it. */
 .status-long { height: auto; min-height: 1.25rem; align-items: flex-start; color: var(--n-950); }
 .status-long > svg { flex: none; margin-top: 3px; color: var(--error); }
+.status-long .stop { flex: none; margin-top: -2px; }
+.status-long .stop:disabled { opacity: 0.5; cursor: default; }
+.status-long .stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .status-long > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .status-line a { margin-left: auto; color: var(--n-950); font-weight: 500; }
 .status-line .text-link { margin-left: 0; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }

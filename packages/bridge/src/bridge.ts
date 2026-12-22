@@ -69,6 +69,11 @@ export interface BridgeOptions {
      * unless it mentions `@tencil`, which hands the pin to the agent. Off by default.
      */
     comments?: boolean;
+    /**
+     * A pin whose agent never started can be started again (`thread.retry`). Off by default:
+     * a host that checks messages by their type has to know this one starts the agent.
+     */
+    retry?: boolean;
     log?: (message: string) => void;
 }
 
@@ -162,6 +167,7 @@ export class Bridge {
                         ...(client.viewer && { viewer: client.viewer }),
                         ...(this.#options.comments && { comments: true }),
                         ...(client.members && { members: client.members }),
+                        ...(this.#options.retry && { retry: true }),
                         ...(this.#options.update && { update: this.#options.update() }),
                     });
                     return;
@@ -206,6 +212,9 @@ export class Bridge {
                             threadId: message.threadId,
                         }),
                     );
+                    return;
+                case 'thread.retry':
+                    await this.#retry(client, message.threadId);
                     return;
                 case 'thread.open':
                     this.#open(message);
@@ -453,10 +462,9 @@ export class Bridge {
         } catch (error) {
             const failure = startFailure(error);
             const images = [...attachments, ...added()];
-            // It can start after all, with its images: once the project is cloned there,
-            // or, where pins have comments, when someone asks again.
-            if (failure.missingProject) this.#keepImages(threadId, images);
-            else this.#keepImages(threadId, this.#options.comments ? latestImages(images) : []);
+            // It can start after all, with its images: once the project is cloned there, or
+            // when someone tries again.
+            this.#keepImages(threadId, failure.missingProject ? images : latestImages(images));
             this.#update(threadId, current => ({ ...current, status: 'error', ...failure }));
         }
     }
@@ -535,17 +543,50 @@ export class Bridge {
         // Deleted while it was cloning: nothing to start either.
         const current = this.#options.store.get(thread.id);
         if (!current || current.resolved) return;
-        const { context, pageUrl, messages } = current;
+        await this.#start(thread.id, provider, { ...this.#asked(current), machine: machine.id });
+    }
+
+    /**
+     * Start a pin whose agent never started again, with what's picked for new threads now.
+     * Asked twice, the second one finds the agent on it already.
+     */
+    async #retry(client: BridgeClient, threadId: string): Promise<void> {
+        if (!this.#options.retry) throw new Error("Pins can't be tried again here");
+        const thread = this.#require(threadId);
+        // Whatever the host does with comments: not every host knows this message starts the agent.
+        if (client.viewer?.access === 'read') throw new Error(READ_ONLY_HANDOFF);
+        if (thread.status !== 'error' || thread.provider.threadId) return;
+        const asked = this.#asked(thread);
+        const provider = this.#provider();
+        // Nothing is awaited before this, so no other message gets in between.
+        this.#update(threadId, current => ({
+            ...current,
+            status: 'starting',
+            statusDetail: undefined,
+            missingProject: undefined,
+            steps: undefined,
+            resolved: false,
+            provider: { id: provider.id },
+        }));
+        await this.#start(threadId, provider, asked);
+    }
+
+    /** What a pin that never started asks of the agent: its comment, element and images. */
+    #asked({ id, context, pageUrl, messages }: Thread) {
         const ask = messages.findLast(m => m.role === 'user');
         if (!ask || !context || !pageUrl) throw new Error('This pin has no element to work on');
-        await this.#start(thread.id, provider, {
+        // Cut short while its batch was sent: it holds the words of the whole batch.
+        const shared = this.#options.store
+            .list()
+            .some(other => other.id !== id && other.messages.some(m => m.id === ask.id));
+        if (shared) throw new Error('This comment was sent together with others: write it again');
+        return {
             prompt: ask.text,
             pageUrl,
             context,
-            attachments: this.#draftAttachments.get(thread.id) ?? [],
+            attachments: this.#draftAttachments.get(id) ?? [],
             discussion: teamComments(messages.filter(m => m !== ask)),
-            machine: machine.id,
-        });
+        };
     }
 
     /** Comments on: a pin nobody handed to the agent yet, with its first comment. */

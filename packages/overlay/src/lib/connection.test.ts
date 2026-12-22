@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handOffBlocked, pinBlocked, relaySetup, viewer } from './cloud-auth.ts';
 import {
     bridgeState,
+    canRetry,
     cloudBlocked,
     cloudSide,
     commentScope,
@@ -667,7 +668,7 @@ describe('connection through the extension relay', () => {
  * place to run a comment. The relay's side is played by the test, the daemon's by `DaemonSocket`.
  */
 class BothPage extends RelayPage {
-    __TENCIL_CLOUD__: { version: number; known?: boolean; taken?: boolean };
+    __TENCIL_CLOUD__: { version: number; known?: boolean; taken?: boolean; retry?: boolean };
 
     constructor(known = false) {
         super();
@@ -696,6 +697,19 @@ function pin(id: string) {
         createdAt: now,
         updatedAt: now,
     };
+}
+
+/** A pin whose agent never started, with all it takes to start it again. */
+function failed(id: string, fields = {}) {
+    return {
+        ...pin(id),
+        status: 'error',
+        pageUrl: 'https://acme.dev/pricing',
+        context: { tagName: 'h1' },
+        messages: [{ id: `ask-${id}`, role: 'user', text: 'Make it red' }],
+        provider: { id: 'claude-code' },
+        ...fields,
+    } as never;
 }
 
 describe('Tencil Cloud next to the daemon', () => {
@@ -1069,6 +1083,50 @@ describe('Tencil Cloud next to the daemon', () => {
         expect(site.sent()).toEqual([]);
     });
 
+    it('offers to try a pin again only when its agent never started', () => {
+        const daemon = both();
+        daemon.server({ ...daemonReady, retry: true, threads: [] });
+
+        expect(canRetry(failed('local-1'))).toBe(true);
+        for (const fields of [
+            { status: 'starting' },
+            { provider: { id: 'claude-code', threadId: 'started' } },
+            { resolved: true },
+            { context: undefined },
+            { messages: [] },
+        ]) {
+            expect(canRetry(failed('local-1', fields))).toBe(false);
+        }
+
+        // One pin of a batch that was cut short has the words of all of them.
+        upsertLocal(failed('local-2', { messages: [{ id: 'ask-local-1', role: 'user' }] }));
+        expect(canRetry(failed('local-1'))).toBe(false);
+    });
+
+    it('offers it only on a side that can, for who can write', () => {
+        const daemon = both();
+        // Both are from before trying again.
+        expect(canRetry(failed('local-1'))).toBe(false);
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+
+        daemon.server({ ...daemonReady, retry: true, threads: [] });
+        expect(canRetry(failed('local-1'))).toBe(true);
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+
+        // Tencil Cloud can, but the extension's relay would drop the message.
+        site.server({ ...ready, retry: true, threads: [pin('cloud-1')] });
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+
+        site.__TENCIL_CLOUD__.retry = true;
+        site.server({ ...ready, retry: true, threads: [pin('cloud-1')] });
+        expect(canRetry(failed('cloud-1'))).toBe(true);
+
+        const reader = { ...ready.viewer, access: 'read' };
+        site.server({ ...ready, viewer: reader, comments: true, retry: true, threads: [] });
+        upsertLocal(failed('cloud-1'), 'cloud');
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+    });
+
     it('asks for an image on the side its pin is on', () => {
         const daemon = both();
         const OTHER = 'b'.repeat(32);
@@ -1147,6 +1205,7 @@ describe('Tencil Cloud next to the daemon', () => {
             viewer: ready.viewer,
             comments: false,
             members: [],
+            retry: false,
         });
 
         site.server({

@@ -39,6 +39,7 @@ function setup(comments = true) {
         project: { name: 'x', root: '/x' },
         version: '0',
         comments,
+        retry: true,
     });
     const received: ServerMessage[] = [];
     const client = (viewer?: Viewer): BridgeClient => {
@@ -305,6 +306,35 @@ describe('comments', () => {
         expect(provider.created[0]?.text).toContain('make it red');
         expect(provider.created[0]?.text).toContain('<h1>Hi</h1>');
         expect(provider.created[0]?.attachments).toEqual([screenshot]);
+    });
+
+    it('tries a pin again with its comment and what the team said, for who can write', async () => {
+        const { bridge, client, provider, store, received } = setup();
+        await pin(bridge, client(ada), 'Too small', { attachments: [screenshot] });
+        provider.failCreate = true;
+        const reply = (text: string) =>
+            bridge.handle(client(ada), { type: 'thread.reply', threadId: 'pin1', text });
+        await reply('@tencil make it bigger');
+        await reply('And rounder');
+        provider.failCreate = false;
+        const messages = store.get('pin1')!.messages;
+
+        const retry = { type: 'thread.retry', threadId: 'pin1' };
+        await bridge.handle(client({ ...bob, access: 'read' }), retry);
+        expect(received.at(-1)).toMatchObject({
+            type: 'error',
+            message: expect.stringContaining('write access'),
+        });
+        expect(provider.created).toHaveLength(0);
+
+        await bridge.handle(client(bob), retry);
+        expect(provider.created).toHaveLength(1);
+        const { text, attachments } = provider.created[0]!;
+        expect(text).toMatch(/^@tencil make it bigger\n/);
+        expect(text).toContain('Ada: Too small');
+        expect(text).toContain('Ada: And rounder');
+        expect(attachments).toEqual([screenshot]);
+        expect(store.get('pin1')).toMatchObject({ status: 'working', messages });
     });
 
     it('keeps the screenshot of the element over pasted images when a start fails', async () => {

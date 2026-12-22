@@ -444,6 +444,7 @@ describe('what a page may send', () => {
         'drafts.send',
         'thread.open',
         'thread.reply',
+        'thread.retry',
         'thread.interrupt',
         'thread.resolve',
         'thread.delete',
