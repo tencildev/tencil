@@ -349,13 +349,8 @@ export class CodexProvider implements Provider {
         const before = session.tracker.status();
         // Codex keeps this id with the message, so a replay matches it.
         const clientUserMessageId = randomUUID();
-        this.#emit(session, {
-            id: clientUserMessageId,
-            role: 'user',
-            text,
-            streaming: false,
-            createdAt: new Date().toISOString(),
-        });
+        // From before the turn, whose messages may come in ahead of the answer to the request.
+        const createdAt = new Date().toISOString();
         session.tracker.setStatus({ status: 'working' });
         session.sink?.status('working');
         try {
@@ -372,6 +367,14 @@ export class CodexProvider implements Provider {
                 ],
             });
             session.tracker.noteTurn(turn.id);
+            // Only now: one that Codex refuses is no part of the conversation.
+            this.#emit(session, {
+                id: clientUserMessageId,
+                role: 'user',
+                text,
+                streaming: false,
+                createdAt,
+            });
         } catch (error) {
             // The turn it would have joined goes on without it.
             const status: RunStatus =

@@ -86,7 +86,7 @@ describe('a reply the agent does not take', () => {
         expect(said()).toEqual([
             ['user', 'Make it red'],
             ['user', 'Bigger'],
-            ['system', NOT_SENT],
+            ['system', `${NOT_SENT}: Agent offline`],
         ]);
     });
 
@@ -129,6 +129,69 @@ describe('a reply the agent does not take', () => {
             ['user', 'Make it red'],
             ['user', 'Bigger'],
         ]);
+    });
+
+    it('keeps the first try in its place when the same words are sent after it went along', async () => {
+        const { provider, reply, thread, confirm } = await setup();
+        const bigger = () => thread().messages.flatMap(m => (m.text === 'Bigger' ? [m.id] : []));
+        provider.failSend = true;
+        await reply('Bigger');
+        const [first] = bigger();
+        provider.failSend = false;
+        await reply('Try again');
+        confirm();
+        await reply('Bigger');
+        confirm();
+        expect(bigger()).toEqual([first, 'copy-2']);
+    });
+
+    it('is not taken for an earlier message in the same words', async () => {
+        const { provider, reply, said, sink, confirm } = await setup();
+        await reply('Try again');
+        confirm();
+        provider.failSend = true;
+        await reply('Try again');
+        // The agent sends the conversation anew, as after a reconnect.
+        sink().message({
+            id: 'copy-1',
+            role: 'user',
+            text: 'Try again',
+            streaming: false,
+            createdAt: new Date().toISOString(),
+        });
+        expect(said().filter(([, text]) => text === 'Try again')).toHaveLength(2);
+        expect(said()).toContainEqual(['system', `${NOT_SENT}: Agent offline`]);
+    });
+
+    it('leaves out an earlier image the agent can not take', async () => {
+        const { provider, reply, thread, said } = await setup();
+        const { sendMessage } = provider;
+        provider.sendMessage = async input => {
+            if (input.attachments.some(a => a.name === 'huge.png')) throw new Error('Too large');
+            await sendMessage.call(provider, input);
+        };
+        await reply('Like this', { attachments: [image('huge.png')] });
+        expect(thread()).toMatchObject({ status: 'error', statusDetail: 'Too large' });
+
+        await reply('Try again', { attachments: [image('small.png')] });
+        const sent = provider.sent.at(-1)!;
+        expect(sent.text).toContain('The user: Like this');
+        expect(sent.attachments.map(a => a.name)).toEqual(['small.png']);
+        expect(thread().status).toBe('working');
+        expect(said().filter(([role]) => role === 'system')).toEqual([
+            ['system', 'Sent without the earlier images: Too large'],
+        ]);
+
+        await reply('Thanks');
+        expect(provider.sent.at(-1)).toMatchObject({ text: 'Thanks', attachments: [] });
+    });
+
+    it('keeps what the last turn did', async () => {
+        const { provider, reply, thread, sink } = await setup();
+        sink().step?.({ id: 's1', label: 'Read', status: 'done', startedAt: at, endedAt: at });
+        provider.failSend = true;
+        await reply('Bigger');
+        expect(thread().steps?.map(s => s.id)).toEqual(['s1']);
     });
 
     it('leaves a running turn as it is, with the reason under the reply', async () => {
@@ -278,7 +341,7 @@ describe('a reply the agent does not take', () => {
         await reply('Bigger');
         expect(said().slice(-2)).toEqual([
             ['user', 'Bigger'],
-            ['system', NOT_SENT],
+            ['system', `${NOT_SENT}: Refused`],
         ]);
         expect(isUnsent(thread().messages, 1)).toBe(true);
     });
@@ -405,7 +468,7 @@ describe('a comment for an existing thread the agent does not take', () => {
         expect(thread('p2')).toMatchObject({ status: 'error', statusDetail: 'Agent offline' });
         expect(said('p2').slice(-2)).toEqual([
             ['user', 'Make it big'],
-            ['system', NOT_SENT],
+            ['system', `${NOT_SENT}: Agent offline`],
         ]);
 
         provider.failSend = false;
@@ -416,6 +479,30 @@ describe('a comment for an existing thread the agent does not take', () => {
         expect(sent.text).toContain('- Selector: `h1`');
         expect(sent.text).toContain('- A screenshot of the element is attached.');
         expect(sent.attachments).toHaveLength(1);
+    });
+
+    it('still does after a restart', async () => {
+        const { provider, pin, thread } = await setup();
+        provider.failSend = true;
+        await pin('p2', 'Make it big', { providerThreadId: 'fake-1' });
+
+        const later = new FakeAgentProvider();
+        const store = new MemoryThreadStore();
+        store.upsert(thread('p2'));
+        const bridge = new Bridge({
+            providers: ProjectProviders.of(later),
+            store,
+            project: { name: 'x', root: '/x' },
+            version: '0',
+        });
+        const reply = (text: string) =>
+            bridge.handle({ send: () => {} }, { type: 'thread.reply', threadId: 'p2', text });
+        await reply('Try again');
+        expect(later.sent[0]!.text).toContain('- Selector: `h1`');
+
+        // Once: the thread knows it now.
+        await reply('Thanks');
+        expect(later.sent[1]!.text).toBe('Thanks');
     });
 
     it('leaves a running turn as it is', async () => {

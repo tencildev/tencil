@@ -46,7 +46,7 @@ import {
     queuedThreads,
     viewedImage,
 } from '../lib/state.ts';
-import { lastAsk } from '../lib/steps.ts';
+import { lastAsk, systemText } from '../lib/steps.ts';
 import { useHeight } from '../lib/use-height.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
@@ -566,7 +566,7 @@ function Messages({
                         </Fragment>
                     ) : message.role === 'system' ? (
                         <div key={message.id} class="message message-system">
-                            <LinkedText text={message.text} />
+                            <LinkedText text={systemText(thread, message)} />
                         </div>
                     ) : (
                         <AssistantMessage key={message.id} message={message} threadId={thread.id} />

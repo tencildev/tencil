@@ -1,6 +1,6 @@
 import { type Thread, type ThreadStep, UNSENT_NOTE } from '@tencildev/protocol';
 import { describe, expect, it } from 'vitest';
-import { clock, duration, elapsed, lastAsk, summary, turnStart } from './steps.ts';
+import { clock, duration, elapsed, lastAsk, summary, systemText, turnStart } from './steps.ts';
 
 const step = (fields: Partial<ThreadStep>): ThreadStep => ({
     id: 's',
@@ -100,10 +100,28 @@ describe('turnStart', () => {
         });
         expect(lastAsk(pin.messages)).toBe(0);
         expect(turnStart(pin, [])).toBe(Date.parse(at('09:00')));
+        expect(turnStart(pin, [clone])).toBe(Date.parse(at('10:30')));
     });
 
     it('counts from the clone in the turn that waited for it, not in later ones', () => {
         expect(turnStart(thread(at('09:00')), [clone])).toBe(Date.parse(at('10:30')));
         expect(turnStart(thread(at('09:00'), at('12:30')), [clone])).toBe(Date.parse(at('12:30')));
+    });
+});
+
+describe('systemText', () => {
+    const note = { id: `${UNSENT_NOTE}1`, text: 'Not sent: Agent offline' };
+
+    it('gives the reason a message was not sent, unless the pin shows it already', () => {
+        expect(systemText({ status: 'error', statusDetail: 'Agent offline' }, note)).toBe(
+            'Not sent',
+        );
+        for (const pin of [
+            { status: 'error', statusDetail: 'Out of tokens' },
+            { status: 'error' },
+            { status: 'idle', statusDetail: 'Agent offline' },
+        ] as const) {
+            expect(systemText(pin, note)).toBe(note.text);
+        }
     });
 });
