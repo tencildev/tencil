@@ -41,6 +41,12 @@ socket.on('message', data => bridge.handle(client, JSON.parse(String(data))));
   `discussion`, and tagging it starts the agent with what the team said. Set
   `viewer` on a client to sign its messages (`author`) and `members` to list who it
   can mention; both are sent in `ready`. A `read` viewer may comment, not tag the agent.
+- **When the agent can't start**: say so before someone writes for it. Set
+  `agentUnavailable` on a client before its `hello`, such as `The agent is paused. See
+  https://example.com/status.`, and change or clear it with
+  `bridge.setAgentUnavailable(client, reason)` (no reason: it can start again). The overlay
+  shows it, with its addresses as links, under a text that would go to the agent. Nothing is
+  refused: that stays up to your provider.
 
 ## License
 

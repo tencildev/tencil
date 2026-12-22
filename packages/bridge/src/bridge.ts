@@ -47,6 +47,11 @@ export interface BridgeClient {
     viewer?: Viewer;
     /** Who this connection can mention, sent in `ready` (with `comments`). */
     members?: Member[];
+    /**
+     * Why the agent can't start for this connection right now, sent in `ready`: plain text,
+     * which may hold a web address. Change it later with `Bridge.setAgentUnavailable`.
+     */
+    agentUnavailable?: string;
 }
 
 export interface BridgeOptions {
@@ -155,6 +160,20 @@ export class Bridge {
         return () => this.#clients.delete(client);
     }
 
+    /**
+     * Tell one connection why the agent can't start for it right now, or with no (or an empty)
+     * `reason` that it can again. The overlay shows it before a message for the agent is sent.
+     * It refuses nothing: a message that comes in anyway goes to the provider as always.
+     */
+    setAgentUnavailable(client: BridgeClient, reason?: string): void {
+        const next = reason?.trim() || undefined;
+        if (next === client.agentUnavailable) return;
+        client.agentUnavailable = next;
+        // Not connected (yet): its `ready` brings it.
+        if (!this.#clients.has(client)) return;
+        client.send({ type: 'agent.unavailable', ...(next && { reason: next }) });
+    }
+
     async handle(client: BridgeClient, raw: unknown): Promise<void> {
         const parsed = ClientMessage.safeParse(raw);
         if (!parsed.success) {
@@ -180,6 +199,9 @@ export class Bridge {
                         ...(this.#options.comments && { comments: true }),
                         ...(client.members && { members: client.members }),
                         ...(this.#options.retry && { retry: true }),
+                        ...(client.agentUnavailable && {
+                            agentUnavailable: client.agentUnavailable,
+                        }),
                         ...(this.#options.update && { update: this.#options.update() }),
                     });
                     return;

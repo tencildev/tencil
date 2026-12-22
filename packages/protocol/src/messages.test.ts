@@ -82,6 +82,13 @@ describe('ClientMessage', () => {
         expect(pick('acme/site', 'x'.repeat(256))).toBe(false);
     });
 
+    it("does not let a page say why the agent can't start: that is the host's", () => {
+        const message = { type: 'agent.unavailable', reason: 'The agent is paused.' };
+        expect(ClientMessage.safeParse(message).success).toBe(false);
+        const hello = { type: 'hello', protocol: 1, pageUrl: 'https://acme.dev/' };
+        expect(ClientMessage.parse({ ...hello, agentUnavailable: 'Paused' })).toEqual(hello);
+    });
+
     it('drops what it does not know from a hello', () => {
         const hello = { type: 'hello', protocol: 1, pageUrl: 'https://acme.dev/' };
         expect(ClientMessage.parse({ ...hello, site: 'https://acme.dev' })).toEqual(hello);

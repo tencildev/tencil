@@ -83,6 +83,8 @@ export const siteLink = signal<{ origin: string; repo: string; branch: string } 
 export const images = signal<ReadonlyMap<string, string | null | false>>(new Map());
 /** The bridge can start a pin whose agent never started again (`ready.retry`). */
 const retries = signal(false);
+/** Why the agent can't start for this viewer right now (`ready.agentUnavailable`). */
+const agentUnavailable = signal<string | null>(null);
 export const lastError = signal<{ message: string; threadId?: string; at: number } | null>(null);
 
 /** Where a comment runs: the daemon on this machine, or Tencil Cloud next to it. */
@@ -105,6 +107,8 @@ export interface CloudSide {
     members: Member[];
     /** It can start a pin again, and the extension's relay passes that on. */
     retry: boolean;
+    /** Why its agent can't start for the viewer right now. */
+    agentUnavailable: string | null;
 }
 
 /**
@@ -157,9 +161,19 @@ export function isCloudThread(id: string): boolean {
 export function commentScope(side: RunSide): CommentScope {
     const cloud = cloudSide.value;
     if (side === 'cloud' && cloud) {
-        return { on: cloud.comments, members: cloud.members, viewer: cloud.viewer };
+        return {
+            on: cloud.comments,
+            members: cloud.members,
+            viewer: cloud.viewer,
+            agentUnavailable: cloud.agentUnavailable,
+        };
     }
-    return { on: commentsOn.value, members: members.value, viewer: viewer.value };
+    return {
+        on: commentsOn.value,
+        members: members.value,
+        viewer: viewer.value,
+        agentUnavailable: agentUnavailable.value,
+    };
 }
 
 /**
@@ -464,6 +478,7 @@ function setUp(pending: boolean): void {
         bridgeState.value = 'open';
         // Who that is, if anyone, is the window's to know until the site is linked.
         viewer.value = null;
+        agentUnavailable.value = null;
     });
 }
 
@@ -479,6 +494,7 @@ function handle(message: ServerMessage): void {
                 commentsOn.value = message.comments ?? false;
                 members.value = message.members ?? [];
                 retries.value = message.retry ?? false;
+                agentUnavailable.value = message.agentUnavailable ?? null;
                 projectChoices.value = null;
                 // Sent again right after, when this page is a linked site.
                 siteLink.value = null;
@@ -509,11 +525,15 @@ function handle(message: ServerMessage): void {
             batch(() => {
                 bridgeState.value = 'open';
                 viewer.value = null;
+                agentUnavailable.value = null;
                 signInRequired.value = { signIn: message.signIn, reason: message.reason };
             });
             return;
         case 'provider.status':
             provider.value = message.provider;
+            return;
+        case 'agent.unavailable':
+            agentUnavailable.value = message.reason ?? null;
             return;
         case 'project.choices':
             switchChoices.value = message.choices;
@@ -632,6 +652,7 @@ function offerCloud(): void {
             comments: false,
             members: [],
             retry: false,
+            agentUnavailable: null,
         };
         runOn.value = known && storedRunOn() !== 'local' ? 'cloud' : 'local';
     });
@@ -730,7 +751,7 @@ function setUpCloud(pending: boolean): void {
         return;
     }
     // Who is signed in, if anyone, is the window's to know until the site is linked.
-    setCloud({ state: 'setup', link: null, viewer: null });
+    setCloud({ state: 'setup', link: null, viewer: null, agentUnavailable: null });
     // The user just picked Tencil Cloud: the window comes up without a second click.
     if (Date.now() - cloudPickedAt >= CLOUD_PICK_MS) return;
     cloudPickedAt = Number.NEGATIVE_INFINITY;
@@ -756,6 +777,7 @@ function handleCloud(message: ServerMessage): void {
                     members: message.members ?? [],
                     // An extension from before this drops the message without a word.
                     retry: message.retry === true && window.__TENCIL_CLOUD__?.retry === true,
+                    agentUnavailable: message.agentUnavailable ?? null,
                 });
                 replaceThreads('cloud', message.threads);
             });
@@ -766,6 +788,9 @@ function handleCloud(message: ServerMessage): void {
             return;
         case 'provider.status':
             setCloud({ provider: message.provider });
+            return;
+        case 'agent.unavailable':
+            setCloud({ agentUnavailable: message.reason ?? null });
             return;
         case 'thread.upsert':
             upsertLocal(message.thread, 'cloud');

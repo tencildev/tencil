@@ -473,7 +473,8 @@ kbd {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--n-200);
   border-radius: 12px;
-  padding: 9px 8px 6px 11px;
+  /* No bottom padding: the row gap above the folded .agent-note is that. */
+  padding: 9px 8px 0 11px;
   transition: box-shadow 150ms ease;
 }
 .prompt-input:focus-within { box-shadow: 0 0 0 1px var(--n-400), 0 0 0 4px var(--n-100); }
@@ -515,6 +516,25 @@ kbd {
 .prompt-input textarea::placeholder { color: var(--n-500); }
 .prompt-input textarea:disabled { opacity: 0.6; }
 .prompt-hint { padding: 0; }
+/*
+ * Why the agent can't start, under a text that would go to it. Always the last row, folded to
+ * nothing until then, and unfolding rather than popping up, so typing @tencil doesn't make the
+ * box jump.
+ */
+.agent-note {
+  display: grid; grid-template-rows: 0fr;
+  color: var(--n-600); font-size: 12px; line-height: 18px;
+  transition: grid-template-rows 180ms var(--ease-out), margin-bottom 180ms var(--ease-out);
+}
+/* The clip margin leaves room for a link's focus ring. */
+.agent-note > p {
+  margin: 0; min-height: 0; overflow: clip; overflow-clip-margin: 4px; visibility: hidden;
+  overflow-wrap: anywhere; text-wrap: pretty; transition: visibility 180ms;
+}
+.agent-note-shown { grid-template-rows: 1fr; margin-bottom: 6px; }
+.agent-note-shown > p { visibility: visible; }
+.agent-note .text-link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.agent-note .text-link:focus-visible { outline: 2px solid var(--accent); border-radius: 3px; }
 /* The @ popup floats over what's above the box, like the composer's menus but anchored. */
 .mention-menu {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 1;
@@ -1349,6 +1369,6 @@ a.settings-nav-item { text-decoration: none; }
   @keyframes pin-bloom { from { opacity: 0; } }
   @keyframes pin-dissolve { to { opacity: 0; } }
   .shimmer > span[aria-hidden], .status-ping, .live-dot { animation: none; }
-  .activity-window, .activity-step { transition: none; }
+  .activity-window, .activity-step, .agent-note, .agent-note > p { transition: none; }
 }
 `;

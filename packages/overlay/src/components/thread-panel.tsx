@@ -319,6 +319,8 @@ function QueuedComment({ thread }: { thread: Thread }) {
             <PromptInput
                 key={`${thread.id}:${comment}`}
                 initialText={comment}
+                // The batch goes to the agent.
+                toAgent
                 placeholder="What should change here?"
                 // It starts on the machine picked for new threads, which may be another one.
                 pasteImages={newThreadTakesImages(

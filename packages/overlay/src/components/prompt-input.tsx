@@ -1,6 +1,6 @@
 import type { ImageAttachment } from '@tencildev/protocol';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { handOffBlocked } from '../lib/cloud-auth.ts';
 import {
     type CommentScope,
@@ -10,16 +10,20 @@ import {
     mentionTitle,
     type Suggestion,
     suggestionsFor,
+    warnsUnavailable,
 } from '../lib/comments.ts';
 import { commentScope, lastError } from '../lib/connection.ts';
 import { imageFiles, MAX_IMAGES, type PastedImage, readImage } from '../lib/pasted-image.ts';
 import { Avatar } from './avatar.tsx';
 import { ArrowUpIcon, CloseIcon, TencilLogo } from './icons.tsx';
+import { LinkedText } from './linked-text.tsx';
 
 interface Props {
     placeholder: string;
     /** Who can be mentioned, and whether at all; the page's own connection's unless given. */
     scope?: CommentScope;
+    /** All that is written here goes to the agent, with comments on too. */
+    toAgent?: boolean;
     /** Text to start from, e.g. a queued comment being rewritten. */
     initialText?: string;
     autoFocus?: boolean;
@@ -42,6 +46,7 @@ interface Props {
 export function PromptInput({
     placeholder,
     scope = commentScope('local'),
+    toAgent = false,
     pasteImages = true,
     initialText = '',
     autoFocus,
@@ -92,6 +97,9 @@ export function PromptInput({
     const highlighted = Math.min(active, suggestions.length - 1);
 
     const blocked = handOffBlocked(text, scope);
+    // Nothing is held back for it: it may be out of date, and the bridge has the last word.
+    const warns = !disabled && warnsUnavailable(text, scope, toAgent);
+    const noteId = useId();
     const canSend = text.trim().length > 0 && !disabled && !busy && !blocked && reading === 0;
     const submit = async () => {
         if (!canSend) return;
@@ -258,6 +266,9 @@ export function PromptInput({
                     value={text}
                     placeholder={placeholder}
                     disabled={disabled}
+                    // Read with the box where it is there from the start. Once typing brings it
+                    // up, the note says it by itself.
+                    aria-describedby={warns && (toAgent || !scope.on) ? noteId : undefined}
                     aria-autocomplete={scope.on ? 'list' : undefined}
                     aria-controls={open ? 'tencil-mentions' : undefined}
                     aria-activedescendant={open ? `tencil-mention-${highlighted}` : undefined}
@@ -337,6 +348,12 @@ export function PromptInput({
                 </button>
             </div>
             {blocked && <p class="hint prompt-hint">{blocked}</p>}
+            {/* Always there, so a screen reader hears what appears in it, once. */}
+            <div role="status" class={`agent-note${warns ? ' agent-note-shown' : ''}`}>
+                <p id={noteId}>
+                    {scope.agentUnavailable && <LinkedText text={scope.agentUnavailable} />}
+                </p>
+            </div>
         </div>
     );
 }

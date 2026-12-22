@@ -67,6 +67,7 @@ const FOR_THE_OVERLAY: ReadonlySet<string> = new Set<ServerMessage['type']>([
     'thread.removed',
     'image',
     'provider.status',
+    'agent.unavailable',
     'provider.threads',
     'provider.models',
     'settings',

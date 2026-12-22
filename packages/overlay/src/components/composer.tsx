@@ -352,6 +352,8 @@ export function Composer() {
             )}
             <PromptInput
                 scope={scope}
+                // The batch, and a thread that is the agent's already.
+                toAgent={batching || existing !== null}
                 placeholder={
                     cloud
                         ? (blocked ?? (comments ? COMMENT_PLACEHOLDER : 'What should change here?'))

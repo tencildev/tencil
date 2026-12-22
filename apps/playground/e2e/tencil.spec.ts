@@ -2010,3 +2010,155 @@ test('closes the menu of your own comment on a press elsewhere in the overlay', 
     await expect(menu).toHaveCount(0);
     await expect(thread.locator('.message-edit textarea')).toHaveValue('Stretch the period');
 });
+
+const PAUSED = 'The agent is paused. See https://example.com/status.';
+
+/** Another host's bridge: `ready` replaces what the daemon says about itself. Returns a way to say more. */
+async function hostSays(page: Page, ready: Record<string, unknown>) {
+    let say = (_: Record<string, unknown>) => {};
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        say = message => ws.send(JSON.stringify(message));
+        ws.connectToServer().onMessage(data => {
+            const message = JSON.parse(String(data));
+            if (message.type === 'ready') Object.assign(message, ready);
+            ws.send(JSON.stringify(message));
+        });
+    });
+    await openPlayground(page);
+    return (message: Record<string, unknown>) => say(message);
+}
+
+async function openComposer(page: Page) {
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    await expect(composer.locator('textarea')).toBeFocused();
+    return composer;
+}
+
+test("says that the agent can't start before a comment is sent, and holds nothing back", async ({
+    page,
+}) => {
+    const say = await hostSays(page, { agentUnavailable: PAUSED });
+    const composer = await openComposer(page);
+    // Every comment goes to the agent here, so it's there from the start.
+    const note = composer.getByRole('status');
+    await expect(note).toHaveText('The agent is paused. See example.com/status.');
+    await expect(composer.locator('textarea')).toHaveAccessibleDescription(
+        'The agent is paused. See example.com/status.',
+    );
+    const link = note.getByRole('link', { name: 'example.com/status' });
+    await expect(link).toHaveAttribute('href', 'https://example.com/status');
+    await expect(link).toHaveAttribute('target', '_blank');
+
+    // Out of date by now, perhaps: the comment goes out all the same.
+    await composer.locator('textarea').fill('Make this button red');
+    await composer.locator('textarea').press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 10_000,
+    });
+
+    // The reply box says it too, and follows what the host says while the page is open.
+    const line = thread.locator('.agent-note > p');
+    await expect(line).toBeVisible();
+    say({ type: 'agent.unavailable', reason: 'The agent is being updated.' });
+    await expect(line).toHaveText('The agent is being updated.');
+    say({ type: 'agent.unavailable' });
+    await expect(line).toBeHidden();
+    await expect(line).toBeEmpty();
+
+    // Later tests count the pins on the page.
+    await thread.getByRole('button', { name: 'Delete' }).click();
+    await expect(thread).toHaveCount(0);
+});
+
+test("says that the agent can't start only once a team comment is for the agent", async ({
+    page,
+}) => {
+    await hostSays(page, {
+        viewer: { id: '1', name: 'Ada', login: 'ada', access: 'write' },
+        comments: true,
+        members: [],
+        agentUnavailable: PAUSED,
+    });
+    const composer = await openComposer(page);
+    const textarea = composer.locator('textarea');
+    const line = composer.locator('.agent-note > p');
+    await textarea.pressSequentially('Looks good to me ');
+    await expect(line).toBeHidden();
+
+    // It unfolds under the text, by no more than a line of it.
+    const height = () => composer.evaluate(box => (box as HTMLElement).offsetHeight);
+    const before = await height();
+    await textarea.pressSequentially('@tencil ');
+    await expect(line).toBeVisible();
+    const lineHeight = await textarea.evaluate(box =>
+        Number.parseFloat(getComputedStyle(box).lineHeight),
+    );
+    await expect.poll(async () => (await height()) - before).toBe(lineHeight);
+
+    // A screen reader hears it once: typing on touches nothing in it.
+    await composer.locator('.agent-note').evaluate(note => {
+        const seen = { changes: 0 };
+        Object.assign(window, { seenInNote: seen });
+        new MutationObserver(records => {
+            seen.changes += records.length;
+        }).observe(note, {
+            attributes: true,
+            characterData: true,
+            childList: true,
+            subtree: true,
+        });
+    });
+    await textarea.pressSequentially('make it red');
+    await expect(textarea).toHaveValue('Looks good to me @tencil make it red');
+    expect(await page.evaluate(() => (window as never as SeenInNote).seenInNote.changes)).toBe(0);
+    await expect(line).toBeVisible();
+
+    await textarea.fill('Looks good to me');
+    await expect(line).toBeHidden();
+    await expect.poll(height).toBe(before);
+});
+
+interface SeenInNote {
+    seenInNote: { changes: number };
+}
+
+test("wraps why the agent can't start in the reply box of a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const reason = `${PAUSED} Someone on your team can start it again from there, so your comment can wait until then.`;
+    // On an element, so the pin floats beside it.
+    const { pageUrl: _, ...onHeading } = neverStarted();
+    await openOwnComment(
+        page,
+        {
+            ...onHeading,
+            status: 'discussion',
+            statusDetail: undefined,
+            anchor: { selector: 'h1', offsetX: 0.5, offsetY: 0.5 },
+        },
+        { agentUnavailable: reason },
+    );
+    const thread = overlay(page).locator('.thread');
+    const line = thread.locator('.agent-note > p');
+    await expect(line).toBeHidden();
+    await thread.locator('.prompt-input textarea').fill('@tencil do it');
+    await expect(line).toBeVisible();
+    await expect.poll(async () => (await line.boundingBox())!.height).toBeGreaterThan(50);
+    expect(await line.evaluate(p => p.scrollWidth <= p.clientWidth)).toBe(true);
+    await expect(thread.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 });
+    await expect(line).toBeInViewport({ ratio: 1 });
+});
+
+test("does not tell a reader that the agent can't start", async ({ page }) => {
+    await openOwnComment(
+        page,
+        {},
+        { agentUnavailable: PAUSED, viewer: { name: 'Ada', access: 'read' } },
+    );
+    const thread = overlay(page).locator('.thread');
+    await thread.locator('.prompt-input textarea').fill('@tencil do it');
+    await expect(thread.locator('.prompt-hint')).toContainText('write access');
+    await expect(thread.locator('.agent-note > p')).toBeHidden();
+});

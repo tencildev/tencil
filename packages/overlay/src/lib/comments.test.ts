@@ -10,6 +10,7 @@ import {
     mentionParts,
     mentionQuery,
     suggestionsFor,
+    warnsUnavailable,
 } from './comments.ts';
 
 const people = [
@@ -159,5 +160,44 @@ describe('isOwn', () => {
             createdAt: '',
         } as const;
         expect(isOwn({ ...message, author: { name: 'Ada' } }, { viewer: null })).toBe(false);
+    });
+});
+
+describe('warnsUnavailable', () => {
+    const viewer = { name: 'Ada', access: 'write' as const };
+    const team: CommentScope = {
+        on: true,
+        members: people,
+        viewer,
+        agentUnavailable: 'The agent is paused.',
+    };
+
+    it('warns with comments on only while the text is for the agent', () => {
+        expect(warnsUnavailable('', team)).toBe(false);
+        expect(warnsUnavailable('Looks good @ada', team)).toBe(false);
+        expect(warnsUnavailable('mail me@tencil.example.com', team)).toBe(false);
+        expect(warnsUnavailable('@tencil make it red', team)).toBe(true);
+        // A batch, or a thread that is the agent's already.
+        expect(warnsUnavailable('', team, true)).toBe(true);
+    });
+
+    it('always warns where every message is for the agent', () => {
+        const alone = { ...team, on: false, members: [], viewer: null };
+        expect(warnsUnavailable('', alone)).toBe(true);
+        expect(warnsUnavailable('Make it red', alone)).toBe(true);
+    });
+
+    it('never warns a reader, or when nothing is in the way', () => {
+        const reader = { ...viewer, access: 'read' as const };
+        for (const on of [true, false]) {
+            expect(warnsUnavailable('@tencil hi', { ...team, on, viewer: reader }, true)).toBe(
+                false,
+            );
+            expect(warnsUnavailable('@tencil hi', { ...team, on, agentUnavailable: null })).toBe(
+                false,
+            );
+        }
+        const { agentUnavailable: _, ...unsaid } = team;
+        expect(warnsUnavailable('@tencil hi', unsaid)).toBe(false);
     });
 });

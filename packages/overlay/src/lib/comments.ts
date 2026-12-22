@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import type { Member, Thread, ThreadMessage, Viewer } from '@tencildev/protocol';
-import { AGENT_HANDLE, mentionsOf, samePerson } from '@tencildev/protocol/mentions';
+import { AGENT_HANDLE, mentionsAgent, mentionsOf, samePerson } from '@tencildev/protocol/mentions';
 
 /** Pins are conversations among people (Tencil Cloud's `ready.comments`). */
 export const commentsOn = signal(false);
@@ -15,6 +15,8 @@ export interface CommentScope {
     on: boolean;
     members: Member[];
     viewer: Viewer | null;
+    /** Why the agent can't start for the viewer right now, if the bridge said so. */
+    agentUnavailable?: string | null;
 }
 
 export const COMMENT_PLACEHOLDER = 'Comment, or @tencil to hand it to the agent';
@@ -130,6 +132,17 @@ export function handOffSuggestion(
     if (!isOwn(message, scope) || mentionsOf(message.text).some(handle => handles.has(handle)))
         return undefined;
     return message;
+}
+
+/**
+ * Whether to say, before it is sent, that the agent can't start: only while the text would go
+ * to the agent. That is every text without comments, and with them one that mentions
+ * `@tencil` or is written where all of it is the agent's (`toAgent`). Never to a reader, who
+ * can't hand anything over.
+ */
+export function warnsUnavailable(text: string, scope: CommentScope, toAgent = false): boolean {
+    if (!scope.agentUnavailable || scope.viewer?.access === 'read') return false;
+    return !scope.on || toAgent || mentionsAgent(text);
 }
 
 /** What "Yes" turns the comment into: its own words, so the agent and the pull request have its words. */
