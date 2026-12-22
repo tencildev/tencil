@@ -15,19 +15,17 @@ import {
 } from '@playwright/test';
 import { FakeT3Server } from '@tencildev/testing';
 import { noRealAgents, takeRefusals } from '@tencildev/testing/no-real-agents';
+import { CERTIFICATE, DEPLOYED_HOST, EXTENSION } from './build.ts';
+import { type FakeCloud, startFakeCloud, startSite } from './fake-cloud.ts';
 import {
-    CERTIFICATE,
     CLOUD_PORT,
     DAEMON_PORT,
-    DEPLOYED_HOST,
     DEV_PORT,
-    EXTENSION,
     OPEN_PORT,
     SECURE_PORT,
     SITE_PORT,
     T3_PORT,
-} from './build.ts';
-import { type FakeCloud, startFakeCloud, startSite } from './fake-cloud.ts';
+} from './ports.ts';
 
 export const LOCAL_SITE = `http://localhost:${SITE_PORT}`;
 /** A dev server on this computer: nothing keeps the daemon's overlay from connecting. */
