@@ -1599,7 +1599,7 @@ describe('T3 Code provider, linked machines', () => {
         await waitFor(isGone, { message: 'gone' });
     });
 
-    describe('Auto balance', () => {
+    describe('Auto balance', { timeout: 30_000 }, () => {
         const auto = { title: 't', text: 'x', attachments: [], machine: AUTO_MACHINE };
         /** CPU cores, share of CPU in use, free memory in GB (of 16). */
         const load = (cpuCount: number, cpuUsedPercent: number, memoryAvailableGb: number) => ({
@@ -1616,15 +1616,13 @@ describe('T3 Code provider, linked machines', () => {
                 sessionStatus: 'running',
                 ...(worktreePath ? { worktreePath } : {}),
             });
+        /** A machine that doesn't answer in time isn't picked, so a busy one gets longer. */
+        const PATIENT = { ...FAST, httpMs: 10_000, rpcMs: 10_000 };
         /** Turns that don't end during a test, for one that counts on agents still working. */
         const TURNS_STAY_OPEN = { chunkDelayMs: 60_000 };
         /** This machine at half load, the MacBook with more room to spare. */
         async function balanced(options: { chunkDelayMs?: number } = {}) {
-            const context = await linked({
-                ...options,
-                // A machine that doesn't answer in time isn't picked, so a busy one gets longer.
-                timeouts: { ...FAST, httpMs: 30_000, rpcMs: 30_000 },
-            });
+            const context = await linked({ ...options, timeouts: PATIENT });
             context.server.load = load(8, 50, 8);
             context.server.linkedMachines[0]!.load = load(12, 10, 12);
             return context;
@@ -1740,7 +1738,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('stays here when no machine reports its load, or the weights rule them all out', async () => {
-            const { provider, server, t3Home } = await linked();
+            const { provider, server, t3Home } = await linked({ timeouts: PATIENT });
             expect((await provider.createThread(auto)).machine).toBeUndefined();
 
             server.linkedMachines[0]!.load = load(12, 10, 12);
@@ -1753,7 +1751,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it("skips a machine that's offline or lacks the repository", async () => {
-            const { provider, server } = await linked({ status: 'expired' });
+            const { provider, server } = await linked({ status: 'expired', timeouts: PATIENT });
             server.load = load(8, 50, 8);
             server.linkedMachines[0]!.load = load(12, 10, 12);
             expect((await provider.createThread(auto)).machine).toBeUndefined();
