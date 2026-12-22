@@ -728,8 +728,12 @@ kbd {
 .status-queued .status-error { min-width: 0; overflow-wrap: anywhere; }
 .status-error { color: var(--error); }
 /* Why a run didn't start can be a few sentences (no credits, with where to get them): the line grows with it. */
-.status-long { height: auto; min-height: 1.25rem; overflow-wrap: anywhere; }
+.status-long { height: auto; min-height: 1.25rem; align-items: flex-start; color: var(--n-950); }
+.status-long > svg { flex: none; margin-top: 3px; color: var(--error); }
+.status-long > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .status-line a { margin-left: auto; color: var(--n-950); font-weight: 500; }
+.status-line .text-link { margin-left: 0; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.status-line a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .status-line .delivery-commit { margin-left: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .delivery-live { color: var(--n-950); }
 .delivery-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -837,6 +841,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 .activity-summary > svg { flex: none; color: var(--n-500); transition: transform 150ms var(--ease-out); }
 .activity-done.open .activity-summary > svg { transform: rotate(180deg); }
 .activity-check { color: var(--done); }
+.activity-failed { color: var(--error); }
 .activity-all {
   max-height: 220px; overflow-y: auto; padding: 8px 10px;
   border-radius: 0.875rem; background: var(--n-100);

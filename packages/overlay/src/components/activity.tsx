@@ -54,7 +54,7 @@ export function Activity({ thread, rows = 3 }: { thread: Thread; rows?: number }
         return <LiveActivity thread={thread} steps={steps} rows={rows} live={live} />;
     }
     if (steps.length === 0) return null;
-    return <DoneActivity steps={steps} />;
+    return <DoneActivity steps={steps} failed={thread.status === 'error'} />;
 }
 
 function LiveActivity({
@@ -209,8 +209,8 @@ function StepRow({ step }: { step: ThreadStep }) {
     );
 }
 
-/** A finished turn: one quiet line, the whole list behind it. */
-function DoneActivity({ steps }: { steps: ThreadStep[] }) {
+/** A finished turn: one quiet line, the whole list behind it. No check on one that failed. */
+function DoneActivity({ steps, failed }: { steps: ThreadStep[]; failed: boolean }) {
     const [open, setOpen] = useState(false);
     const top = steps.filter(step => !step.parentId);
     const total = elapsed(steps);
@@ -222,8 +222,8 @@ function DoneActivity({ steps }: { steps: ThreadStep[] }) {
                 aria-expanded={open}
                 onClick={() => setOpen(!open)}
             >
-                <span class="activity-icon activity-check">
-                    <CheckIcon />
+                <span class={`activity-icon ${failed ? 'activity-failed' : 'activity-check'}`}>
+                    {failed ? <CloseIcon /> : <CheckIcon />}
                 </span>
                 <span class="activity-label">{summary(top)}</span>
                 {total && <span class="activity-time">· {total}</span>}

@@ -451,10 +451,13 @@ export class Bridge {
             this.#watch(provider.id, created.providerThreadId);
             this.#options.log?.(`Pin "${title}" → ${provider.label}${onMachine(created)}`);
         } catch (error) {
-            const failure = startFailure(error);
-            // It can start after all once the project is cloned there, with its images.
-            if (failure.missingProject) this.#keepImages(threadId, [...attachments, ...added()]);
-            this.#update(threadId, current => ({ ...current, status: 'error', ...failure }));
+            // It can start after all, once the project is cloned there or someone asks again: with its images.
+            this.#keepImages(threadId, [...attachments, ...added()]);
+            this.#update(threadId, current => ({
+                ...current,
+                status: 'error',
+                ...startFailure(error),
+            }));
         }
     }
 
@@ -1059,7 +1062,7 @@ export class Bridge {
     /** The images a pin still has to send, if it's still there. */
     #keepImages(threadId: string, images: ImageAttachment[]): void {
         if (images.length > 0 && this.#options.store.get(threadId)) {
-            this.#draftAttachments.set(threadId, images);
+            this.#draftAttachments.set(threadId, images.slice(-MAX_HELD_ATTACHMENTS));
         } else {
             this.#draftAttachments.delete(threadId);
         }

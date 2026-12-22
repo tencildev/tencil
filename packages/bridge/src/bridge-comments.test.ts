@@ -290,6 +290,23 @@ describe('comments', () => {
         expect(store.get('pin1')?.provider.threadId).toBe('fake-1');
     });
 
+    it('hands over a pin that could not start with its comment, element and images', async () => {
+        const { bridge, client, provider, store } = setup();
+        provider.failCreate = true;
+        await pin(bridge, client(ada), '@tencil make it red', { attachments: [screenshot] });
+        expect(store.get('pin1')).toMatchObject({ status: 'error', statusDetail: 'Agent offline' });
+        provider.failCreate = false;
+        await bridge.handle(client(ada), {
+            type: 'thread.reply',
+            threadId: 'pin1',
+            text: '@tencil',
+        });
+        expect(provider.created).toHaveLength(1);
+        expect(provider.created[0]?.text).toContain('make it red');
+        expect(provider.created[0]?.text).toContain('<h1>Hi</h1>');
+        expect(provider.created[0]?.attachments).toEqual([screenshot]);
+    });
+
     it("doesn't start a second agent thread while one is starting", async () => {
         const { bridge, client, provider, store, received } = setup();
         await pin(bridge, client(ada), 'Too small');

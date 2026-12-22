@@ -63,6 +63,7 @@ import {
     TrashIcon,
     UndoIcon,
 } from './icons.tsx';
+import { LinkedText } from './linked-text.tsx';
 import { Markdown } from './markdown.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { pinNumbers, queuedDrafts, sendQueued } from './pins.tsx';
@@ -290,7 +291,7 @@ function QueuedComment({ thread }: { thread: Thread }) {
                 {thread.statusDetail ? (
                     <span class="status-error">
                         {thread.missingProject ? '' : "Couldn't send: "}
-                        {thread.statusDetail}
+                        <LinkedText text={thread.statusDetail} />
                     </span>
                 ) : (
                     `Queued with ${count === 1 ? 'no other comments' : `${count - 1} other ${count === 2 ? 'comment' : 'comments'}`}`
@@ -760,7 +761,10 @@ function StatusLine({ thread }: { thread: Thread }) {
         return (
             <>
                 <div class="status-line status-error status-long">
-                    {thread.statusDetail ?? 'Something went wrong'}
+                    <InfoIcon />
+                    <span>
+                        <LinkedText text={thread.statusDetail ?? 'Something went wrong'} />
+                    </span>
                 </div>
                 {thread.missingProject && !isCloudThread(thread.id) && (
                     <CloneProject

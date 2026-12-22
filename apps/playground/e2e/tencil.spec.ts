@@ -1733,8 +1733,11 @@ test('comments inside an open select without closing it', async ({ page }) => {
     await expect(list).toBeVisible();
 });
 
-/** Opens a made-up pin with one comment of the viewer's own, and collects what is sent to it. */
-async function openOwnComment(page: Page) {
+/**
+ * Opens a made-up pin with one comment of the viewer's own, and collects what is sent to it.
+ * `fields` replace the pin's own.
+ */
+async function openOwnComment(page: Page, fields: Record<string, unknown> = {}) {
     // Comments are Tencil Cloud's: turn them on in the daemon's `ready`, with a comment of the viewer's.
     const viewer = { id: '1', name: 'Ada', login: 'ada', access: 'write' };
     const now = new Date().toISOString();
@@ -1766,6 +1769,7 @@ async function openOwnComment(page: Page) {
                         provider: { id: 't3code' },
                         createdAt: now,
                         updatedAt: now,
+                        ...fields,
                     },
                 ];
             }
@@ -1815,6 +1819,25 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
                 replaces: 'comment:1',
             },
         ]);
+});
+
+test('says why the agent did not start, with a link to what helps', async ({ page }) => {
+    const at = new Date().toISOString();
+    await openOwnComment(page, {
+        status: 'error',
+        statusDetail: 'Out of credits. Get more at https://example.com/billing, then try again.',
+        steps: [{ id: 'start', label: 'Connecting', status: 'failed', startedAt: at, endedAt: at }],
+    });
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.status-long')).toHaveText(
+        'Out of credits. Get more at example.com/billing, then try again.',
+    );
+    const link = thread.getByRole('link', { name: 'example.com/billing' });
+    await expect(link).toHaveAttribute('href', 'https://example.com/billing');
+    await expect(link).toHaveAttribute('target', '_blank');
+    // A turn that failed gets no check.
+    await expect(thread.locator('.activity-summary')).toBeVisible();
+    await expect(thread.locator('.activity-check')).toHaveCount(0);
 });
 
 test('closes the menu of your own comment on a press elsewhere in the overlay', async ({
