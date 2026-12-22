@@ -27,7 +27,8 @@ interface Props {
     busy?: boolean;
     /** Off where the message can't carry images. */
     pasteImages?: boolean;
-    onSubmit: (text: string, images: ImageAttachment[]) => void | Promise<void>;
+    /** `false` when nothing went out: the text and images stay, to try again. */
+    onSubmit: (text: string, images: ImageAttachment[]) => Promise<boolean> | undefined;
     /** Enter with nothing typed or pasted, e.g. to accept a suggestion shown above. */
     onEnterEmpty?: () => void;
     onCancel?: () => void;
@@ -96,12 +97,14 @@ export function PromptInput({
     const submit = async () => {
         if (!canSend) return;
         const value = text.trim();
-        await onSubmit(
+        const sent = await onSubmit(
             value,
             images.map(image => image.attachment),
         );
-        setText('');
-        setImages([]);
+        if (sent === false) return;
+        // Only what was sent: the next comment may already be typed in this box.
+        setText(current => (current === text ? '' : current));
+        setImages(current => current.filter(image => !images.includes(image)));
         setCaret(0);
     };
 

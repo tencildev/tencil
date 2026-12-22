@@ -1115,58 +1115,81 @@ test('lets Auto balance start a pin here, and the next one elsewhere while that 
     await expect(machine).toHaveText('Studio');
 });
 
+/**
+ * A comment waits for its element's source file, but not forever. After this a held file
+ * holds the comment however slow the machine is: that one timer (1.5 s) never fires.
+ */
+async function waitForSources(page: Page) {
+    await page.addInitScript(() => {
+        const original = window.setTimeout.bind(window);
+        window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+            ms === 1500 ? 0 : original(run, ms, ...rest)) as typeof window.setTimeout;
+    });
+}
+
+/** Keeps a source file from being read, on an open page, until the returned function is called. */
+async function holdSource(page: Page, file: string): Promise<() => void> {
+    let release = () => {};
+    const held = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    await page.route(`**/${file}`, async route => {
+        await held;
+        await route.continue();
+    });
+    return release;
+}
+
 test('leaves what you do while a comment saves alone', async ({ page }) => {
+    await waitForSources(page);
     await openPlayground(page);
     const composer = overlay(page).locator('.composer');
     const input = composer.locator('textarea');
     const batchToggle = composer.getByRole('button', { name: 'Batch' });
     const comment = overlay(page).locator('.tool[title="Comment (C)"]');
     const queued = overlay(page).locator('.pin.pin-queued');
-    // A comment waits for its element's source file; a slow page is one that holds it.
-    let release = () => {};
-    const slowSource = async (file: string) => {
-        const held = new Promise<void>(resolve => {
-            release = resolve;
-        });
-        await page.route(`**/${file}`, async route => {
-            await held;
-            await route.continue();
-        });
-    };
 
-    await slowSource('hero.tsx');
+    const releaseHero = await holdSource(page, 'hero.tsx');
     await page.keyboard.press('c');
     await page.getByRole('heading', { level: 1 }).click();
     await batchToggle.click();
     await input.fill('Make the heading bigger');
     await input.press('Enter');
-    // Done commenting: the next element isn't up for picking once this one is queued.
     await page.keyboard.press('Escape');
     await expect(composer).toHaveCount(0);
-    await expect(queued).toHaveCount(0);
-    release();
-    await expect(queued).toHaveCount(1);
-    await expect(comment).not.toHaveClass(/tool-active/);
-
-    // On to another element already: what is typed there stays.
-    await slowSource('pricing-card.tsx');
+    // Another comment goes out while the first one still saves.
     await page.keyboard.press('c');
     await page.getByRole('button', { name: 'Choose Team' }).click();
     await input.fill('Rename to Business');
     await input.press('Enter');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('c');
-    await page.getByRole('button', { name: 'Book a demo' }).click();
-    await input.fill('Make this one blue');
     await expect(queued).toHaveCount(1);
-    release();
+    // Done commenting: the first one doesn't start picking again once it is queued.
+    await page.keyboard.press('Escape');
+    await expect(comment).not.toHaveClass(/tool-active/);
+    releaseHero();
     await expect(queued).toHaveCount(2);
+    await expect(comment).not.toHaveClass(/tool-active/);
+
+    // Straight on to selected text, in the same box: what is typed there stays.
+    const releaseNavbar = await holdSource(page, 'navbar.tsx');
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await input.fill('Rename to Log in');
+    await input.press('Enter');
+    await page.getByRole('heading', { name: 'Hobby' }).selectText();
+    await comment.click();
+    await expect(composer.locator('.chip')).toContainText('h2');
+    await input.fill('Make this one blue');
+    await expect(queued).toHaveCount(2);
+    releaseNavbar();
+    await expect(queued).toHaveCount(3);
     await expect(input).toHaveValue('Make this one blue');
 
     // One comment at a time and an empty queue again, for the tests after this one.
     await batchToggle.click();
-    await page.keyboard.press('Escape');
-    for (const left of [1, 0]) {
+    await input.press('Escape');
+    await expect(composer).toHaveCount(0);
+    for (const left of [2, 1, 0]) {
         await queued.first().locator('.pin-body').click();
         await overlay(page)
             .locator('.thread')
@@ -1174,6 +1197,57 @@ test('leaves what you do while a comment saves alone', async ({ page }) => {
             .click();
         await expect(queued).toHaveCount(left);
     }
+});
+
+test('sends a comment for the page it was made on, and keeps one that cannot go out', async ({
+    page,
+}) => {
+    await waitForSources(page);
+    const sent: Array<{ prompt: string; pageUrl: string }> = [];
+    let online = true;
+    let disconnect = () => {};
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        if (!online) {
+            void ws.close();
+            return;
+        }
+        const server = ws.connectToServer();
+        disconnect = () => {
+            online = false;
+            void ws.close();
+        };
+        ws.onMessage(data => {
+            const message = JSON.parse(String(data));
+            // Kept from the daemon, so no pin is left for the tests after this one.
+            if (message.type === 'thread.create') sent.push(message);
+            else server.send(data);
+        });
+    });
+    await openPlayground(page);
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    const input = overlay(page).locator('.composer textarea');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading bigger');
+    await input.press('Enter');
+    await page.evaluate(() => history.pushState(null, '', '/elsewhere'));
+    await expect(input).toHaveCount(0);
+    expect(sent).toHaveLength(0);
+    releaseHero();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(new URL(sent[0]!.pageUrl).pathname).toBe('/');
+    // The page the user went to doesn't get its thread opened.
+    await expect(overlay(page).locator('.thread')).toHaveCount(0);
+
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading red');
+    disconnect();
+    await expect(overlay(page).locator('.status-dot.status-ok')).toHaveCount(0);
+    await input.press('Enter');
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await expect(input).toHaveValue('Make the heading red');
+    expect(sent).toHaveLength(1);
 });
 
 test('queues several comments and sends them as one thread', async ({ page }) => {

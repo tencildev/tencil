@@ -2,4 +2,4 @@
 'tencil': patch
 ---
 
-Pressing Escape right after sending a comment now really ends commenting. While the comment was still being saved, Tencil went back to picking elements in batch mode (or opened the new pin) after the Escape, and closed a comment you had started on another element in the meantime, with what you had typed.
+What you do while a comment is still being saved now stays as you left it. Pressing Escape in that moment ends commenting: Tencil no longer goes back to picking elements in batch mode, or opens the new pin. A comment you start on another element meanwhile keeps its text and can be sent right away. A comment that can't be sent, because Tencil isn't connected, stays in its box to try again, and a pin always lands on the page you picked its element on.
