@@ -99,7 +99,8 @@ export async function startDaemon(): Promise<{ close(): Promise<void> }> {
             daemon.kill();
             await gone;
             await t3.close();
-            expect(takeRefusals(refusals)).toEqual([]);
+            // Soft: a test that closes it after a failure keeps that failure too.
+            expect.soft(takeRefusals(refusals)).toEqual([]);
         },
     };
 }

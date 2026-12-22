@@ -1,5 +1,5 @@
-import { ChildProcess } from 'node:child_process';
-import { registerHooks } from 'node:module';
+import childProcess from 'node:child_process';
+import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { refuse } from './refuse.mjs';
@@ -29,19 +29,41 @@ registerHooks({
 });
 
 // Under `spawn`, `execFile`, `exec` and `fork` alike, however they were imported.
-const start = ChildProcess.prototype.spawn;
-ChildProcess.prototype.spawn = function (options) {
-    const name = program(options.file);
+const start = childProcess.ChildProcess.prototype.spawn;
+childProcess.ChildProcess.prototype.spawn = function (options) {
+    const name = program(started(options));
     if (name === 'codex') {
         return start.call(this, {
             ...options,
             file: process.execPath,
             args: [process.execPath, CODEX],
+            windowsVerbatimArguments: false,
         });
     }
-    if (!NEEDED.has(name)) refuse(`"${name}"`);
+    check(name);
     return start.call(this, options);
 };
+
+// The ones that wait for the program don't go through there.
+for (const method of ['spawnSync', 'execFileSync', 'execSync']) {
+    const run = childProcess[method];
+    childProcess[method] = (command, ...rest) => {
+        check(program(command));
+        return run(command, ...rest);
+    };
+}
+syncBuiltinESMExports();
+
+function check(name) {
+    if (!NEEDED.has(name)) refuse(`"${name}"`);
+}
+
+/** The program itself: on Windows a `.cmd` such as npm's runs through `cmd.exe /d /s /c "..."`. */
+function started({ file, args }) {
+    if (program(file) !== 'cmd') return file;
+    const [, quoted, plain] = /^"(?:"([^"]+)"|([^\s"]+))/.exec(args.at(-1)) ?? [];
+    return quoted ?? plain ?? file;
+}
 
 function program(file) {
     return basename(file)

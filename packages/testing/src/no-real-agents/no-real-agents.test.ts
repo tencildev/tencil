@@ -81,6 +81,33 @@ describe('a daemon without real agents', { timeout: 30_000 }, () => {
         expect(started).toBe(false);
     });
 
+    it.each(['spawnSync', 'execFileSync', 'execSync'])('cannot start one with %s', method => {
+        const { output, refusals, started } = run(`
+            import { ${method} } from 'node:child_process';
+            try { ${method}('claude'); } catch (error) { console.log(error.message); }
+        `);
+        const reason = 'Browser tests never start a real agent: refused "claude"';
+        expect(output).toBe(`${reason}\n`);
+        expect(refusals).toEqual([reason]);
+        expect(started).toBe(false);
+    });
+
+    // As the daemon starts npm's `.cmd` files there.
+    it.runIf(process.platform === 'win32')('sees what cmd.exe is asked to run', () => {
+        const { output, refusals, started } = run(`
+            import { spawn } from 'node:child_process';
+            import { join } from 'node:path';
+            const command = '"' + join(process.env.AGENTS, 'codex.cmd') + '"';
+            const codex = spawn(command, ['app-server'], { shell: true });
+            codex.stdout.pipe(process.stdout);
+            codex.stdin.end('{"id":1,"method":"thread/list"}\\n');
+            try { spawn('claude.cmd', [], { shell: true }); } catch {}
+        `);
+        expect(JSON.parse(output)).toEqual({ id: 1, result: { data: [], nextCursor: null } });
+        expect(refusals).toEqual(['Browser tests never start a real agent: refused "claude"']);
+        expect(started).toBe(false);
+    });
+
     it('can still run what the daemon needs', () => {
         const { output, refusals } = run(`
             import { execFile } from 'node:child_process';
