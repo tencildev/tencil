@@ -16,6 +16,7 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
+        "./no-real-agents": "./src/no-real-agents/index.ts",
         "./package.json": "./package.json"
     },
     "files": [

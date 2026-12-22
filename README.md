@@ -82,7 +82,7 @@ Structure and naming conventions: [AGENTS.md](AGENTS.md).
 
 ## Development
 
-Node 22+ and pnpm (`corepack enable`).
+Node 22.15+ and pnpm (`corepack enable`).
 
 ```sh
 pnpm install

@@ -98,7 +98,8 @@ export function Composer() {
     const [elementShot, setElementShot] = useState(false);
     // The point of dragging a box is often how it looks: attach it unless turned off.
     const [areaShot, setAreaShot] = useState(true);
-    const [busy, setBusy] = useState(false);
+    /** The comment being sent, by its anchor: another one can be typed and sent meanwhile. */
+    const [sending, setSending] = useState<Anchor | null>(null);
     const menu = composerMenu.value;
     const setMenu = (next: typeof menu) => {
         composerMenu.value = next;
@@ -196,7 +197,9 @@ export function Composer() {
             : null;
 
     const submit = async (prompt: string, images: ImageAttachment[]) => {
-        setBusy(true);
+        setSending(pending.anchor);
+        // The page the element was picked on; the user may go to another one meanwhile.
+        const pageUrl = location.href;
         try {
             const context = withSpacing(await pending.context, pending);
             const attachments: ImageAttachment[] = [];
@@ -220,7 +223,7 @@ export function Composer() {
                 {
                     type: 'thread.create',
                     id,
-                    pageUrl: location.href,
+                    pageUrl,
                     prompt,
                     anchor,
                     context,
@@ -231,7 +234,7 @@ export function Composer() {
                 },
                 runSide,
             );
-            if (!ok) return;
+            if (!ok) return false;
             const now = new Date().toISOString();
             // As the bridge does: without `@tencil`, a new pin is a discussion among people.
             const discussion = comments && !batching && !existing && !mentionsAgent(prompt);
@@ -243,7 +246,7 @@ export function Composer() {
             const optimistic: Thread = {
                 id,
                 title: prompt,
-                pageUrl: location.href,
+                pageUrl,
                 anchor,
                 context,
                 status: batching
@@ -272,12 +275,16 @@ export function Composer() {
                 updatedAt: now,
             };
             upsertLocal(optimistic, runSide);
+            // Closed while it was being sent (Escape), or on to another element already:
+            // the comment is on its way, and what the user did since stays as it is.
+            if (draft.value?.anchor !== pending.anchor) return true;
             draft.value = null;
             // Queued: straight on to the next element.
             if (batching) startPicking();
             else openThreadId.value = id;
+            return true;
         } finally {
-            setBusy(false);
+            setSending(current => (current === pending.anchor ? null : current));
         }
     };
 
@@ -368,7 +375,7 @@ export function Composer() {
                                 : 'What should change here?'
                 }
                 autoFocus
-                busy={busy}
+                busy={sending === pending.anchor}
                 pasteImages={imagesAllowed}
                 // Queued comments and discussions don't need the agent until it's tagged.
                 disabled={cloud ? blocked !== null : !ready && !batching && !comments}
