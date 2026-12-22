@@ -109,6 +109,7 @@ export function ThreadPanel() {
                 left: `${left}px`,
                 top: `${top}px`,
                 width: `${width}px`,
+                '--height': `${height}px`,
                 transformOrigin: origin,
             }}
         >

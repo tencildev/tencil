@@ -556,7 +556,10 @@ kbd {
 }
 
 /* --------------------------------- thread -------------------------------- */
-.thread { display: flex; flex-direction: column; max-height: min(560px, calc(100vh - 24px)); padding: 0 10px 10px; }
+.thread {
+  --tallest: min(560px, calc(100vh - 24px));
+  display: flex; flex-direction: column; max-height: var(--tallest); padding: 0 10px 10px;
+}
 .thread-header {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 2px 10px; border-bottom: 1px solid var(--n-200);
@@ -566,7 +569,7 @@ kbd {
 .thread-source { color: var(--n-600); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-tools { display: flex; gap: 2px; flex: none; }
 .thread-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
-.thread-docked { max-height: calc(100vh - 100px); }
+.thread-docked { --tallest: calc(100vh - 100px); }
 .icon-button {
   width: 26px; height: 26px; border-radius: 7px;
   display: grid; place-items: center; color: var(--n-600);
@@ -574,7 +577,7 @@ kbd {
 }
 .icon-button.icon-button-said { width: auto; padding: 0 6px; font-size: 12px; white-space: nowrap; }
 
-.messages { overflow-y: auto; padding: 16px 2px; min-height: 40px; }
+.messages { flex-grow: 1; overflow-y: auto; padding: 16px 2px; min-height: 40px; }
 .messages-list { display: flex; flex-direction: column; gap: 1.25rem; }
 /* Fade the top edge once content scrolls under the header. */
 .messages[data-scrolled] { mask-image: linear-gradient(to bottom, transparent 0, #000 2.5rem); }
@@ -1314,6 +1317,8 @@ a.settings-nav-item { text-decoration: none; }
   .pin:hover .pin-body { transform: scale(1.1); }
   .tool:not(.tool-active):hover { background: rgba(255, 255, 255, 0.08); color: white; }
   .icon-button:hover { background: var(--n-100); color: var(--n-950); }
+  /* No shorter under the pointer: its buttons would move away and the press land on the page. */
+  .thread:hover { min-height: min(var(--height), var(--tallest)); }
   .divider:hover::before { background: rgba(255, 255, 255, 0.35); }
   .toggle:hover, .stop:hover { background: var(--n-100); }
   .activity-stop:hover { background: var(--n-200); color: var(--n-950); }

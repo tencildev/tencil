@@ -164,6 +164,35 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
     await expect(overlay(page).locator('.pin')).toHaveCount(1);
 });
 
+test('keeps the buttons of a thread under the pointer when it gets shorter', async ({ page }) => {
+    await openPlayground(page);
+    await pinElement(page, 'Choose Pro', 'Make this button green');
+    const thread = overlay(page).locator('.thread');
+    const working = thread.getByText('Working…');
+    await expect(thread.locator('.message-assistant')).toHaveCount(1, { timeout: 10_000 });
+    await expect(working).toHaveCount(0);
+
+    // Low on the page the panel stands on the window's edge: its header moves with its height.
+    const reply = thread.locator('textarea');
+    const height = () => thread.evaluate(panel => (panel as HTMLElement).offsetHeight);
+    const before = await height();
+    await reply.fill('One\nTwo\nThree\nFour');
+    await expect.poll(height).toBeGreaterThan(before);
+    const tall = await height();
+    for (const button of ['Send', 'Delete']) {
+        await thread.getByRole('button', { name: button }).hover();
+        await reply.fill('');
+        await nextFrames(page);
+        expect(await height()).toBe(tall);
+        await reply.fill('One\nTwo\nThree\nFour');
+    }
+
+    // Off the panel it takes the height it needs again.
+    await reply.fill('');
+    await page.mouse.move(5, 5);
+    await expect.poll(height).toBe(before);
+});
+
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {
     await openPlayground(page);
     // The pin itself is a 0×0 anchor; its body is what you see and click.
