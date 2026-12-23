@@ -150,7 +150,8 @@ Without a daemon (`src/cloud.ts`, `src/relay.ts`, `src/setup.ts`, `src/setup-vie
   of `settings.update`). It can't pick a machine either: Tencil Cloud runs on machines of
   its own, so `provider.machines` and `machine.select` stay in the relay, the list of
   machines never comes down, and `otherMachines` is taken out of `settings.update`. The
-  overlay shows no machine picker and no "Other machines" switch there. A comment (`thread.create`, `thread.reply`, `drafts.send`) only
+  overlay shows no machine picker and no "Other machines" switch there. A comment, or a
+  second try of one (`thread.create`, `thread.reply`, `thread.retry`, `drafts.send`), only
   goes out after a click or a key press on the page: right after one, as Chrome tells it
   (`navigator.userActivation`, about 5 seconds), or within 30 seconds of a press the relay
   heard itself (`pointerdown` and `keydown` with `isTrusted`, which a script can't make
@@ -250,6 +251,7 @@ same page in a window of its own (`popup` in `e2e/browser.ts`); a few drive Chro
 over the debugging protocol (`RealPopup`), and save pictures of it in `test-results`. It builds its own copy
 for that, in `node_modules/.cache`, with a certificate of its own for an `https` test site
 (it needs `openssl`), and hides a daemon that runs on this machine from that browser only.
+The tests use ports 47393-47399; `TENCIL_E2E_BASE_PORT` moves them (`e2e/ports.ts`).
 
 ## Releasing
 

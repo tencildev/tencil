@@ -14,19 +14,18 @@ import {
     type Worker,
 } from '@playwright/test';
 import { FakeT3Server } from '@tencildev/testing';
+import { noRealAgents, takeRefusals } from '@tencildev/testing/no-real-agents';
+import { CERTIFICATE, DEPLOYED_HOST, EXTENSION } from './build.ts';
+import { type FakeCloud, startFakeCloud, startSite } from './fake-cloud.ts';
 import {
-    CERTIFICATE,
     CLOUD_PORT,
     DAEMON_PORT,
-    DEPLOYED_HOST,
     DEV_PORT,
-    EXTENSION,
     OPEN_PORT,
     SECURE_PORT,
     SITE_PORT,
     T3_PORT,
-} from './build.ts';
-import { type FakeCloud, startFakeCloud, startSite } from './fake-cloud.ts';
+} from './ports.ts';
 
 export const LOCAL_SITE = `http://localhost:${SITE_PORT}`;
 /** A dev server on this computer: nothing keeps the daemon's overlay from connecting. */
@@ -43,22 +42,34 @@ const repository = realpathSync.native(fileURLToPath(new URL('../../..', import.
  * The real daemon from the built CLI, on a port of these tests' own, with its settings
  * and pins in a folder that is thrown away and a fake T3 Code as its agent. It finds the
  * dev site's project from the port that site listens on, as on a developer's machine.
+ * No other agent can start, and closing it fails the test if one was asked to.
  */
 export async function startDaemon(): Promise<{ close(): Promise<void> }> {
     const home = mkdtempSync(join(tmpdir(), 'tencil-extension-e2e-'));
+    const refusals = join(home, 'refused-agents.log');
     const t3 = await FakeT3Server.start({
         port: T3_PORT,
         protocol: 2,
         token: 'test-token',
+        // With one, the daemon downloads that version's `t3` to pair with it.
+        serverVersion: '',
         projects: [{ id: 'tencil', title: 'tencil', workspaceRoot: repository }],
         reply: () => 'Updated it.',
     });
     const daemon: ChildProcess = spawn(
         'node',
-        [`${repository}/packages/tencil/dist/cli.mjs`, 'daemon', '--port', String(DAEMON_PORT)],
+        [
+            `${repository}/packages/tencil/dist/cli.mjs`,
+            'daemon',
+            '--port',
+            String(DAEMON_PORT),
+            '--provider',
+            't3code',
+        ],
         {
             env: {
                 ...process.env,
+                ...noRealAgents(refusals),
                 TENCIL_T3_URL: t3.url,
                 TENCIL_T3_TOKEN: 'test-token',
                 XDG_CONFIG_HOME: home,
@@ -86,6 +97,8 @@ export async function startDaemon(): Promise<{ close(): Promise<void> }> {
             daemon.kill();
             await gone;
             await t3.close();
+            // Soft: a test that closes it after a failure keeps that failure too.
+            expect.soft(takeRefusals(refusals)).toEqual([]);
         },
     };
 }

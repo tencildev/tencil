@@ -444,6 +444,7 @@ describe('what a page may send', () => {
         'drafts.send',
         'thread.open',
         'thread.reply',
+        'thread.retry',
         'thread.interrupt',
         'thread.resolve',
         'thread.delete',
@@ -814,6 +815,8 @@ describe('what the page hears', () => {
             linked,
             { type: 'thread.removed', threadId: 't1' },
             { type: 'provider.status', provider: { id: 'cloud', label: 'Cloud', state: 'ready' } },
+            { type: 'agent.unavailable', reason: 'The agent is paused.' },
+            { type: 'agent.unavailable' },
             { type: 'error', message: 'Out of credits.', threadId: 't1' },
         ];
         for (const message of messages) site.receive(message);

@@ -1,4 +1,4 @@
-import type { ServerMessage, Viewer } from '@tencildev/protocol';
+import type { ImageAttachment, ServerMessage, Viewer } from '@tencildev/protocol';
 import { FakeAgentProvider } from '@tencildev/testing';
 import { describe, expect, it } from 'vitest';
 import { Bridge, type BridgeClient, mergeMessage } from './bridge.ts';
@@ -39,6 +39,7 @@ function setup(comments = true) {
         project: { name: 'x', root: '/x' },
         version: '0',
         comments,
+        retry: true,
     });
     const received: ServerMessage[] = [];
     const client = (viewer?: Viewer): BridgeClient => {
@@ -288,6 +289,76 @@ describe('comments', () => {
             text: '@tencil try again',
         });
         expect(store.get('pin1')?.provider.threadId).toBe('fake-1');
+    });
+
+    it('hands over a pin that could not start with its comment, element and images', async () => {
+        const { bridge, client, provider, store } = setup();
+        provider.failCreate = true;
+        await pin(bridge, client(ada), '@tencil make it red', { attachments: [screenshot] });
+        expect(store.get('pin1')).toMatchObject({ status: 'error', statusDetail: 'Agent offline' });
+        provider.failCreate = false;
+        await bridge.handle(client(ada), {
+            type: 'thread.reply',
+            threadId: 'pin1',
+            text: '@tencil',
+        });
+        expect(provider.created).toHaveLength(1);
+        expect(provider.created[0]?.text).toContain('make it red');
+        expect(provider.created[0]?.text).toContain('<h1>Hi</h1>');
+        expect(provider.created[0]?.attachments).toEqual([screenshot]);
+    });
+
+    it('tries a pin again with its comment and what the team said, for who can write', async () => {
+        const { bridge, client, provider, store, received } = setup();
+        await pin(bridge, client(ada), 'Too small', { attachments: [screenshot] });
+        provider.failCreate = true;
+        const reply = (text: string) =>
+            bridge.handle(client(ada), { type: 'thread.reply', threadId: 'pin1', text });
+        await reply('@tencil make it bigger');
+        await reply('And rounder');
+        provider.failCreate = false;
+        const messages = store.get('pin1')!.messages;
+
+        const retry = { type: 'thread.retry', threadId: 'pin1' };
+        await bridge.handle(client({ ...bob, access: 'read' }), retry);
+        expect(received.at(-1)).toMatchObject({
+            type: 'error',
+            message: expect.stringContaining('write access'),
+        });
+        expect(provider.created).toHaveLength(0);
+
+        await bridge.handle(client(bob), retry);
+        expect(provider.created).toHaveLength(1);
+        const { text, attachments } = provider.created[0]!;
+        expect(text).toMatch(/^@tencil make it bigger\n/);
+        expect(text).toContain('Ada: Too small');
+        expect(text).toContain('Ada: And rounder');
+        expect(attachments).toEqual([screenshot]);
+        expect(store.get('pin1')).toMatchObject({ status: 'working', messages });
+    });
+
+    it('keeps the screenshot of the element over pasted images when a start fails', async () => {
+        const { bridge, client, provider } = setup();
+        const paste = (name: string) => ({ ...screenshot, name, pasted: true });
+        const first = [screenshot, paste('1'), paste('2'), paste('3')];
+        await pin(bridge, client(ada), 'Too small', { attachments: first });
+        const ask = (attachments: ImageAttachment[]) =>
+            bridge.handle(client(ada), {
+                type: 'thread.reply',
+                threadId: 'pin1',
+                text: '@tencil',
+                attachments,
+            });
+        provider.failCreate = true;
+        await ask([paste('4')]);
+        provider.failCreate = false;
+        await ask([]);
+        expect(provider.created[0]?.attachments).toEqual([
+            screenshot,
+            paste('2'),
+            paste('3'),
+            paste('4'),
+        ]);
     });
 
     it("doesn't start a second agent thread while one is starting", async () => {

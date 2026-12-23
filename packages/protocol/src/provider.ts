@@ -54,6 +54,10 @@ export interface Provider {
     /** Deep link into the provider UI for a thread, when it has one. */
     threadUrl(providerThreadId: string): string | undefined;
     createThread(input: CreateThreadInput): Promise<CreatedThread>;
+    /**
+     * Rejects when the message didn't get there; the bridge says so on the pin. A turn that is
+     * running goes on, so don't report an error for that one.
+     */
     sendMessage(input: SendMessageInput): Promise<void>;
     interrupt(providerThreadId: string): Promise<void>;
     /** Archive a thread `createThread` marked `archivable`, once its pins are resolved. Optional. */

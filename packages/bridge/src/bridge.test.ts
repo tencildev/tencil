@@ -695,7 +695,7 @@ describe('Bridge', () => {
             });
             expect(received.at(-1)).toMatchObject({
                 type: 'error',
-                message: "This thread can't switch to fake/nope",
+                message: "Couldn't switch the model: this thread doesn't offer fake/nope",
             });
 
             // A switch comes after the comment, never in the same millisecond.

@@ -1,7 +1,14 @@
 import { computed, signal } from '@preact/signals';
-import type { Anchor, ElementContext, ProviderInfo, Workspace } from '@tencildev/protocol';
+import type {
+    Anchor,
+    ElementContext,
+    ProviderInfo,
+    ProviderThreadSummary,
+    Workspace,
+} from '@tencildev/protocol';
 import { pinBlocked } from './cloud-auth.ts';
-import { provider, send, settings, threads } from './connection.ts';
+import { provider, type RunSide, send, settings, threads } from './connection.ts';
+import type { PastedImage } from './pasted-image.ts';
 import type { Point } from './position.ts';
 
 export type Mode = 'idle' | 'picking';
@@ -17,6 +24,27 @@ export interface Draft {
     measuredTo?: { element: Element; label: string; parent: boolean };
     /** Made by dragging a box: `element` is the one holding everything in it. */
     area?: DraftArea;
+    /** Closed while it was being sent, and then it couldn't be: what its box opens with. */
+    unsent?: UnsentComment;
+}
+
+export interface UnsentComment {
+    text: string;
+    images: PastedImage[];
+    /** The page it was made on, the only one it comes back on. */
+    page: string;
+    /** Where its box was, for when its element is gone. */
+    point: Point;
+    /** Where it was going, whatever other comments were set to since. */
+    to: {
+        side: RunSide;
+        batch: boolean;
+        /** The thread it continues, on the model picked for it. */
+        thread: ProviderThreadSummary | null;
+        model: string | null;
+    };
+    /** It opened by itself while the user was in the page: focus stays there. */
+    leaveFocus?: boolean;
 }
 
 export interface DraftArea {
@@ -52,6 +80,14 @@ export const openThreadId = signal<string | null>(null);
 /** An image from a thread, shown full size over the page. */
 export const viewedImage = signal<{ src: string; alt: string } | null>(null);
 export const inboxOpen = signal(false);
+/**
+ * The pins list was opened over the open thread, where there is no room for both. The next
+ * thread to open goes over the list again.
+ */
+export const listInFront = signal(false);
+openThreadId.subscribe(() => {
+    listInFront.value = false;
+});
 export const settingsOpen = signal(false);
 export type SettingsSection =
     | 'overview'

@@ -34,6 +34,8 @@ const server = await FakeT3Server.start({
     label: 'Studio',
     // Roomier than the MacBook, so Auto balance starts here while no agent works here.
     load: { cpuCount: 16, cpuUsedPercent: 10, memoryAvailableGb: 24, memoryTotalGb: 32 },
+    // Set, or new threads would run on the model of the last one, whichever test that was from.
+    settings: { defaultModelSelection: { instanceId: 'codex', model: 'gpt-test' } },
     // What the stand-in `t3` CLI prints, so Tencil signs in to `/mcp` as it would for real.
     pairingCode: process.env.FAKE_T3_PAIRING_CODE,
     projects: [
@@ -98,6 +100,11 @@ const server = await FakeT3Server.start({
             ? [{ type: 'file_change', durationMs: 3000, fields: { fileName: 'src/app.tsx' } }]
             : [],
     ...(demo ? { protocol: 2 as const, tools: DEMO_TOOLS } : {}),
+    // Its first line only: words that didn't get there come along with the next message.
+    refuse: text =>
+        /^refuse this/i.test(text)
+            ? 'Usage limit reached. See https://example.com/usage.'
+            : undefined,
     providers: [
         CODEX_PROVIDER,
         {

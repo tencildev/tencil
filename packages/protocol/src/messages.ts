@@ -172,6 +172,12 @@ export const ClientMessage = z.discriminatedUnion('type', [
         /** For a queued comment: the batch to send once the project is there. */
         drafts: QueuedDrafts.optional(),
     }),
+    /**
+     * Start a pin whose agent never started again (`error`, no `provider.threadId`): the same
+     * comment, element and images, with the provider, model and machine picked now. Only
+     * where `ready.retry` is set.
+     */
+    z.object({ type: z.literal('thread.retry'), threadId: z.string() }),
     /** Track an existing provider thread without pinning it to an element. */
     z.object({
         type: z.literal('thread.open'),
@@ -384,6 +390,13 @@ export type ServerMessage =
           comments?: boolean;
           /** Who can be mentioned, when `comments` is on. */
           members?: Member[];
+          /** Takes `thread.retry`. Older bridges leave it out: the overlay then doesn't offer it. */
+          retry?: boolean;
+          /**
+           * Why the agent can't start for this viewer right now, in plain text that may hold a
+           * web address. Left out when it can. `agent.unavailable` changes it later.
+           */
+          agentUnavailable?: string;
           /** Local daemon only: the latest version and any update in progress. */
           update?: UpdateStatus;
       }
@@ -402,6 +415,11 @@ export type ServerMessage =
     /** Tencil Cloud: sign in first (no token, or one it no longer accepts). */
     | { type: 'auth.required'; signIn: CloudSignIn; reason?: string }
     | { type: 'provider.status'; provider: ProviderInfo }
+    /**
+     * `ready.agentUnavailable` changed for this viewer; without a `reason` the agent can start
+     * again. Only something to show: the bridge still decides when a message comes in.
+     */
+    | { type: 'agent.unavailable'; reason?: string }
     | { type: 'settings'; settings: ProjectSettings }
     /**
      * Local daemon: this site isn't allowed to connect yet. The developer can allow it

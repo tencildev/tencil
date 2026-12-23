@@ -1,4 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { takeRefusals } from '@tencildev/testing/no-real-agents';
+import { cleanSlate } from './clean-slate';
 import { ports } from './ports';
 
 /**
@@ -24,6 +26,73 @@ async function pinElement(page: Page, target: string, prompt: string) {
     await composer.fill(prompt);
     await composer.press('Enter');
 }
+
+/** The playground with one pin whose agent is done, its thread closed. */
+async function openWithPin(page: Page, prompt = 'Make this button green') {
+    await openPlayground(page);
+    await pinElement(page, 'Choose Pro', prompt);
+    await expect(overlay(page).locator('.pin.pin-done')).toHaveCount(1, { timeout: 10_000 });
+    await overlay(page).locator('.thread').getByTitle('Close (Esc)').click();
+    await expect(overlay(page).locator('.thread')).toHaveCount(0);
+}
+
+/** Pastes a picture, wide enough to be scaled down, into a field of the overlay. */
+async function pasteImage(field: Locator) {
+    await field.evaluate(async (textarea, edge) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = edge;
+        canvas.height = 40;
+        canvas.getContext('2d')!.fillRect(0, 0, edge, 40);
+        const blob = await new Promise<Blob | null>(done => canvas.toBlob(done));
+        const data = new DataTransfer();
+        data.items.add(new File([blob!], 'image.png', { type: 'image/png' }));
+        textarea.dispatchEvent(
+            new ClipboardEvent('paste', {
+                clipboardData: data,
+                bubbles: true,
+                composed: true,
+                cancelable: true,
+            }),
+        );
+    }, 2400);
+}
+
+/** The daemon, for as long as a test wants it there, and what the page sends to it. */
+interface Daemon {
+    online: boolean;
+    /** Asks for a sign-in, as Tencil Cloud does, until this is turned off again. */
+    signIn?: boolean;
+    disconnect: () => void;
+    sent: Array<{ type: string } & Record<string, unknown>>;
+}
+
+async function routeDaemon(page: Page): Promise<Daemon> {
+    const daemon: Daemon = { online: true, disconnect: () => {}, sent: [] };
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        if (!daemon.online) {
+            void ws.close();
+            return;
+        }
+        const server = ws.connectToServer();
+        ws.onMessage(data => {
+            daemon.sent.push(JSON.parse(String(data)));
+            server.send(data);
+        });
+        daemon.disconnect = () => {
+            daemon.online = false;
+            void ws.close();
+        };
+    });
+    return daemon;
+}
+
+const connected = (page: Page) => overlay(page).locator('.status-dot.status-ok');
+
+test.beforeEach(cleanSlate);
+// Every comment is for the fake T3 Code: one that went to another agent fails its test.
+test.afterEach(() => {
+    expect(takeRefusals(process.env.TENCIL_REFUSED_AGENTS as string)).toEqual([]);
+});
 
 test('connects to the agent through the bridge', async ({ page }) => {
     await openPlayground(page);
@@ -85,9 +154,8 @@ test('shows the screenshot the agent takes and opens it full size', async ({ pag
     await expect(overlay(page).locator('.status-dot.status-ok')).toBeVisible({ timeout: 15_000 });
     await overlay(page).locator('.pin .pin-body').last().click();
     await expect(overlay(page).locator('.thread .message-image img')).toBeVisible();
-    // Later tests count the pins on the page.
     await overlay(page).getByRole('button', { name: 'Delete' }).click();
-    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+    await expect(overlay(page).locator('.pin')).toHaveCount(0);
 });
 
 test('sends pasted images along with a comment and a reply', async ({ page }) => {
@@ -104,36 +172,15 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
             sent.push(JSON.parse(String(payload)));
         }),
     );
-    const paste = (selector: string) =>
-        overlay(page)
-            .locator(selector)
-            .evaluate(async (textarea, edge) => {
-                const canvas = document.createElement('canvas');
-                canvas.width = edge;
-                canvas.height = 40;
-                canvas.getContext('2d')!.fillRect(0, 0, edge, 40);
-                const blob = await new Promise<Blob | null>(done => canvas.toBlob(done));
-                const data = new DataTransfer();
-                data.items.add(new File([blob!], 'image.png', { type: 'image/png' }));
-                textarea.dispatchEvent(
-                    new ClipboardEvent('paste', {
-                        clipboardData: data,
-                        bubbles: true,
-                        composed: true,
-                        cancelable: true,
-                    }),
-                );
-            }, 2400);
-
     await openPlayground(page);
     await page.keyboard.press('c');
     await page.getByRole('button', { name: 'Choose Pro' }).click();
     const composer = overlay(page).locator('.composer');
-    await paste('.composer textarea');
+    await pasteImage(composer.locator('textarea'));
     await expect(composer.locator('.prompt-image')).toHaveCount(1);
     await composer.getByRole('button', { name: 'Remove image 1' }).click();
     await expect(composer.locator('.prompt-image')).toHaveCount(0);
-    await paste('.composer textarea');
+    await pasteImage(composer.locator('textarea'));
     await expect(composer.locator('.prompt-image')).toHaveCount(1);
     // The comment box moves up to fit the image.
     await expect(composer.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 });
@@ -147,7 +194,7 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
         expect.objectContaining(image),
     ]);
 
-    await paste('.thread textarea');
+    await pasteImage(thread.locator('textarea'));
     await expect(thread.locator('.prompt-image')).toHaveCount(1);
     await thread.locator('textarea').fill('And this');
     await thread.locator('textarea').press('Enter');
@@ -159,13 +206,57 @@ test('sends pasted images along with a comment and a reply', async ({ page }) =>
         expect.objectContaining(image),
     ]);
 
-    // The other tests count pins from a clean slate.
+    // The panel gets shorter once the agent is done, which moves its buttons.
+    await expect(thread.getByText('Working…')).toHaveCount(0);
     await thread.getByRole('button', { name: 'Delete' }).click();
-    await expect(overlay(page).locator('.pin')).toHaveCount(1);
+    await expect(overlay(page).locator('.pin')).toHaveCount(0);
+});
+
+test('keeps the buttons of a thread under the pointer when it gets shorter', async ({ page }) => {
+    const thread = overlay(page).locator('.thread');
+    const text = thread.locator('textarea');
+    const height = () => thread.evaluate(panel => (panel as HTMLElement).offsetHeight);
+    // Low on the page the panel stands on the window's edge: its header moves with its height.
+    const checkButtons = async () => {
+        await text.fill('One');
+        await page.mouse.move(5, 5);
+        await nextFrames(page);
+        const short = await height();
+        for (const name of ['Send', 'Delete']) {
+            await text.fill('One\nTwo\nThree\nFour');
+            await expect.poll(height).toBeGreaterThan(short);
+            const button = thread.getByRole('button', { name, exact: name === 'Send' });
+            await button.hover();
+            const before = await button.boundingBox();
+            await text.fill('One');
+            await nextFrames(page);
+            expect(await button.boundingBox()).toEqual(before);
+        }
+        // Off the panel it takes the height it needs again.
+        await page.mouse.move(5, 5);
+        await expect.poll(height).toBe(short);
+    };
+
+    await openWithPin(page);
+    await overlay(page).locator('.pin .pin-body').click();
+    await settledBox(thread, 380);
+    await checkButtons();
+    await page.keyboard.press('Escape');
+
+    // A queued comment has no messages, only its text.
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await overlay(page).locator('.composer').getByRole('button', { name: 'Batch' }).click();
+    await overlay(page).locator('.composer textarea').fill('Rename to Business');
+    await overlay(page).locator('.composer textarea').press('Enter');
+    await page.keyboard.press('Escape');
+    await overlay(page).locator('.pin.pin-queued .pin-body').click();
+    await settledBox(thread, 380);
+    await checkButtons();
 });
 
 test('continues the conversation and keeps pins across reloads', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     // The pin itself is a 0×0 anchor; its body is what you see and click.
     await overlay(page).locator('.pin .pin-body').first().click();
     const reply = overlay(page).locator('.thread textarea');
@@ -180,13 +271,13 @@ test('continues the conversation and keeps pins across reloads', async ({ page }
 });
 
 test('opens a thread at its latest message', async ({ page }) => {
+    await openWithPin(page, ['Make this button', 'green', 'and', 'a', 'bit', 'bigger'].join('\n'));
     // A short window so the conversation overflows the thread panel.
     await page.setViewportSize({ width: 1280, height: 360 });
-    await openPlayground(page);
     await page.getByRole('button', { name: 'Choose Pro' }).scrollIntoViewIfNeeded();
     await overlay(page).locator('.pin .pin-body').first().click();
     const messages = overlay(page).locator('.thread .messages');
-    await expect(messages.locator('.message-assistant')).toHaveCount(2);
+    await expect(messages.locator('.message-assistant')).toHaveCount(1);
     await expect
         .poll(() =>
             messages.evaluate(element => ({
@@ -198,7 +289,7 @@ test('opens a thread at its latest message', async ({ page }) => {
 });
 
 test('drags a pin onto another element and keeps it there', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     const pin = overlay(page).locator('.pin .pin-body').first();
     const from = (await pin.boundingBox())!;
     const heading = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
@@ -222,7 +313,7 @@ test('drags a pin onto another element and keeps it there', async ({ page }) => 
 });
 
 test('keeps a pin dragged past the window edge at that edge', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     const pin = overlay(page).locator('.pin .pin-body').first();
     const from = (await pin.boundingBox())!;
     const grab = { x: from.x + 6, y: from.y + from.height / 2 };
@@ -282,16 +373,16 @@ test('drags the composer out of the way until it closes', async ({ page }) => {
 });
 
 test('drags the thread panel by its header and puts it back on reopen', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     await overlay(page).locator('.pin .pin-body').first().click();
     const thread = overlay(page).locator('.thread');
     const header = thread.locator('.thread-header');
     const from = await settledBox(thread, 380);
 
     const number = (await header.locator('.thread-number').boundingBox())!;
-    await dragBy(page, number.x + 4, number.y + number.height / 2, 300, -150);
+    await dragBy(page, number.x + 4, number.y + number.height / 2, -300, -150);
     const moved = (await thread.boundingBox())!;
-    expect(Math.abs(moved.x - (from.x + 300))).toBeLessThan(2);
+    expect(Math.abs(moved.x - (from.x - 300))).toBeLessThan(2);
     expect(Math.abs(moved.y - (from.y - 150))).toBeLessThan(2);
 
     // Buttons in the header still click instead of dragging.
@@ -302,7 +393,7 @@ test('drags the thread panel by its header and puts it back on reopen', async ({
 });
 
 test("lists the agent's threads and opens one in the dock", async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     await overlay(page).locator('.tool[title="Pins"]').click();
     await overlay(page).getByRole('button', { name: 'T3 Code', exact: true }).click();
     const row = overlay(page).locator('.provider-item').first();
@@ -466,7 +557,7 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
     };
 
     // Added once the overlay is there: the page never hears the key.
-    await openPlayground(page);
+    await openWithPin(page);
     await page.evaluate(shortcut, 'document' as const);
     await typeReply();
     expect(await taken()).toEqual({ count: 0 });
@@ -487,7 +578,7 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
 
 test('keeps the shortcuts on after a click on a button in a thread', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-write']);
-    await openPlayground(page);
+    await openWithPin(page);
     const pin = overlay(page).locator('.pin .pin-body').first();
     const thread = overlay(page).locator('.thread');
     const commenting = overlay(page).locator('.tool-active', { hasText: 'Comment' });
@@ -598,7 +689,7 @@ test('comments on the selected text without picking', async ({ page }) => {
 });
 
 test('closes the thread once it is resolved', async ({ page }) => {
-    await openPlayground(page);
+    await openWithPin(page);
     await overlay(page).locator('.pin .pin-body').first().click();
     const thread = overlay(page).locator('.thread');
     await expect(thread).toBeVisible();
@@ -641,7 +732,7 @@ test('picks the agent and model new threads run on', async ({ page }) => {
     await page.getByRole('heading', { level: 1 }).click();
     const composer = overlay(page).locator('.composer');
     const toggle = composer.locator('.model-toggle');
-    // Nothing set in T3 Code: its first ready agent's default model.
+    // The default set in T3 Code.
     await expect(toggle).toHaveText('GPT Test');
     await toggle.click();
     await composer.getByRole('option', { name: 'Claude Test Mini' }).click();
@@ -905,10 +996,8 @@ test('closes an open menu of the comment box with Escape, not the box', async ({
     await expect(composer).toHaveCount(0);
 });
 
-test('closes the workspace menu where no press is heard, and before the next comment', async ({
-    page,
-}) => {
-    await openPlayground(page);
+/** An iframe in a corner of the page, which keeps its presses to itself. */
+async function addFrame(page: Page) {
     await page.evaluate(() => {
         const frame = document.createElement('iframe');
         frame.title = 'Preview';
@@ -916,6 +1005,13 @@ test('closes the workspace menu where no press is heard, and before the next com
         frame.style.cssText = 'position:fixed;left:0;bottom:0;width:150px;height:100px';
         document.body.append(frame);
     });
+}
+
+test('closes the workspace menu where no press is heard, and before the next comment', async ({
+    page,
+}) => {
+    await openPlayground(page);
+    await addFrame(page);
     await overlay(page).getByRole('button', { name: 'Ruler', exact: true }).click();
     await overlay(page).locator('.tool[title="Comment (C)"]').click();
     const heading = page.getByRole('heading', { level: 1 });
@@ -926,7 +1022,7 @@ test('closes the workspace menu where no press is heard, and before the next com
     const toggle = composer.locator('.workspace-toggle');
     const menu = composer.locator('.workspace-menu');
 
-    // In an iframe, which keeps its presses to itself.
+    // In an iframe.
     await toggle.click();
     await expect(menu).toBeVisible();
     await page.frameLocator('iframe[title="Preview"]').getByText('Preview').click();
@@ -955,6 +1051,96 @@ test('closes the workspace menu where no press is heard, and before the next com
     await heading.click();
     await expect(composer).toBeVisible();
     await expect(menu).toHaveCount(0);
+});
+
+test('tries a pin that could not start again, on the machine picked now', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    const machine = composer.locator('.machine-toggle');
+    await machine.click();
+    await composer.getByRole('option', { name: 'Mac mini' }).click();
+    await expect(machine).toHaveText('Mac mini');
+    await composer.locator('textarea').fill('Make the heading blue');
+    await composer.locator('textarea').press('Enter');
+
+    // The project isn't there: trying again says so again.
+    const thread = overlay(page).locator('.thread');
+    const reason = thread.locator('.status-error');
+    const tryAgain = thread.getByRole('button', { name: 'Try again' });
+    await expect(reason).toContainText('Mac mini has no T3 Code project');
+    await tryAgain.click();
+    await expect(reason).toContainText('Mac mini has no T3 Code project');
+
+    // Back to this machine, for this pin and the tests after this one.
+    await thread.getByTitle('Close (Esc)').click();
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await machine.click();
+    await composer.getByRole('option', { name: /^Studio/ }).click();
+    await expect(machine).toHaveText('Studio');
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+
+    await overlay(page).locator('.pin .pin-body').last().click();
+    await expect(thread.locator('.message-user')).toHaveText('Make the heading blue');
+    await tryAgain.click();
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 15_000,
+    });
+    await expect(tryAgain).toHaveCount(0);
+    await expect(thread.locator('.message-user')).toHaveCount(1);
+    await expect(thread.locator('.machine-tag')).toHaveCount(0);
+    await thread.getByTitle(/^Delete pin/).click();
+});
+
+test('says a reply was not sent, and sends it along with the next one', async ({ page }) => {
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer textarea');
+    await composer.fill('Make the heading blue');
+    await composer.press('Enter');
+
+    const thread = overlay(page).locator('.thread');
+    const answers = thread.locator('.message-assistant');
+    const reason = thread.locator('.status-error');
+    const note = thread.locator('.message-system');
+    const working = thread.getByText('Working…');
+    const reply = thread.locator('textarea');
+    await expect(answers).toHaveCount(1, { timeout: 15_000 });
+    await expect(working).toHaveCount(0);
+
+    await reply.fill('Refuse this: make it bigger too');
+    await reply.press('Enter');
+    await expect(reason).toContainText('Usage limit reached. See example.com/usage.');
+    await expect(working).toHaveCount(0);
+    await expect(thread.locator('.message-user').last()).toHaveText(
+        'Refuse this: make it bigger too',
+    );
+    await expect(note).toHaveText("Couldn't send this to the agent");
+
+    await reply.fill('Try again, and take your time');
+    await reply.press('Enter');
+    await expect(working).toBeVisible();
+    await expect(reason).toHaveCount(0);
+    await expect(note).toHaveCount(0);
+    await expect(thread.locator('.message-user')).toHaveCount(3);
+
+    // The turn goes on without a reply that is refused meanwhile.
+    await reply.fill('Refuse this as well');
+    await reply.press('Enter');
+    await expect(note).toHaveText(
+        "Couldn't send this to the agent: Usage limit reached. See example.com/usage.",
+    );
+    await expect(note.getByRole('link')).toHaveAttribute('href', 'https://example.com/usage');
+    await expect(working).toBeVisible();
+    await expect(thread.locator('.message-working')).toHaveText('Try again, and take your time');
+    await expect(answers).toHaveCount(2, { timeout: 15_000 });
+    await expect(working).toHaveCount(0);
+    await expect(reason).toHaveCount(0);
+    await thread.getByTitle(/^Delete pin/).click();
 });
 
 test('clones the project onto a machine that lacks it, then starts there', async ({ page }) => {
@@ -1143,6 +1329,457 @@ test('lets Auto balance start a pin here, and the next one elsewhere while that 
     await expect(machine).toHaveText('Studio');
 });
 
+/**
+ * A comment waits for its element's source file, but not forever. After this a held file
+ * holds the comment however slow the machine is: that one timer (1.5 s) never fires.
+ */
+async function waitForSources(page: Page) {
+    await page.addInitScript(() => {
+        const original = window.setTimeout.bind(window);
+        window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+            ms === 1500 ? 0 : original(run, ms, ...rest)) as typeof window.setTimeout;
+    });
+}
+
+/** Keeps a source file from being read, on an open page, until the returned function is called. */
+async function holdSource(page: Page, file: string): Promise<() => void> {
+    let release = () => {};
+    const held = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    await page.route(`**/${file}`, async route => {
+        await held;
+        await route.continue();
+    });
+    return release;
+}
+
+test('leaves what you do while a comment saves alone', async ({ page }) => {
+    await waitForSources(page);
+    await openPlayground(page);
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    const batchToggle = composer.getByRole('button', { name: 'Batch' });
+    const comment = overlay(page).locator('.tool[title="Comment (C)"]');
+    const queued = overlay(page).locator('.pin.pin-queued');
+
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await batchToggle.click();
+    await input.fill('Make the heading bigger');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+    // Another comment goes out while the first one still saves.
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await input.fill('Rename to Business');
+    await input.press('Enter');
+    await expect(queued).toHaveCount(1);
+    // Done commenting: the first one doesn't start picking again once it is queued.
+    await page.keyboard.press('Escape');
+    await expect(comment).not.toHaveClass(/tool-active/);
+    releaseHero();
+    await expect(queued).toHaveCount(2);
+    await expect(comment).not.toHaveClass(/tool-active/);
+
+    // Straight on to selected text, in the same box: what is typed there stays.
+    const releaseNavbar = await holdSource(page, 'navbar.tsx');
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await input.fill('Rename to Log in');
+    await input.press('Enter');
+    await page.getByRole('heading', { name: 'Hobby' }).selectText();
+    await comment.click();
+    await expect(composer.locator('.chip')).toContainText('h2');
+    await input.fill('Make this one blue');
+    await expect(queued).toHaveCount(2);
+    releaseNavbar();
+    await expect(queued).toHaveCount(3);
+    await expect(input).toHaveValue('Make this one blue');
+
+    // One comment at a time and an empty queue again, for the tests after this one.
+    await batchToggle.click();
+    await input.press('Escape');
+    await expect(composer).toHaveCount(0);
+    for (const left of [2, 1, 0]) {
+        await queued.first().locator('.pin-body').click();
+        await overlay(page)
+            .locator('.thread')
+            .getByTitle(/^Delete pin/)
+            .click();
+        await expect(queued).toHaveCount(left);
+    }
+});
+
+test('sends a comment for the page it was made on, and keeps one that cannot go out', async ({
+    page,
+}) => {
+    await waitForSources(page);
+    const sent: Array<{ prompt: string; pageUrl: string }> = [];
+    let online = true;
+    let disconnect = () => {};
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        if (!online) {
+            void ws.close();
+            return;
+        }
+        const server = ws.connectToServer();
+        disconnect = () => {
+            online = false;
+            void ws.close();
+        };
+        ws.onMessage(data => {
+            const message = JSON.parse(String(data));
+            // Kept from the daemon, so no pin is left for the tests after this one.
+            if (message.type === 'thread.create') sent.push(message);
+            else server.send(data);
+        });
+    });
+    await openPlayground(page);
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    const input = overlay(page).locator('.composer textarea');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading bigger');
+    await input.press('Enter');
+    await page.evaluate(() => history.pushState(null, '', '/elsewhere'));
+    await expect(input).toHaveCount(0);
+    expect(sent).toHaveLength(0);
+    releaseHero();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(new URL(sent[0]!.pageUrl).pathname).toBe('/');
+    // The page the user went to doesn't get its thread opened.
+    await expect(overlay(page).locator('.thread')).toHaveCount(0);
+
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading red');
+    disconnect();
+    await expect(overlay(page).locator('.status-dot.status-ok')).toHaveCount(0);
+    await input.press('Enter');
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await expect(input).toHaveValue('Make the heading red');
+    expect(sent).toHaveLength(1);
+});
+
+test('keeps a reply that cannot go out, with its image, and sends it later', async ({ page }) => {
+    const daemon = await routeDaemon(page);
+    await openWithPin(page);
+    await overlay(page).locator('.pin .pin-body').click();
+    const thread = overlay(page).locator('.thread');
+    const reply = thread.locator('textarea');
+    await reply.fill('Also make it bigger');
+    await pasteImage(reply);
+    await expect(thread.locator('.prompt-image')).toHaveCount(1);
+
+    daemon.disconnect();
+    await expect(connected(page)).toHaveCount(0);
+    await reply.press('Enter');
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await expect(reply).toHaveValue('Also make it bigger');
+    await expect(thread.locator('.prompt-image')).toHaveCount(1);
+
+    daemon.online = true;
+    await expect(connected(page)).toHaveCount(1, { timeout: 10_000 });
+    await reply.press('Enter');
+    await expect(thread.locator('.message-user').last()).toHaveText('Also make it bigger');
+    await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
+    await expect(reply).toHaveValue('');
+    await expect(thread.locator('.prompt-image')).toHaveCount(0);
+    const replies = daemon.sent.filter(message => message.type === 'thread.reply');
+    expect(replies).toEqual([
+        expect.objectContaining({
+            text: 'Also make it bigger',
+            attachments: [expect.objectContaining({ mimeType: 'image/png' })],
+        }),
+    ]);
+});
+
+test('keeps a queued comment open when its change cannot be saved', async ({ page }) => {
+    const daemon = await routeDaemon(page);
+    await openPlayground(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    await composer.getByRole('button', { name: 'Batch' }).click();
+    await composer.locator('textarea').fill('Make the heading bigger');
+    await composer.locator('textarea').press('Enter');
+    await expect(overlay(page).locator('.toolbar-hint')).toContainText('Click any element');
+    await page.keyboard.press('Escape');
+    await overlay(page).locator('.pin.pin-queued .pin-body').click();
+    const thread = overlay(page).locator('.thread');
+    const edit = thread.locator('textarea');
+    await expect(edit).toHaveValue('Make the heading bigger');
+
+    daemon.disconnect();
+    await expect(connected(page)).toHaveCount(0);
+    await edit.fill('Make the heading much bigger');
+    await edit.press('Enter');
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await expect(edit).toHaveValue('Make the heading much bigger');
+
+    daemon.online = true;
+    await expect(connected(page)).toHaveCount(1, { timeout: 10_000 });
+    await edit.press('Enter');
+    await expect(thread).toHaveCount(0);
+    await overlay(page).locator('.pin.pin-queued .pin-body').click();
+    await expect(edit).toHaveValue('Make the heading much bigger');
+});
+
+test('opens a comment again that was closed while it saved and could not go out', async ({
+    page,
+}) => {
+    await waitForSources(page);
+    const daemon = await routeDaemon(page);
+    await openPlayground(page);
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading bigger');
+    await pasteImage(input);
+    await expect(composer.locator('.prompt-image')).toHaveCount(1);
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+
+    // Another comment is being written when the first one turns out not to go out.
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await input.fill('Rename to Business');
+    daemon.disconnect();
+    await expect(connected(page)).toHaveCount(0);
+    releaseHero();
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await expect(input).toHaveValue('Rename to Business');
+    await expect(composer.locator('.prompt-image')).toHaveCount(0);
+
+    // Out of the way: the first one is back, with all that was in it.
+    await input.press('Escape');
+    await expect(composer.locator('.chip')).toContainText('Hero');
+    await expect(input).toHaveValue('Make the heading bigger');
+    await expect(composer.locator('.prompt-image')).toHaveCount(1);
+
+    daemon.online = true;
+    await expect(connected(page)).toHaveCount(1, { timeout: 10_000 });
+    await input.press('Enter');
+    await expect(overlay(page).locator('.thread .message-user')).toHaveText(
+        'Make the heading bigger',
+    );
+    await expect(composer).toHaveCount(0);
+    const created = daemon.sent.filter(message => message.type === 'thread.create');
+    expect(created).toEqual([
+        expect.objectContaining({
+            prompt: 'Make the heading bigger',
+            attachments: [expect.objectContaining({ mimeType: 'image/png' })],
+        }),
+    ]);
+
+    // Closed by hand, it stays closed.
+    await overlay(page).locator('.thread').getByTitle('Close (Esc)').click();
+    await expect(composer).toHaveCount(0);
+});
+
+test('lets a comment that came back be thrown away', async ({ page }) => {
+    await waitForSources(page);
+    const daemon = await routeDaemon(page);
+    await openPlayground(page);
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading bigger');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+    daemon.disconnect();
+    await expect(connected(page)).toHaveCount(0);
+    releaseHero();
+    await expect(input).toHaveValue('Make the heading bigger');
+    await input.press('Escape');
+    await expect(composer).toHaveCount(0);
+    // The next comment starts empty, on its own element.
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await expect(input).toHaveValue('');
+});
+
+test('sends a comment that came back where it was going', async ({ page }) => {
+    await waitForSources(page);
+    const daemon = await routeDaemon(page);
+    await openWithPin(page);
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    const composer = overlay(page).locator('.composer');
+    const input = composer.locator('textarea');
+    const target = composer.locator('.composer-provider');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await target.click();
+    await composer.locator('.target-option').nth(1).click();
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: 'Claude Test Mini' }).click();
+    await input.fill('Tighten the heading');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+
+    // The next one is for a new thread.
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Team' }).click();
+    await target.click();
+    await composer.locator('.target-option').first().click();
+    await expect(target).toContainText('New T3 Code thread');
+    daemon.disconnect();
+    await expect(connected(page)).toHaveCount(0);
+    releaseHero();
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await input.press('Escape');
+
+    await expect(input).toHaveValue('Tighten the heading');
+    await expect(target).toContainText('Make this button green');
+    daemon.online = true;
+    await expect(connected(page)).toHaveCount(1, { timeout: 10_000 });
+    await expect(composer.locator('.model-toggle')).toHaveText('Claude Test Mini');
+    daemon.sent.length = 0;
+    await input.press('Enter');
+    await expect
+        .poll(() => daemon.sent.filter(message => message.type === 'thread.create'))
+        .toEqual([
+            expect.objectContaining({
+                prompt: 'Tighten the heading',
+                providerThreadId: expect.any(String),
+                model: expect.stringContaining('claude'),
+            }),
+        ]);
+    // Until the agent is done, so the next test starts without it.
+    await expect(overlay(page).locator('.thread .message-assistant')).toHaveCount(2, {
+        timeout: 10_000,
+    });
+});
+
+test('leaves what you type in the page alone when a comment comes back', async ({ page }) => {
+    await waitForSources(page);
+    const daemon = await routeDaemon(page);
+    await openPlayground(page);
+    await page.evaluate(() => {
+        const field = document.createElement('input');
+        field.id = 'page-field';
+        document.body.prepend(field);
+    });
+    const releaseHero = await holdSource(page, 'hero.tsx');
+    const input = overlay(page).locator('.composer textarea');
+    const field = page.locator('#page-field');
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    await input.fill('Make the heading bigger');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(input).toHaveCount(0);
+
+    await field.click();
+    await page.keyboard.type('Ada ');
+    daemon.disconnect();
+    await expect(connected(page)).toHaveCount(0);
+    releaseHero();
+    await expect(input).toHaveValue('Make the heading bigger');
+    // The box takes focus, when it does, only after it is drawn.
+    await page.waitForTimeout(300);
+    await page.keyboard.type('Lovelace');
+    await expect(field).toHaveValue('Ada Lovelace');
+    await expect(input).toHaveValue('Make the heading bigger');
+});
+
+// The overlay looks every so often whether the page changed. A comment that fails between two
+// looks must not open for a moment and then close for good.
+for (const [when, noticed] of [
+    ['just after you went to another page', false],
+    ['just after you came back from another page', true],
+] as const) {
+    test(`keeps a comment that could not go out ${when}`, async ({ page }) => {
+        // Here it looks when the test says so.
+        await page.addInitScript(() => {
+            const every = window.setInterval.bind(window);
+            const held = window as unknown as { holdPageCheck?: boolean };
+            window.setInterval = ((run: () => void, ms: number) =>
+                every(() => {
+                    if (ms !== 400 || !held.holdPageCheck) run();
+                }, ms)) as typeof window.setInterval;
+        });
+        const holdPageCheck = (on: boolean) =>
+            page.evaluate(hold => void Object.assign(window, { holdPageCheck: hold }), on);
+        const goTo = (path: string) => page.evaluate(to => history.pushState(null, '', to), path);
+        await waitForSources(page);
+        const daemon = await routeDaemon(page);
+        await openPlayground(page);
+        const releaseHero = await holdSource(page, 'hero.tsx');
+        const composer = overlay(page).locator('.composer');
+        const input = composer.locator('textarea');
+        await page.keyboard.press('c');
+        await page.getByRole('heading', { level: 1 }).click();
+        await input.fill('Make the heading bigger');
+        await input.press('Enter');
+        daemon.disconnect();
+        await expect(connected(page)).toHaveCount(0);
+
+        if (noticed) {
+            await goTo('/elsewhere');
+            await expect(composer).toHaveCount(0);
+        }
+        await holdPageCheck(true);
+        await goTo(noticed ? '/' : '/elsewhere');
+        releaseHero();
+        await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+        if (noticed) await expect(composer).toHaveCount(0);
+        await holdPageCheck(false);
+        if (!noticed) {
+            await expect(composer).toHaveCount(0);
+            await goTo('/');
+        }
+        await expect(input).toHaveValue('Make the heading bigger');
+    });
+}
+
+test('keeps a comment on its pin when the model of its thread cannot be switched', async ({
+    page,
+}) => {
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        const server = ws.connectToServer();
+        ws.onMessage(data => {
+            const message = JSON.parse(String(data));
+            // Offered when it was picked, and gone by the time the comment is sent.
+            if (message.model) message.model = 'claudeAgent/claude-gone';
+            server.send(JSON.stringify(message));
+        });
+    });
+    await openWithPin(page);
+    await page.keyboard.press('c');
+    await page.getByRole('heading', { level: 1 }).click();
+    const composer = overlay(page).locator('.composer');
+    await composer.locator('.composer-provider').click();
+    await composer.locator('.target-option').nth(1).click();
+    await composer.locator('.model-toggle').click();
+    await composer.getByRole('option', { name: 'Claude Test Mini' }).click();
+    await composer.locator('textarea').fill('Tighten the heading');
+    await composer.locator('textarea').press('Enter');
+
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.status-error')).toContainText("Couldn't switch the model");
+    await expect(thread.locator('.message-user').last()).toHaveText('Tighten the heading');
+    await expect(thread.locator('.message-system')).toHaveText("Couldn't send this to the agent");
+    await expect(overlay(page).locator('.toast')).toHaveCount(0);
+
+    // On the model the thread has: nothing says it switched after all.
+    await thread.locator('textarea').fill('Go on');
+    await thread.locator('textarea').press('Enter');
+    await expect(thread.locator('.message-assistant')).toHaveCount(2, { timeout: 10_000 });
+    await expect(thread.locator('.message-system')).toHaveCount(0);
+    await expect(thread.locator('.model-toggle')).toHaveText('GPT Test');
+});
+
 test('queues several comments and sends them as one thread', async ({ page }) => {
     await openPlayground(page);
     const composer = overlay(page).locator('.composer');
@@ -1220,10 +1857,8 @@ test('hides the whole dock from settings and brings it back with Alt+T', async (
     await openPlayground(page);
     await pinElement(page, 'Choose Pro', 'Round the corners');
     const toolbar = overlay(page).locator('.toolbar');
-    // Earlier tests leave pins in the shared store: count from here.
     const pins = overlay(page).locator('.pin');
-    await expect(overlay(page).locator('.pin[title$="Round the corners"]')).toHaveCount(1);
-    const count = await pins.count();
+    await expect(pins).toHaveCount(1);
 
     await overlay(page).locator('.tool[title="Settings"]').click();
     await overlay(page).getByRole('button', { name: 'Dock' }).click();
@@ -1246,7 +1881,7 @@ test('hides the whole dock from settings and brings it back with Alt+T', async (
 
     await page.keyboard.press('Alt+t');
     await expect(toolbar).toBeVisible({ timeout: 15_000 });
-    await expect(pins).toHaveCount(count);
+    await expect(pins).toHaveCount(1);
     await page.keyboard.press('Alt+t');
     await expect(toolbar).toHaveCount(0);
     await overlay(page).getByRole('status').getByRole('button', { name: 'Undo' }).click();
@@ -1761,8 +2396,17 @@ test('comments inside an open select without closing it', async ({ page }) => {
     await expect(list).toBeVisible();
 });
 
-/** Opens a made-up pin with one comment of the viewer's own, and collects what is sent to it. */
-async function openOwnComment(page: Page) {
+/**
+ * Opens a made-up pin with one comment of the viewer's own, and collects what is sent to it.
+ * `fields` replace the pin's own, `ready` what the daemon says about itself. `daemon` gets a
+ * way to disconnect it.
+ */
+async function openOwnComment(
+    page: Page,
+    fields: Record<string, unknown> = {},
+    ready: Record<string, unknown> = {},
+    daemon: Partial<Daemon> = {},
+) {
     // Comments are Tencil Cloud's: turn them on in the daemon's `ready`, with a comment of the viewer's.
     const viewer = { id: '1', name: 'Ada', login: 'ada', access: 'write' };
     const now = new Date().toISOString();
@@ -1776,9 +2420,21 @@ async function openOwnComment(page: Page) {
     };
     const sent: Array<Record<string, unknown>> = [];
     await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        if (daemon.online === false) {
+            void ws.close();
+            return;
+        }
+        daemon.disconnect = () => {
+            daemon.online = false;
+            void ws.close();
+        };
         const server = ws.connectToServer();
         server.onMessage(data => {
             const message = JSON.parse(String(data));
+            if (message.type === 'ready' && daemon.signIn) {
+                ws.send(JSON.stringify({ type: 'auth.required', signIn: {} }));
+                return;
+            }
             if (message.type === 'ready') {
                 message.viewer = viewer;
                 message.comments = true;
@@ -1794,8 +2450,10 @@ async function openOwnComment(page: Page) {
                         provider: { id: 't3code' },
                         createdAt: now,
                         updatedAt: now,
+                        ...fields,
                     },
                 ];
+                Object.assign(message, ready);
             }
             ws.send(JSON.stringify(message));
         });
@@ -1845,9 +2503,70 @@ test('hands your own comment to Tencil with Enter', async ({ page }) => {
         ]);
 });
 
-test('closes the menu of your own comment on a press elsewhere in the overlay', async ({
-    page,
-}) => {
+test('says why the agent did not start, with a link to what helps', async ({ page }) => {
+    const at = new Date().toISOString();
+    await openOwnComment(page, {
+        status: 'error',
+        statusDetail: 'Out of credits. Get more at https://example.com/billing, then try again.',
+        steps: [{ id: 'start', label: 'Connecting', status: 'failed', startedAt: at, endedAt: at }],
+    });
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.status-long')).toHaveText(
+        'Out of credits. Get more at example.com/billing, then try again.',
+    );
+    const link = thread.getByRole('link', { name: 'example.com/billing' });
+    await expect(link).toHaveAttribute('href', 'https://example.com/billing');
+    await expect(link).toHaveAttribute('target', '_blank');
+    // A turn that failed gets no check.
+    await expect(thread.locator('.activity-summary')).toBeVisible();
+    await expect(thread.locator('.activity-check')).toHaveCount(0);
+});
+
+/** A pin that was handed to the agent, which never started. */
+const neverStarted = () => ({
+    status: 'error',
+    statusDetail: 'Out of credits. Get more at https://example.com/billing, then try again.',
+    pageUrl: 'http://localhost/',
+    context: {
+        tagName: 'h1',
+        selector: 'h1',
+        html: '<h1>Pricing</h1>',
+        components: [],
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        viewport: { width: 1280, height: 720, dpr: 1 },
+    },
+    messages: [
+        {
+            id: 'local:1',
+            role: 'user',
+            text: '@tencil Stretch the period',
+            streaming: false,
+            createdAt: new Date().toISOString(),
+            author: { id: '1', name: 'Ada', login: 'ada' },
+        },
+    ],
+});
+
+test('tries a pin with comments again, for who can write', async ({ page }) => {
+    const sent = await openOwnComment(page, neverStarted());
+    await overlay(page).getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(() => sent).toEqual([{ type: 'thread.retry', threadId: 'hand-off-pin' }]);
+});
+
+test('offers no second try to a reader, or where the bridge knows none', async ({ page }) => {
+    await openOwnComment(page, neverStarted(), { viewer: { name: 'Ada', access: 'read' } });
+    const reason = overlay(page).locator('.thread .status-long');
+    const tryAgain = overlay(page).getByRole('button', { name: 'Try again' });
+    await expect(reason).toBeVisible();
+    await expect(tryAgain).toHaveCount(0);
+
+    await page.unrouteAll();
+    await openOwnComment(page, neverStarted(), { retry: undefined });
+    await expect(reason).toBeVisible();
+    await expect(tryAgain).toHaveCount(0);
+});
+
+test('closes the menu of your own comment on a press elsewhere', async ({ page }) => {
     await openOwnComment(page);
     const thread = overlay(page).locator('.thread');
     const comment = thread.locator('.message-comment');
@@ -1870,9 +2589,279 @@ test('closes the menu of your own comment on a press elsewhere in the overlay', 
     await page.getByRole('heading', { name: 'Hobby' }).click();
     await expect(menu).toHaveCount(0);
 
-    // A press inside still picks.
+    // In an iframe, which keeps its presses to itself. Arrow keys leave the menu open.
+    await addFrame(page);
+    await comment.click({ button: 'right' });
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+    await page.frameLocator('iframe[title="Preview"]').getByText('Preview').click();
+    await expect(menu).toHaveCount(0);
+
+    // A press inside still picks, also right after one in the iframe.
     await comment.click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Edit' }).click();
     await expect(menu).toHaveCount(0);
     await expect(thread.locator('.message-edit textarea')).toHaveValue('Stretch the period');
+});
+
+test('keeps your place when the keyboard closes the menu of your own comment', async ({ page }) => {
+    await openOwnComment(page);
+    const thread = overlay(page).locator('.thread');
+    const comment = thread.locator('.message-comment');
+    const menu = overlay(page).getByRole('menu', { name: 'Comment' });
+    const edit = menu.getByRole('menuitem', { name: 'Edit' });
+
+    for (const key of ['Escape', 'Tab', 'Shift+Tab']) {
+        await comment.click({ button: 'right' });
+        await expect(edit).toBeFocused();
+        await page.keyboard.press(key);
+        await expect(menu).toHaveCount(0);
+        await expect(comment).toBeFocused();
+        await expect(thread).toBeVisible();
+    }
+
+    // After a press elsewhere, focus is where that was.
+    const reply = thread.locator('.prompt-input textarea');
+    await comment.click({ button: 'right' });
+    await expect(edit).toBeFocused();
+    await reply.click();
+    await expect(menu).toHaveCount(0);
+    await expect(reply).toBeFocused();
+    await addFrame(page);
+    await comment.click({ button: 'right' });
+    await expect(edit).toBeFocused();
+    await page.frameLocator('iframe[title="Preview"]').getByText('Preview').click();
+    await expect(menu).toHaveCount(0);
+    await expect(comment).not.toBeFocused();
+    await expect(page.locator('iframe[title="Preview"]')).toBeFocused();
+});
+
+test('keeps a comment being edited when the change cannot be saved', async ({ page }) => {
+    const daemon: Partial<Daemon> = {};
+    await openOwnComment(page, {}, {}, daemon);
+    const thread = overlay(page).locator('.thread');
+    await thread.locator('.message-comment').click({ button: 'right' });
+    await overlay(page).getByRole('menuitem', { name: 'Edit' }).click();
+    const edit = thread.locator('.message-edit textarea');
+    await edit.fill('Stretch the period a little');
+    daemon.disconnect?.();
+    await expect(connected(page)).toHaveCount(0);
+    await edit.press('Enter');
+    await expect(overlay(page).locator('.toast')).toContainText('Not connected');
+    await expect(edit).toHaveValue('Stretch the period a little');
+
+    // Back, but signed out: it waits for that too.
+    Object.assign(daemon, { online: true, signIn: true });
+    await expect(edit).toBeDisabled({ timeout: 10_000 });
+    await expect(edit).toHaveValue('Stretch the period a little');
+    daemon.disconnect?.();
+    Object.assign(daemon, { online: true, signIn: false });
+    await expect(edit).toBeEnabled({ timeout: 10_000 });
+    await expect(edit).toHaveValue('Stretch the period a little');
+});
+
+test('keeps a thread without an element on screen where the list leaves no room', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openOwnComment(page);
+    const thread = overlay(page).locator('.thread');
+    const list = overlay(page).locator('.inbox');
+    const box = async (width: number) => {
+        const { x, width: wide } = await settledBox(thread, width);
+        return { left: Math.round(x), right: Math.round(x + wide) };
+    };
+    await expect.poll(() => box(380)).toEqual({ left: 528, right: 908 });
+
+    // The last width where they fit next to each other, and the first where they don't.
+    await page.setViewportSize({ width: 764, height: 800 });
+    await expect.poll(() => box(380)).toEqual({ left: 12, right: 392 });
+    await page.setViewportSize({ width: 763, height: 800 });
+    await expect.poll(() => box(380)).toEqual({ left: 367, right: 747 });
+    await expect(thread).toBeInViewport({ ratio: 1 });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => box(366)).toEqual({ left: 12, right: 378 });
+    // Over the list, not under it: its buttons take the press.
+    await thread.getByTitle('Close (Esc)').click();
+    await expect(thread).toHaveCount(0);
+    await expect(list).toBeVisible();
+    const item = list.locator('.inbox-item', { hasText: 'Stretch the period' });
+    await item.click();
+    await expect(thread).toBeInViewport({ ratio: 1 });
+
+    // The list opened over the thread is in front, until its thread is picked again.
+    const pins = overlay(page).locator('.tool[title="Pins"]');
+    await thread.locator('.prompt-input textarea').fill('Only on mobile');
+    await pins.click();
+    await expect(list).toHaveCount(0);
+    await pins.click();
+    await item.click();
+    await thread.getByTitle('Close (Esc)').click({ trial: true });
+    await expect(thread.locator('.prompt-input textarea')).toHaveValue('Only on mobile');
+});
+
+test('opens a thread on an element over the list on a phone too', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { pageUrl: _, ...onHeading } = neverStarted();
+    await openOwnComment(page, {
+        ...onHeading,
+        anchor: { selector: 'h1', offsetX: 0.5, offsetY: 0.5 },
+    });
+    await expect(overlay(page).locator('.inbox')).toBeVisible();
+    await overlay(page).locator('.thread').getByTitle('Close (Esc)').click();
+    await expect(overlay(page).locator('.thread')).toHaveCount(0);
+    await expect(overlay(page).locator('.inbox')).toBeVisible();
+});
+
+const PAUSED = 'The agent is paused. See https://example.com/status.';
+
+/** Another host's bridge: `ready` replaces what the daemon says about itself. Returns a way to say more. */
+async function hostSays(page: Page, ready: Record<string, unknown>) {
+    let say = (_: Record<string, unknown>) => {};
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        say = message => ws.send(JSON.stringify(message));
+        ws.connectToServer().onMessage(data => {
+            const message = JSON.parse(String(data));
+            if (message.type === 'ready') Object.assign(message, ready);
+            ws.send(JSON.stringify(message));
+        });
+    });
+    await openPlayground(page);
+    return (message: Record<string, unknown>) => say(message);
+}
+
+async function openComposer(page: Page) {
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Choose Pro' }).click();
+    const composer = overlay(page).locator('.composer');
+    await expect(composer.locator('textarea')).toBeFocused();
+    return composer;
+}
+
+test("says that the agent can't start before a comment is sent, and holds nothing back", async ({
+    page,
+}) => {
+    const say = await hostSays(page, { agentUnavailable: PAUSED });
+    const composer = await openComposer(page);
+    // Every comment goes to the agent here, so it's there from the start.
+    const note = composer.getByRole('status');
+    await expect(note).toHaveText('The agent is paused. See example.com/status.');
+    await expect(composer.locator('textarea')).toHaveAccessibleDescription(
+        'The agent is paused. See example.com/status.',
+    );
+    const link = note.getByRole('link', { name: 'example.com/status' });
+    await expect(link).toHaveAttribute('href', 'https://example.com/status');
+    await expect(link).toHaveAttribute('target', '_blank');
+
+    // Out of date by now, perhaps: the comment goes out all the same.
+    await composer.locator('textarea').fill('Make this button red');
+    await composer.locator('textarea').press('Enter');
+    const thread = overlay(page).locator('.thread');
+    await expect(thread.locator('.message-assistant')).toContainText('Updated it.', {
+        timeout: 10_000,
+    });
+
+    // The reply box says it too, and follows what the host says while the page is open.
+    const line = thread.locator('.agent-note > p');
+    await expect(line).toBeVisible();
+    say({ type: 'agent.unavailable', reason: 'The agent is being updated.' });
+    await expect(line).toHaveText('The agent is being updated.');
+    say({ type: 'agent.unavailable' });
+    await expect(line).toBeHidden();
+    await expect(line).toBeEmpty();
+
+    // Later tests count the pins on the page.
+    await thread.getByRole('button', { name: 'Delete' }).click();
+    await expect(thread).toHaveCount(0);
+});
+
+test("says that the agent can't start only once a team comment is for the agent", async ({
+    page,
+}) => {
+    await hostSays(page, {
+        viewer: { id: '1', name: 'Ada', login: 'ada', access: 'write' },
+        comments: true,
+        members: [],
+        agentUnavailable: PAUSED,
+    });
+    const composer = await openComposer(page);
+    const textarea = composer.locator('textarea');
+    const line = composer.locator('.agent-note > p');
+    await textarea.pressSequentially('Looks good to me ');
+    await expect(line).toBeHidden();
+
+    // It unfolds under the text, by no more than a line of it.
+    const height = () => composer.evaluate(box => (box as HTMLElement).offsetHeight);
+    const before = await height();
+    await textarea.pressSequentially('@tencil ');
+    await expect(line).toBeVisible();
+    const lineHeight = await textarea.evaluate(box =>
+        Number.parseFloat(getComputedStyle(box).lineHeight),
+    );
+    await expect.poll(async () => (await height()) - before).toBe(lineHeight);
+
+    // A screen reader hears it once: typing on touches nothing in it.
+    await composer.locator('.agent-note').evaluate(note => {
+        const seen = { changes: 0 };
+        Object.assign(window, { seenInNote: seen });
+        new MutationObserver(records => {
+            seen.changes += records.length;
+        }).observe(note, {
+            attributes: true,
+            characterData: true,
+            childList: true,
+            subtree: true,
+        });
+    });
+    await textarea.pressSequentially('make it red');
+    await expect(textarea).toHaveValue('Looks good to me @tencil make it red');
+    expect(await page.evaluate(() => (window as never as SeenInNote).seenInNote.changes)).toBe(0);
+    await expect(line).toBeVisible();
+
+    await textarea.fill('Looks good to me');
+    await expect(line).toBeHidden();
+    await expect.poll(height).toBe(before);
+});
+
+interface SeenInNote {
+    seenInNote: { changes: number };
+}
+
+test("wraps why the agent can't start in the reply box of a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const reason = `${PAUSED} Someone on your team can start it again from there, so your comment can wait until then.`;
+    // On an element, so the pin floats beside it.
+    const { pageUrl: _, ...onHeading } = neverStarted();
+    await openOwnComment(
+        page,
+        {
+            ...onHeading,
+            status: 'discussion',
+            statusDetail: undefined,
+            anchor: { selector: 'h1', offsetX: 0.5, offsetY: 0.5 },
+        },
+        { agentUnavailable: reason },
+    );
+    const thread = overlay(page).locator('.thread');
+    const line = thread.locator('.agent-note > p');
+    await expect(line).toBeHidden();
+    await thread.locator('.prompt-input textarea').fill('@tencil do it');
+    await expect(line).toBeVisible();
+    await expect.poll(async () => (await line.boundingBox())!.height).toBeGreaterThan(50);
+    expect(await line.evaluate(p => p.scrollWidth <= p.clientWidth)).toBe(true);
+    await expect(thread.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 });
+    await expect(line).toBeInViewport({ ratio: 1 });
+});
+
+test("does not tell a reader that the agent can't start", async ({ page }) => {
+    await openOwnComment(
+        page,
+        {},
+        { agentUnavailable: PAUSED, viewer: { name: 'Ada', access: 'read' } },
+    );
+    const thread = overlay(page).locator('.thread');
+    await thread.locator('.prompt-input textarea').fill('@tencil do it');
+    await expect(thread.locator('.prompt-hint')).toContainText('write access');
+    await expect(thread.locator('.agent-note > p')).toBeHidden();
 });

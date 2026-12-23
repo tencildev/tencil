@@ -135,6 +135,22 @@ export type ThreadStep = z.infer<typeof ThreadStep>;
 /** Starts the `ThreadStep.id` of the bridge's own step: cloning the project (`project.clone`). */
 export const CLONE_STEP = 'clone:';
 
+/**
+ * Starts the `ThreadMessage.id` of the bridge's own note (`system`) right after a message that
+ * didn't reach the agent. The next message that does takes the notes away.
+ */
+export const UNSENT_NOTE = 'unsent:';
+
+/** Whether the message at `index` is one to the agent that didn't reach it. */
+export function isUnsent(
+    messages: ReadonlyArray<Pick<ThreadMessage, 'id' | 'role'>>,
+    index: number,
+): boolean {
+    return (
+        messages[index]?.role === 'user' && messages[index + 1]?.id.startsWith(UNSENT_NOTE) === true
+    );
+}
+
 /** Why a pin couldn't start: the machine it was meant for doesn't have the project yet. */
 export const MissingProject = z.object({
     machine: z.object({ id: z.string(), label: z.string() }),

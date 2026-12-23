@@ -430,7 +430,7 @@ describe('Codex provider', () => {
     it('reports a turn Codex refused to start, instead of working forever', async () => {
         const { provider, codex } = setup();
         const { providerThreadId } = await provider.createThread(newThread());
-        const { sink, reply, lastStatus } = recordingSink();
+        const { sink, reply, lastStatus, messages } = recordingSink();
         provider.watch(providerThreadId, sink);
         await reply();
         codex.threads.delete(providerThreadId);
@@ -439,6 +439,27 @@ describe('Codex provider', () => {
             provider.sendMessage({ providerThreadId, text: 'Again', attachments: [] }),
         ).rejects.toThrow('thread not found');
         expect(lastStatus()).toBe('error');
+        // Codex doesn't have it, so no pin shows it as said.
+        expect([...messages.values()].map(m => m.text)).not.toContain('Again');
+    });
+
+    it('keeps the running turn when Codex refuses a message for it', async () => {
+        const { provider, codex } = setup();
+        codex.holdTurns = true;
+        const { providerThreadId } = await provider.createThread(newThread());
+        const { sink, lastStatus, messages } = recordingSink();
+        provider.watch(providerThreadId, sink);
+        await waitFor(() => [...messages.values()].some(m => m.role === 'assistant'), {
+            message: 'the turn to run',
+        });
+        codex.threads.delete(providerThreadId);
+
+        await expect(
+            provider.sendMessage({ providerThreadId, text: 'Again', attachments: [] }),
+        ).rejects.toThrow('thread not found');
+        expect(lastStatus()).toBe('working');
+        codex.release();
+        await waitFor(() => lastStatus() === 'idle', { message: 'idle after the turn' });
     });
 
     describe('availability', () => {

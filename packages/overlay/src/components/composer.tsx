@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { batch, signal } from '@preact/signals';
 import {
     type Anchor,
     AUTO_MACHINE,
@@ -40,6 +40,7 @@ import { newId } from '../lib/id.ts';
 import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { boxOf, measureBetween, toSpacing } from '../lib/measure.ts';
 import { getHost } from '../lib/overlay-host.ts';
+import type { PastedImage } from '../lib/pasted-image.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
 import { anchorElement, type Point, popoverPosition, resolveAnchor } from '../lib/position.ts';
 import { postRelay } from '../lib/relay.ts';
@@ -49,14 +50,19 @@ import {
     batchMode,
     batchToggle,
     composerMenu,
+    currentPage,
     type Draft,
     draft,
     layoutTick,
+    mode,
     openThreadId,
     otherMachinesAvailable,
+    pageKey,
     queuedThreads,
+    rulerAnchor,
     rulerOn,
     screenshotAvailable,
+    settingsOpen,
     setWorkspace,
     startPicking,
     type WorkspaceChoice,
@@ -90,6 +96,38 @@ const WIDTH = 380;
  */
 const composerTarget = signal<ProviderThreadSummary | null>(null);
 
+/**
+ * Comments that were closed while they were being sent, and then couldn't be. They open
+ * again one by one, once nothing else is open, to be sent again.
+ */
+const unsentDrafts = signal<Draft[]>([]);
+
+/** Opens the next unsent comment of this page, never over something the user is busy with. */
+function reopenUnsent(): void {
+    if (draft.value || mode.value !== 'idle' || openThreadId.value || settingsOpen.value) return;
+    if (rulerAnchor.value) return;
+    const page = currentPage.value;
+    // Just gone to another page: noticing that closes the box, and would take the comment along.
+    if (page !== pageKey(location.href)) return;
+    const next = unsentDrafts.value.find(
+        // One for Tencil Cloud must not end up on this computer.
+        ({ unsent }) => unsent?.page === page && (unsent.to.side === 'local' || cloudSide.value),
+    );
+    if (!next?.unsent) return;
+    const { to } = next.unsent;
+    const focused = document.activeElement;
+    const inPage = focused !== null && focused !== document.body && focused !== getHost();
+    batch(() => {
+        unsentDrafts.value = unsentDrafts.value.filter(other => other !== next);
+        runOn.value = to.side;
+        if (to.side === 'local') {
+            batchToggle.value = to.batch;
+            if (!to.batch) composerTarget.value = to.thread;
+        }
+        draft.value = { ...next, unsent: { ...next.unsent!, leaveFocus: inPage } };
+    });
+}
+
 export function Composer() {
     layoutTick.value;
     const pending = draft.value;
@@ -98,7 +136,8 @@ export function Composer() {
     const [elementShot, setElementShot] = useState(false);
     // The point of dragging a box is often how it looks: attach it unless turned off.
     const [areaShot, setAreaShot] = useState(true);
-    const [busy, setBusy] = useState(false);
+    /** The comment being sent, by its anchor: another one can be typed and sent meanwhile. */
+    const [sending, setSending] = useState<Anchor | null>(null);
     const menu = composerMenu.value;
     const setMenu = (next: typeof menu) => {
         composerMenu.value = next;
@@ -109,6 +148,17 @@ export function Composer() {
     const drag = usePopoverDrag(pending?.anchor ?? null);
     /** Where this pick last pointed, for while its element is off the page. */
     const lastPoint = useRef<{ anchor: Anchor; point: Point } | null>(null);
+
+    useEffect(reopenUnsent, [
+        unsentDrafts.value,
+        pending,
+        mode.value,
+        openThreadId.value,
+        settingsOpen.value,
+        rulerAnchor.value,
+        cloudSide.value,
+        currentPage.value,
+    ]);
 
     // The next comment starts with its menus closed. So does this one after a measure-click,
     // a press on the page that only the picker hears.
@@ -142,7 +192,8 @@ export function Composer() {
     const existing = batchMode.value || cloud ? null : composerTarget.value;
     // Another thread, or the next comment, starts from what that thread runs on.
     useEffect(() => {
-        setThreadModel(null);
+        const to = pending?.unsent?.to;
+        setThreadModel(existing && to?.thread?.id === existing.id ? to.model : null);
         if (existing && pending && providerReady) {
             refreshThreadModels({ providerThreadId: existing.id });
         }
@@ -157,7 +208,10 @@ export function Composer() {
     // The page took the element away, or hid it: the box stays where it was. Closing it
     // would throw away what is typed in it.
     const point =
-        pointed ?? (lastPoint.current?.anchor === pending.anchor ? lastPoint.current.point : null);
+        pointed ??
+        (lastPoint.current?.anchor === pending.anchor
+            ? lastPoint.current.point
+            : (pending.unsent?.point ?? null));
     if (!point) return null;
     // A phone-wide window gets the box at its own width, less the margins.
     const width = Math.min(WIDTH, window.innerWidth - 24);
@@ -195,8 +249,10 @@ export function Composer() {
             ? threadModel
             : null;
 
-    const submit = async (prompt: string, images: ImageAttachment[]) => {
-        setBusy(true);
+    const submit = async (prompt: string, images: ImageAttachment[], pasted: PastedImage[]) => {
+        setSending(pending.anchor);
+        // The page the element was picked on; the user may go to another one meanwhile.
+        const pageUrl = location.href;
         try {
             const context = withSpacing(await pending.context, pending);
             const attachments: ImageAttachment[] = [];
@@ -220,7 +276,7 @@ export function Composer() {
                 {
                     type: 'thread.create',
                     id,
-                    pageUrl: location.href,
+                    pageUrl,
                     prompt,
                     anchor,
                     context,
@@ -231,7 +287,23 @@ export function Composer() {
                 },
                 runSide,
             );
-            if (!ok) return;
+            if (!ok) {
+                const page = pageKey(pageUrl);
+                // On another page the box is about to close, if it didn't yet.
+                const open = draft.value?.anchor === pending.anchor;
+                if (open && page === pageKey(location.href)) return false;
+                // Closed meanwhile. The box may hold another comment by now: this one waits
+                // for its own.
+                const unsent = {
+                    text: prompt,
+                    images: pasted,
+                    page,
+                    point,
+                    to: { side: runSide, batch: batching, thread: existing, model: threadModel },
+                };
+                unsentDrafts.value = [...unsentDrafts.value, { ...pending, unsent }];
+                return true;
+            }
             const now = new Date().toISOString();
             // As the bridge does: without `@tencil`, a new pin is a discussion among people.
             const discussion = comments && !batching && !existing && !mentionsAgent(prompt);
@@ -243,7 +315,7 @@ export function Composer() {
             const optimistic: Thread = {
                 id,
                 title: prompt,
-                pageUrl: location.href,
+                pageUrl,
                 anchor,
                 context,
                 status: batching
@@ -272,12 +344,16 @@ export function Composer() {
                 updatedAt: now,
             };
             upsertLocal(optimistic, runSide);
+            // Closed while it was being sent (Escape), or on to another element already:
+            // the comment is on its way, and what the user did since stays as it is.
+            if (draft.value?.anchor !== pending.anchor) return true;
             draft.value = null;
             // Queued: straight on to the next element.
             if (batching) startPicking();
             else openThreadId.value = id;
+            return true;
         } finally {
-            setBusy(false);
+            setSending(current => (current === pending.anchor ? null : current));
         }
     };
 
@@ -352,6 +428,8 @@ export function Composer() {
             )}
             <PromptInput
                 scope={scope}
+                // The batch, and a thread that is the agent's already.
+                toAgent={batching || existing !== null}
                 placeholder={
                     cloud
                         ? (blocked ?? (comments ? COMMENT_PLACEHOLDER : 'What should change here?'))
@@ -365,8 +443,10 @@ export function Composer() {
                                 ? COMMENT_PLACEHOLDER
                                 : 'What should change here?'
                 }
-                autoFocus
-                busy={busy}
+                autoFocus={!pending.unsent?.leaveFocus}
+                initialText={pending.unsent?.text}
+                initialImages={pending.unsent?.images}
+                busy={sending === pending.anchor}
                 pasteImages={imagesAllowed}
                 // Queued comments and discussions don't need the agent until it's tagged.
                 disabled={cloud ? blocked !== null : !ready && !batching && !comments}

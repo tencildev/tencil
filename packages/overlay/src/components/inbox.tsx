@@ -15,6 +15,7 @@ import { labels } from '../lib/shortcuts.ts';
 import {
     currentPage,
     inboxOpen,
+    listInFront,
     openThreadId,
     pageKey,
     showResolved,
@@ -229,6 +230,8 @@ function InboxItem({ thread }: { thread: Thread }) {
             return;
         }
         openThreadId.value = thread.id;
+        // Also when it was open already, under the list.
+        listInFront.value = false;
         revealAnchor(thread);
     };
     return (

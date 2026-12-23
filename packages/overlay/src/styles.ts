@@ -473,7 +473,8 @@ kbd {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--n-200);
   border-radius: 12px;
-  padding: 9px 8px 6px 11px;
+  /* No bottom padding: the row gap above the folded .agent-note is that. */
+  padding: 9px 8px 0 11px;
   transition: box-shadow 150ms ease;
 }
 .prompt-input:focus-within { box-shadow: 0 0 0 1px var(--n-400), 0 0 0 4px var(--n-100); }
@@ -515,6 +516,25 @@ kbd {
 .prompt-input textarea::placeholder { color: var(--n-500); }
 .prompt-input textarea:disabled { opacity: 0.6; }
 .prompt-hint { padding: 0; }
+/*
+ * Why the agent can't start, under a text that would go to it. Always the last row, folded to
+ * nothing until then, and unfolding rather than popping up, so typing @tencil doesn't make the
+ * box jump.
+ */
+.agent-note {
+  display: grid; grid-template-rows: 0fr;
+  color: var(--n-600); font-size: 12px; line-height: 18px;
+  transition: grid-template-rows 180ms var(--ease-out), margin-bottom 180ms var(--ease-out);
+}
+/* The clip margin leaves room for a link's focus ring. */
+.agent-note > p {
+  margin: 0; min-height: 0; overflow: clip; overflow-clip-margin: 4px; visibility: hidden;
+  overflow-wrap: anywhere; text-wrap: pretty; transition: visibility 180ms;
+}
+.agent-note-shown { grid-template-rows: 1fr; margin-bottom: 6px; }
+.agent-note-shown > p { visibility: visible; }
+.agent-note .text-link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.agent-note .text-link:focus-visible { outline: 2px solid var(--accent); border-radius: 3px; }
 /* The @ popup floats over what's above the box, like the composer's menus but anchored. */
 .mention-menu {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 1;
@@ -556,7 +576,10 @@ kbd {
 }
 
 /* --------------------------------- thread -------------------------------- */
-.thread { display: flex; flex-direction: column; max-height: min(560px, calc(100vh - 24px)); padding: 0 10px 10px; }
+.thread {
+  --tallest: min(560px, calc(100vh - 24px));
+  display: flex; flex-direction: column; max-height: var(--tallest); padding: 0 10px 10px;
+}
 .thread-header {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 2px 10px; border-bottom: 1px solid var(--n-200);
@@ -566,7 +589,12 @@ kbd {
 .thread-source { color: var(--n-600); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-tools { display: flex; gap: 2px; flex: none; }
 .thread-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
-.thread-docked { max-height: calc(100vh - 100px); }
+.thread-docked { --tallest: calc(100vh - 100px); }
+/* The order of the two is their own: the toolbar and what opens after it stay on top. */
+.panels { isolation: isolate; }
+.thread-over-list { z-index: 1; }
+/* On the panel's floor, also in a queued comment, which has no messages to fill it. */
+.thread > .prompt-input { margin-top: auto; }
 .icon-button {
   width: 26px; height: 26px; border-radius: 7px;
   display: grid; place-items: center; color: var(--n-600);
@@ -574,7 +602,7 @@ kbd {
 }
 .icon-button.icon-button-said { width: auto; padding: 0 6px; font-size: 12px; white-space: nowrap; }
 
-.messages { overflow-y: auto; padding: 16px 2px; min-height: 40px; }
+.messages { flex-grow: 1; overflow-y: auto; padding: 16px 2px; min-height: 40px; }
 .messages-list { display: flex; flex-direction: column; gap: 1.25rem; }
 /* Fade the top edge once content scrolls under the header. */
 .messages[data-scrolled] { mask-image: linear-gradient(to bottom, transparent 0, #000 2.5rem); }
@@ -674,7 +702,8 @@ kbd {
     color-mix(in oklab, var(--accent), transparent 40%) 40deg, transparent 120deg 300deg, var(--accent) 360deg);
   filter: blur(8px); opacity: 0.45;
 }
-.message-comment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* On the edge: the messages cut off what sticks out further. */
+.message-comment:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .message-edited { margin-left: 8px; color: var(--n-500); font-size: 11px; }
 .message-edit { align-self: stretch; }
 .message-edit .hint { margin: 6px 4px 0; color: var(--n-600); }
@@ -728,8 +757,15 @@ kbd {
 .status-queued .status-error { min-width: 0; overflow-wrap: anywhere; }
 .status-error { color: var(--error); }
 /* Why a run didn't start can be a few sentences (no credits, with where to get them): the line grows with it. */
-.status-long { height: auto; min-height: 1.25rem; overflow-wrap: anywhere; }
+.status-long { height: auto; min-height: 1.25rem; align-items: flex-start; color: var(--n-950); }
+.status-long > svg { flex: none; margin-top: 3px; color: var(--error); }
+.status-long .stop { flex: none; margin-top: -2px; }
+.status-long .stop:disabled { opacity: 0.5; cursor: default; }
+.status-long .stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.status-long > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .status-line a { margin-left: auto; color: var(--n-950); font-weight: 500; }
+.status-line .text-link { margin-left: 0; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.status-line a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
 .status-line .delivery-commit { margin-left: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .delivery-live { color: var(--n-950); }
 .delivery-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -861,7 +897,7 @@ button.activity-toggle:hover > svg { color: var(--n-900); }
 
 /* ---------------------------------- inbox --------------------------------- */
 .inbox {
-  position: fixed; right: 16px; top: 16px; bottom: 84px; width: 340px;
+  position: fixed; right: 16px; top: 16px; bottom: 84px; width: min(340px, calc(100vw - 32px));
   display: flex; flex-direction: column;
   pointer-events: auto;
   background: var(--n-50); border-radius: var(--radius); box-shadow: var(--shadow);
@@ -1294,6 +1330,8 @@ a.settings-nav-item { text-decoration: none; }
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   @starting-style { opacity: 0; transform: translate(-50%, 6px); }
 }
+/* Above what the toolbar says, such as how to connect again. */
+.root:has(.toolbar-hint) .toast { bottom: 112px; }
 /* No toolbar to stand above when the dock is hidden. */
 .toast-info {
   bottom: 20px; display: flex; align-items: center; gap: 8px; padding-right: 6px;
@@ -1314,6 +1352,8 @@ a.settings-nav-item { text-decoration: none; }
   .pin:hover .pin-body { transform: scale(1.1); }
   .tool:not(.tool-active):hover { background: rgba(255, 255, 255, 0.08); color: white; }
   .icon-button:hover { background: var(--n-100); color: var(--n-950); }
+  /* No shorter under the pointer: its buttons would move away and the press land on the page. */
+  .thread:hover { min-height: min(var(--height), var(--tallest)); }
   .divider:hover::before { background: rgba(255, 255, 255, 0.35); }
   .toggle:hover, .stop:hover { background: var(--n-100); }
   .activity-stop:hover { background: var(--n-200); color: var(--n-950); }
@@ -1342,6 +1382,6 @@ a.settings-nav-item { text-decoration: none; }
   @keyframes pin-bloom { from { opacity: 0; } }
   @keyframes pin-dissolve { to { opacity: 0; } }
   .shimmer > span[aria-hidden], .status-ping, .live-dot { animation: none; }
-  .activity-window, .activity-step { transition: none; }
+  .activity-window, .activity-step, .agent-note, .agent-note > p { transition: none; }
 }
 `;

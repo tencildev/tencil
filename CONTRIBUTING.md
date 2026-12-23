@@ -9,7 +9,7 @@ part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Setup
 
-Node 22+ and pnpm (`corepack enable` picks the version from `package.json`).
+Node 22.15+ and pnpm (`corepack enable` picks the version from `package.json`).
 
 ```sh
 pnpm install
@@ -33,8 +33,13 @@ Run these before you open a pull request; CI runs the same:
 and hard-coded path separators. The browser tests need Chromium once:
 `pnpm --filter playground exec playwright install chromium`.
 
-The playground's browser tests use ports 47390-47392 and 5190. If one is taken, move
-them with `TENCIL_E2E_BASE_PORT=48390 pnpm test:e2e` (that port and the three after it).
+The browser tests use ports 47390-47392 and 5190 (playground) and 47393-47399 (extension).
+If one is taken, move them all with `TENCIL_E2E_BASE_PORT=48390 pnpm test:e2e` (that port
+and the ten after it).
+
+Browser tests never start the coding agents on your machine: their daemon gets stand-ins
+that refuse any work (`packages/testing/src/no-real-agents`). A test that fails with
+"refused" sent a comment to the wrong agent.
 
 ## Conventions
 

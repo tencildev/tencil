@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handOffBlocked, pinBlocked, relaySetup, viewer } from './cloud-auth.ts';
+import { handOffBlocked, pinBlocked, relaySetup, signInRequired, viewer } from './cloud-auth.ts';
 import {
     bridgeState,
+    canRetry,
     cloudBlocked,
     cloudSide,
     commentScope,
@@ -667,7 +668,13 @@ describe('connection through the extension relay', () => {
  * place to run a comment. The relay's side is played by the test, the daemon's by `DaemonSocket`.
  */
 class BothPage extends RelayPage {
-    __TENCIL_CLOUD__: { version: number; known?: boolean; taken?: boolean };
+    __TENCIL_CLOUD__: {
+        version: number;
+        known?: boolean;
+        taken?: boolean;
+        retry?: boolean;
+        agentUnavailable?: boolean;
+    };
 
     constructor(known = false) {
         super();
@@ -696,6 +703,19 @@ function pin(id: string) {
         createdAt: now,
         updatedAt: now,
     };
+}
+
+/** A pin whose agent never started, with all it takes to start it again. */
+function failed(id: string, fields = {}) {
+    return {
+        ...pin(id),
+        status: 'error',
+        pageUrl: 'https://acme.dev/pricing',
+        context: { tagName: 'h1' },
+        messages: [{ id: `ask-${id}`, role: 'user', text: 'Make it red' }],
+        provider: { id: 'claude-code' },
+        ...fields,
+    } as never;
 }
 
 describe('Tencil Cloud next to the daemon', () => {
@@ -1069,6 +1089,46 @@ describe('Tencil Cloud next to the daemon', () => {
         expect(site.sent()).toEqual([]);
     });
 
+    it('offers to try a pin again only when its agent never started', () => {
+        const daemon = both();
+        daemon.server({ ...daemonReady, retry: true, threads: [] });
+
+        expect(canRetry(failed('local-1'))).toBe(true);
+        for (const fields of [
+            { status: 'starting' },
+            { provider: { id: 'claude-code', threadId: 'started' } },
+            { resolved: true },
+            { context: undefined },
+            { messages: [] },
+        ]) {
+            expect(canRetry(failed('local-1', fields))).toBe(false);
+        }
+    });
+
+    it('offers it only on a side that can, for who can write', () => {
+        const daemon = both();
+        // Both are from before trying again.
+        expect(canRetry(failed('local-1'))).toBe(false);
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+
+        daemon.server({ ...daemonReady, retry: true, threads: [] });
+        expect(canRetry(failed('local-1'))).toBe(true);
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+
+        // Tencil Cloud can, but the extension's relay would drop the message.
+        site.server({ ...ready, retry: true, threads: [pin('cloud-1')] });
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+
+        site.__TENCIL_CLOUD__.retry = true;
+        site.server({ ...ready, retry: true, threads: [pin('cloud-1')] });
+        expect(canRetry(failed('cloud-1'))).toBe(true);
+
+        const reader = { ...ready.viewer, access: 'read' };
+        site.server({ ...ready, viewer: reader, comments: true, retry: true, threads: [] });
+        upsertLocal(failed('cloud-1'), 'cloud');
+        expect(canRetry(failed('cloud-1'))).toBe(false);
+    });
+
     it('asks for an image on the side its pin is on', () => {
         const daemon = both();
         const OTHER = 'b'.repeat(32);
@@ -1147,6 +1207,8 @@ describe('Tencil Cloud next to the daemon', () => {
             viewer: ready.viewer,
             comments: false,
             members: [],
+            retry: false,
+            agentUnavailable: null,
         });
 
         site.server({
@@ -1161,6 +1223,49 @@ describe('Tencil Cloud next to the daemon', () => {
         // A socket that came back: the link stays up until its own word follows.
         site.server({ ...ready, threads: [] });
         expect(cloudSide.value?.link).toEqual({ repo: 'acme/site', branch: 'main' });
+    });
+
+    it("tells each side's own comments why its agent can't start, until it can", () => {
+        const daemon = both();
+        const reason = (side: 'local' | 'cloud') => commentScope(side).agentUnavailable;
+        expect(reason('local')).toBeNull();
+        expect(reason('cloud')).toBeNull();
+
+        // The extension's relay is from before this: it would never say that it's over.
+        site.server({ ...ready, agentUnavailable: 'The agent is paused.', threads: [] });
+        expect(reason('cloud')).toBeNull();
+
+        site.__TENCIL_CLOUD__.agentUnavailable = true;
+        site.server({ ...ready, agentUnavailable: 'The agent is paused.', threads: [] });
+        expect(reason('cloud')).toBe('The agent is paused.');
+        expect(reason('local')).toBeNull();
+        site.server({ type: 'agent.unavailable', reason: 'The agent is being updated.' });
+        expect(reason('cloud')).toBe('The agent is being updated.');
+
+        daemon.server({ type: 'agent.unavailable', reason: 'The agent is paused.' });
+        site.server({ type: 'agent.unavailable' });
+        expect(reason('cloud')).toBeNull();
+        expect(reason('local')).toBe('The agent is paused.');
+
+        // A `ready` without it, such as an older bridge's: nothing is known to be in the way.
+        daemon.server({ ...daemonReady, threads: [] });
+        expect(reason('local')).toBeNull();
+    });
+
+    it('forgets why the agent could not start with who that was for', () => {
+        const daemon = both();
+        daemon.server({ ...daemonReady, agentUnavailable: 'The agent is paused.', threads: [] });
+        site.__TENCIL_CLOUD__.agentUnavailable = true;
+        site.server({ ...ready, agentUnavailable: 'The agent is paused.', threads: [] });
+
+        expect(commentScope('cloud').agentUnavailable).toBe('The agent is paused.');
+
+        daemon.server({ type: 'auth.required', signIn: {} });
+        site.down({ kind: 'setup', pending: true });
+
+        expect(commentScope('local').agentUnavailable).toBeNull();
+        expect(commentScope('cloud').agentUnavailable).toBeNull();
+        signInRequired.value = null;
     });
 
     it('asks for a refresh, and nothing else, once the extension was updated', () => {
@@ -1208,8 +1313,8 @@ describe('Tencil Cloud next to the daemon', () => {
         const reader = { ...ready.viewer, access: 'read' };
         site.server({ ...ready, viewer: reader, comments: true, members });
 
-        expect(commentScope('cloud')).toEqual({ on: true, members, viewer: reader });
-        expect(commentScope('local')).toEqual({ on: false, members: [], viewer: null });
+        expect(commentScope('cloud')).toMatchObject({ on: true, members, viewer: reader });
+        expect(commentScope('local')).toMatchObject({ on: false, members: [], viewer: null });
         // Read access is enough to talk; handing the pin to the agent isn't.
         expect(cloudBlocked.value).toBeNull();
         expect(handOffBlocked('@tencil fix it', commentScope('cloud'))).toMatch(/write access/);

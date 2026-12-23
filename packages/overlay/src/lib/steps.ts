@@ -1,4 +1,12 @@
-import { CLONE_STEP, type StepKind, type Thread, type ThreadStep } from '@tencildev/protocol';
+import {
+    CLONE_STEP,
+    isUnsent,
+    type StepKind,
+    type Thread,
+    type ThreadMessage,
+    type ThreadStep,
+    UNSENT_NOTE,
+} from '@tencildev/protocol';
 
 /** "Read 3 files, edited 2 files" reads better than "5 steps", up to three kinds. */
 export function summary(steps: ThreadStep[]): string {
@@ -62,15 +70,35 @@ function formatSeconds(seconds: number): string {
     return `${minutes}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s`;
 }
 
+/** The message the agent's latest turn answers: the last one that reached it. -1 without one. */
+export function lastAsk(messages: Thread['messages']): number {
+    return messages.findLastIndex(
+        (message, index) => message.role === 'user' && !isUnsent(messages, index),
+    );
+}
+
+/** What a system message says, without the reason the pin already shows as its error. */
+export function systemText(
+    { status, statusDetail }: Pick<Thread, 'status' | 'statusDetail'>,
+    { id, text }: Pick<ThreadMessage, 'id' | 'text'>,
+): string {
+    const reason = `: ${statusDetail}`;
+    return id.startsWith(UNSENT_NOTE) && status === 'error' && text.endsWith(reason)
+        ? text.slice(0, -reason.length)
+        : text;
+}
+
 /**
  * When this turn began: the latest comment or reply, else its first step. A pin that waited
  * for its project began with the clone, which may be long after its comment.
  */
 export function turnStart(thread: Thread, steps: ThreadStep[]): number | undefined {
-    const asks = thread.messages.filter(message => message.role === 'user');
+    const asks = thread.messages.filter(
+        (message, index) => message.role === 'user' && !isUnsent(thread.messages, index),
+    );
     const clone = steps.find(step => step.id.startsWith(CLONE_STEP));
     // The step outlives its turn when the next one is asked for outside Tencil.
     if (clone && asks.length <= 1) return Date.parse(clone.startedAt);
-    const at = asks.at(-1)?.createdAt ?? steps[0]?.startedAt;
+    const at = thread.messages[lastAsk(thread.messages)]?.createdAt ?? steps[0]?.startedAt;
     return at ? Date.parse(at) : undefined;
 }

@@ -17,6 +17,7 @@ import {
 } from '../lib/comments.ts';
 import {
     bridgeState,
+    canRetry,
     cloudBlocked,
     cloudSide,
     commentScope,
@@ -36,15 +37,17 @@ import {
 import { newThreadTakesImages, onOtherMachine } from '../lib/machine-images.ts';
 import { pinLink } from '../lib/pin-link.ts';
 import { usePopoverDrag } from '../lib/popover-drag.ts';
-import { popoverPosition, resolveAnchor } from '../lib/position.ts';
+import { keepOnScreen, MARGIN, popoverPosition, resolveAnchor } from '../lib/position.ts';
 import {
     inboxOpen,
     layoutTick,
+    listInFront,
     openThreadId,
     pinDrag,
     queuedThreads,
     viewedImage,
 } from '../lib/state.ts';
+import { lastAsk, systemText } from '../lib/steps.ts';
 import { useHeight } from '../lib/use-height.ts';
 import { Activity, Shimmer } from './activity.tsx';
 import { Avatar } from './avatar.tsx';
@@ -63,12 +66,15 @@ import {
     TrashIcon,
     UndoIcon,
 } from './icons.tsx';
+import { LinkedText } from './linked-text.tsx';
 import { Markdown } from './markdown.tsx';
 import { type ModelChoices, ModelMenu, ModelToggle } from './model-menu.tsx';
 import { pinNumbers, queuedDrafts, sendQueued } from './pins.tsx';
 import { PromptInput } from './prompt-input.tsx';
 
 const WIDTH = 380;
+/** What the open pins list takes on the right, with the space on both sides of it. */
+const LIST_WIDTH = 372;
 
 type HeaderHandle = ReturnType<ReturnType<typeof usePopoverDrag>['headerProps']>;
 
@@ -92,23 +98,25 @@ export function ThreadPanel() {
     // Narrower on a phone.
     const width = Math.min(WIDTH, window.innerWidth - 24);
     const size = { width, height };
+    const besideList = window.innerWidth - LIST_WIDTH - width;
+    // Too narrow for both: the thread goes over the list, which is there again once it closes.
+    const noRoom = inboxOpen.value && besideList < MARGIN;
+    const overList = noRoom && !listInFront.value;
+    const docked = inboxOpen.value && !noRoom ? besideList : window.innerWidth - width - 16;
     const placement = point
         ? popoverPosition(point, size)
-        : {
-              left: window.innerWidth - width - (inboxOpen.value ? 372 : 16),
-              top: 16,
-              origin: 'top right',
-          };
+        : { ...keepOnScreen({ left: docked, top: 16 }, size), origin: 'top right' };
     const { left, top, origin } = popoverDrag.place(placement, size);
 
     return (
         <div
             ref={ref}
-            class={`popover thread${point ? '' : ' thread-docked'}${popoverDrag.dragging ? ' popover-dragging' : ''}`}
+            class={`popover thread${point ? '' : ' thread-docked'}${overList ? ' thread-over-list' : ''}${popoverDrag.dragging ? ' popover-dragging' : ''}`}
             style={{
                 left: `${left}px`,
                 top: `${top}px`,
                 width: `${width}px`,
+                '--height': `${height}px`,
                 transformOrigin: origin,
             }}
         >
@@ -187,7 +195,7 @@ function Conversation({ thread }: { thread: Thread }) {
                     onClose={() => setCommentMenu(null)}
                 />
             )}
-            <RunStatus thread={thread} />
+            <RunStatus thread={thread} blocked={blocked} />
             {handOff && (
                 <HandOffSuggestion
                     key={handOff.id}
@@ -218,9 +226,9 @@ function Conversation({ thread }: { thread: Thread }) {
                 scope={scope}
                 disabled={!canReply || blocked !== null}
                 pasteImages={scope.on || imagesReachAgent}
-                onSubmit={(text, attachments) => {
-                    send({ type: 'thread.reply', threadId: thread.id, text, attachments });
-                }}
+                onSubmit={(text, attachments) =>
+                    send({ type: 'thread.reply', threadId: thread.id, text, attachments })
+                }
                 // Enter with nothing typed answers "Hand this to Tencil?" with Yes.
                 onEnterEmpty={handOff ? () => handOver(handOff) : undefined}
                 onCancel={() => {
@@ -290,7 +298,7 @@ function QueuedComment({ thread }: { thread: Thread }) {
                 {thread.statusDetail ? (
                     <span class="status-error">
                         {thread.missingProject ? '' : "Couldn't send: "}
-                        {thread.statusDetail}
+                        <LinkedText text={thread.statusDetail} />
                     </span>
                 ) : (
                     `Queued with ${count === 1 ? 'no other comments' : `${count - 1} other ${count === 2 ? 'comment' : 'comments'}`}`
@@ -316,6 +324,8 @@ function QueuedComment({ thread }: { thread: Thread }) {
             <PromptInput
                 key={`${thread.id}:${comment}`}
                 initialText={comment}
+                // The batch goes to the agent.
+                toAgent
                 placeholder="What should change here?"
                 // It starts on the machine picked for new threads, which may be another one.
                 pasteImages={newThreadTakesImages(
@@ -324,15 +334,17 @@ function QueuedComment({ thread }: { thread: Thread }) {
                     providerMachines.value,
                 )}
                 onSubmit={(text, attachments) => {
-                    if (text !== comment || attachments.length > 0) {
+                    const changed = text !== comment || attachments.length > 0;
+                    const saved =
+                        !changed ||
                         send({
                             type: 'thread.edit',
                             threadId: thread.id,
                             prompt: text,
                             attachments,
                         });
-                    }
-                    openThreadId.value = null;
+                    if (saved) openThreadId.value = null;
+                    return saved;
                 }}
                 onCancel={() => {
                     openThreadId.value = null;
@@ -504,7 +516,7 @@ function Messages({
     const following = useRef(true);
     const [scrolled, setScrolled] = useState(false);
     const last = thread.messages[thread.messages.length - 1];
-    const lastAsk = thread.messages.findLastIndex(message => message.role === 'user');
+    const ask = lastAsk(thread.messages);
 
     // Sending a reply brings the conversation back to the bottom.
     useLayoutEffect(() => {
@@ -552,24 +564,24 @@ function Messages({
                                 // One name over consecutive messages by the same person, and
                                 // again after the turn's tool calls.
                                 showAuthor={
-                                    index - 1 === lastAsk ||
+                                    index - 1 === ask ||
                                     !sameAuthor(thread.messages[index - 1], message)
                                 }
                                 // The hand-off glows like a working pin until the agent is done.
-                                working={index === lastAsk && agentBusy(thread)}
+                                working={index === ask && agentBusy(thread)}
                             />
                             {/* The turn's tool calls sit between the ask and the answer. */}
-                            {index === lastAsk && <Activity thread={thread} rows={4} />}
+                            {index === ask && <Activity thread={thread} rows={4} />}
                         </Fragment>
                     ) : message.role === 'system' ? (
                         <div key={message.id} class="message message-system">
-                            {message.text}
+                            <LinkedText text={systemText(thread, message)} />
                         </div>
                     ) : (
                         <AssistantMessage key={message.id} message={message} threadId={thread.id} />
                     ),
                 )}
-                {lastAsk === -1 && <Activity thread={thread} rows={4} />}
+                {ask === -1 && <Activity thread={thread} rows={4} />}
             </div>
         </div>
     );
@@ -603,25 +615,31 @@ function PersonMessage({
     const own = isOwn(message, scope);
     // What went to the agent stays as it read it.
     const changeable = onMenu && scope.on && own && message.role === 'comment';
-    const bubble =
-        editing && changeable ? (
-            <EditComment threadId={threadId} scope={scope} comment={message} onDone={onEditEnd} />
-        ) : (
-            <div
-                class={`message message-${message.role}${working ? ' message-working' : ''}`}
-                {...(changeable && {
-                    tabIndex: 0,
-                    title: 'Right-click to edit or delete',
-                    onContextMenu: (event: MouseEvent) => {
-                        event.preventDefault();
-                        onMenu({ id: message.id, x: event.clientX, y: event.clientY });
-                    },
-                })}
-            >
-                <MessageText text={message.text} scope={scope} />
-                {message.edited && <span class="message-edited">edited</span>}
-            </div>
-        );
+    const bubble = editing ? (
+        <EditComment
+            threadId={threadId}
+            scope={scope}
+            comment={message}
+            // Such as while signing in again: what is typed waits for it.
+            disabled={!changeable}
+            onDone={onEditEnd}
+        />
+    ) : (
+        <div
+            class={`message message-${message.role}${working ? ' message-working' : ''}`}
+            {...(changeable && {
+                tabIndex: 0,
+                title: 'Right-click to edit or delete',
+                onContextMenu: (event: MouseEvent) => {
+                    event.preventDefault();
+                    onMenu({ id: message.id, x: event.clientX, y: event.clientY });
+                },
+            })}
+        >
+            <MessageText text={message.text} scope={scope} />
+            {message.edited && <span class="message-edited">edited</span>}
+        </div>
+    );
     if (!author) return bubble;
     return (
         <div
@@ -643,11 +661,13 @@ function EditComment({
     threadId,
     scope,
     comment,
+    disabled,
     onDone,
 }: {
     threadId: string;
     scope: CommentScope;
     comment: ThreadMessage;
+    disabled: boolean;
     onDone: () => void;
 }) {
     return (
@@ -658,16 +678,18 @@ function EditComment({
                 placeholder="Edit your comment"
                 pasteImages={false}
                 scope={scope}
+                disabled={disabled}
                 onSubmit={text => {
-                    if (text !== comment.text) {
+                    const saved =
+                        text === comment.text ||
                         send(
                             // Tagging the agent hands the comment over, as "Yes" does.
                             mentionsAgent(text)
                                 ? { type: 'thread.reply', threadId, text, replaces: comment.id }
                                 : { type: 'comment.edit', threadId, commentId: comment.id, text },
                         );
-                    }
-                    onDone();
+                    if (saved) onDone();
+                    return saved;
                 }}
                 onCancel={onDone}
             />
@@ -744,10 +766,10 @@ function AgentImage({ image, threadId }: { image: MessageImage; threadId: string
 }
 
 /** Starting, working and waiting show as the turn's activity; this is what's left. */
-function RunStatus({ thread }: { thread: Thread }) {
+function RunStatus({ thread, blocked }: { thread: Thread; blocked: string | null }) {
     return (
         <>
-            <StatusLine thread={thread} />
+            <StatusLine thread={thread} blocked={blocked} />
             {thread.delivery && thread.status !== 'working' && (
                 <DeliveryLine delivery={thread.delivery} />
             )}
@@ -755,12 +777,32 @@ function RunStatus({ thread }: { thread: Thread }) {
     );
 }
 
-function StatusLine({ thread }: { thread: Thread }) {
+function StatusLine({ thread, blocked }: { thread: Thread; blocked: string | null }) {
     if (thread.status === 'error') {
         return (
             <>
                 <div class="status-line status-error status-long">
-                    {thread.statusDetail ?? 'Something went wrong'}
+                    <InfoIcon />
+                    <span>
+                        <LinkedText text={thread.statusDetail ?? 'Something went wrong'} />
+                    </span>
+                    {canRetry(thread) && (
+                        <button
+                            type="button"
+                            class="stop"
+                            title={
+                                blocked ??
+                                // What's picked on this page is the daemon's.
+                                (isCloudThread(thread.id)
+                                    ? 'Start the agent on this pin again'
+                                    : 'Start it with the model and machine picked now')
+                            }
+                            disabled={blocked !== null}
+                            onClick={() => send({ type: 'thread.retry', threadId: thread.id })}
+                        >
+                            Try again
+                        </button>
+                    )}
                 </div>
                 {thread.missingProject && !isCloudThread(thread.id) && (
                     <CloneProject

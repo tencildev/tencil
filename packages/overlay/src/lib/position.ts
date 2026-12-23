@@ -58,7 +58,8 @@ function findElement(selector: string): Element | null {
     }
 }
 
-const MARGIN = 12;
+/** Kept between a popover and the edges of the window. */
+export const MARGIN = 12;
 
 /** Place a popover beside a point, flipping and clamping to stay on screen. */
 export function popoverPosition(
