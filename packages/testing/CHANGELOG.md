@@ -1,5 +1,19 @@
 # @tencildev/testing
 
+## 0.11.0
+
+### Minor Changes
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`9f92645`](https://github.com/tencildev/tencil/commit/9f92645adb6d16d06efbdd56534c6334223b35a4) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A reply the agent doesn't take no longer leaves its pin on "Working…". The pin says the reply wasn't sent and why, and the words and images go along with your next reply (an image the agent can't take is left out then, and the pin says so). When the agent was already working on the pin, it carries on. For a host of the bridge: a note after such a message has an id that starts with `UNSENT_NOTE`, and `isUnsent` tells which messages it's about. The fakes for tests can refuse a message: `failSend` on `FakeAgentProvider`, `refuse` on `FakeT3Server`.
+
+- [#104](https://github.com/tencildev/tencil/pull/104) [`7ca4c33`](https://github.com/tencildev/tencil/commit/7ca4c33bbdd88509109b5d4832ae03f03aac8688) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - With another T3 Code machine picked, the composer now names the model that will run instead of "Default model": the project's own default on that machine, else this machine's default if it has that model, else the first model it lists. T3 Code does not share a default set for that whole machine, so that one is no longer used: set it on the project there, or pick a model. A thread no longer fails to start there when that machine has no default model.
+
+### Patch Changes
+
+- [#118](https://github.com/tencildev/tencil/pull/118) [`dae5793`](https://github.com/tencildev/tencil/commit/dae5793b17a3bd6cf2c9cab1e685aaddb7adf540) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - This machine no longer offers the models of an agent T3 Code reports as signed out, nor picks one as the default, as was already the case for a linked machine. Before, one that was signed out without being in an error state, such as Antigravity, could still be chosen. Its models are back once you sign in again.
+- Updated dependencies [[`9f92645`](https://github.com/tencildev/tencil/commit/9f92645adb6d16d06efbdd56534c6334223b35a4), [`377e333`](https://github.com/tencildev/tencil/commit/377e33313f2cbaaa088580255aa21bfd3fbb5f2f), [`aa00ea9`](https://github.com/tencildev/tencil/commit/aa00ea90f1d9ccfc4558b1665450edbecf3e2edf), [`b4504fe`](https://github.com/tencildev/tencil/commit/b4504fe45e6fccb3b21b32bcab1f2a730c412ec2)]:
+  - @tencildev/protocol@0.18.0
+
 ## 0.10.0
 
 ### Minor Changes
