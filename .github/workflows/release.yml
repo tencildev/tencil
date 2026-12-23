@@ -45,6 +45,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Assign the version PR
+        if: steps.changesets.outputs.pullRequestNumber != ''
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/assignees" \
+            -f 'assignees[]=frans-slabbekoorn' -f 'assignees[]=Willem-Jaap'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.changesets.outputs.pullRequestNumber }}
+
       # Without pending changesets this push is the merged version PR (or a commit
       # after it); `changeset publish` only publishes versions npm doesn't have yet.
       - name: Publish to npm
