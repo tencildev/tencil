@@ -576,6 +576,92 @@ test('types in a thread on a page whose own shortcut takes the letter', async ({
     expect(await taken()).toEqual({ count: 2 });
 });
 
+/**
+ * A daemon that can't tell which project the page belongs to, so the overlay asks. With
+ * `focusFirst`, it only does so once that element of the page has the focus.
+ */
+async function askForProject(page: Page, focusFirst?: string) {
+    await page.routeWebSocket(new RegExp(`:${ports.daemon}/`), ws => {
+        ws.onMessage(async data => {
+            const message = JSON.parse(String(data));
+            if (message.type !== 'hello') return;
+            if (focusFirst) await page.locator(`${focusFirst}:focus`).waitFor();
+            ws.send(
+                JSON.stringify({
+                    type: 'project.unknown',
+                    pageUrl: message.pageUrl,
+                    choices: [
+                        { root: '/code/api', title: 'api' },
+                        { root: '/code/checkout', title: 'checkout' },
+                        { root: '/code/website', title: 'website' },
+                    ],
+                }),
+            );
+        });
+    });
+}
+
+test('searches the projects with what is typed once the page asks for one', async ({ page }) => {
+    await askForProject(page);
+    await page.goto('/');
+    const search = overlay(page).getByLabel('Search projects');
+    const options = overlay(page).locator('.project-picker-option');
+    const picking = overlay(page).locator('.toolbar-hint', { hasText: 'Click any element' });
+
+    // C is the Comment shortcut too, which would put the picker away.
+    await expect(search).toBeFocused();
+    await page.keyboard.type('check');
+    await expect(search).toHaveValue('check');
+    await expect(options).toHaveCount(1);
+    await expect(picking).toHaveCount(0);
+
+    // Escape gives the keyboard back to the page, where C comments.
+    await page.keyboard.press('Escape');
+    await expect(search).not.toBeFocused();
+    await page.keyboard.press('c');
+    await expect(picking).toBeVisible();
+    await expect(search).toHaveCount(0);
+
+    // The picker is back once comment mode ends, ready to type in again.
+    await page.keyboard.press('Escape');
+    await expect(search).toBeFocused();
+});
+
+test('searches the projects on a page that has focus on a button of its own', async ({ page }) => {
+    await askForProject(page, '#page-button');
+    await page.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => {
+            const button = document.createElement('button');
+            button.id = 'page-button';
+            button.textContent = 'Menu';
+            document.body.prepend(button);
+            button.focus();
+        });
+    });
+    await page.goto('/');
+    const search = overlay(page).getByLabel('Search projects');
+    await expect(search).toBeFocused();
+    await page.keyboard.type('check');
+    await expect(search).toHaveValue('check');
+});
+
+test('leaves a field of the page alone when it asks for the project', async ({ page }) => {
+    await askForProject(page, '#page-field');
+    await page.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => {
+            const field = document.createElement('input');
+            field.id = 'page-field';
+            document.body.prepend(field);
+            field.focus();
+        });
+    });
+    await page.goto('/');
+    await expect(overlay(page).getByLabel('Search projects')).toBeVisible();
+    await nextFrames(page);
+    await page.keyboard.type('Ada');
+    await expect(page.locator('#page-field')).toHaveValue('Ada');
+});
+
 test('keeps the shortcuts on after a click on a button in a thread', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-write']);
     await openWithPin(page);
