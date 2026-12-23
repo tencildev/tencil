@@ -1,5 +1,39 @@
 # tencil
 
+## 0.25.0
+
+### Minor Changes
+
+- [#104](https://github.com/tencildev/tencil/pull/104) [`7ca4c33`](https://github.com/tencildev/tencil/commit/7ca4c33bbdd88509109b5d4832ae03f03aac8688) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - With another T3 Code machine picked, the composer now names the model that will run instead of "Default model": the project's own default on that machine, else this machine's default if it has that model, else the first model it lists. T3 Code does not share a default set for that whole machine, so that one is no longer used: set it on the project there, or pick a model. A thread no longer fails to start there when that machine has no default model.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`aa00ea9`](https://github.com/tencildev/tencil/commit/aa00ea90f1d9ccfc4558b1665450edbecf3e2edf) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A pin whose agent never started now has a "Try again" button. It sends the same comment, element and images again, to the agent, model and machine you have picked now, so you no longer have to delete the pin and write the comment again. The images are kept in memory, so they're gone after Tencil restarts. A host of the bridge turns it on with `retry`; it adds the `thread.retry` message and `retry` in `ready`.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`b4504fe`](https://github.com/tencildev/tencil/commit/b4504fe45e6fccb3b21b32bcab1f2a730c412ec2) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The comment box and a pin's reply box can say that the agent can't start, and why, before you send your comment: a quiet line under what you write, with its addresses as links. Where pins have team comments it shows once you mention `@tencil`. For a host of the bridge: set `agentUnavailable` on a client, and change or clear it with `setAgentUnavailable`. It adds `agentUnavailable` in `ready` and the `agent.unavailable` message. Tencil on your own computer doesn't use it.
+
+### Patch Changes
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`ec958ad`](https://github.com/tencildev/tencil/commit/ec958ad3a0cabd77af499b0be75dee3d7594f46b) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The Edit and Delete menu on your own comment now also closes when you click in an iframe on the page.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`aafeca2`](https://github.com/tencildev/tencil/commit/aafeca225bef112234d94cce7f8155d8dfa9e176) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - Closing the Edit and Delete menu on your own comment with Escape puts you back on that comment, so you can go on with the keyboard. Tab now closes the menu too, instead of moving on behind it.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`6dfe669`](https://github.com/tencildev/tencil/commit/6dfe669d925c248f46d9147d38e9b83759245120) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - What you do while a comment is still being saved now stays as you left it. Pressing Escape in that moment ends commenting: Tencil no longer goes back to picking elements in batch mode, or opens the new pin. A comment you start on another element meanwhile keeps its text and can be sent right away. A comment that can't be sent, because Tencil isn't connected, stays in its box to try again, and a pin always lands on the page you picked its element on.
+
+- [#118](https://github.com/tencildev/tencil/pull/118) [`dae5793`](https://github.com/tencildev/tencil/commit/dae5793b17a3bd6cf2c9cab1e685aaddb7adf540) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - This machine no longer offers the models of an agent T3 Code reports as signed out, nor picks one as the default, as was already the case for a linked machine. Before, one that was signed out without being in an error state, such as Antigravity, could still be chosen. Its models are back once you sign in again.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`2372bd3`](https://github.com/tencildev/tencil/commit/2372bd370cc02b041615d0961a9d66a3b9aaf049) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A pin's panel no longer gets shorter while the mouse is on it, for example when the agent finishes. Low on the page that moved its buttons, so a click on Delete, Resolve or Close could land on the page and close the panel instead.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`a276412`](https://github.com/tencildev/tencil/commit/a276412b449293eb9bd4f346befd4187d72b8143) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A comment for an existing thread is no longer lost when the model you picked for that thread can't be switched, for example because the agent is offline. It stays on its pin with the reason, and goes along with your next reply, on the model the thread is already on.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`9f92645`](https://github.com/tencildev/tencil/commit/9f92645adb6d16d06efbdd56534c6334223b35a4) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A reply the agent doesn't take no longer leaves its pin on "Working…". The pin says the reply wasn't sent and why, and the words and images go along with your next reply (an image the agent can't take is left out then, and the pin says so). When the agent was already working on the pin, it carries on. For a host of the bridge: a note after such a message has an id that starts with `UNSENT_NOTE`, and `isUnsent` tells which messages it's about. The fakes for tests can refuse a message: `failSend` on `FakeAgentProvider`, `refuse` on `FakeT3Server`.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`9b67036`](https://github.com/tencildev/tencil/commit/9b67036ff6ac1b650b487e17ca9744329485cb32) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - What you wrote stays when it can't be sent because Tencil isn't connected: the text and pasted images of a reply, a queued comment you change, and your own comment you edit. A new comment you closed with Escape while it was still being saved opens again when it couldn't be sent, once you have nothing else open, set to the same thread and model as before. "Not connected" no longer covers the line that says how to connect again.
+
+- [#118](https://github.com/tencildev/tencil/pull/118) [`377e333`](https://github.com/tencildev/tencil/commit/377e33313f2cbaaa088580255aa21bfd3fbb5f2f) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A model you picked now also runs on another T3 Code machine that has it but leaves it off its short list, and the composer shows it there. Before, that machine's default ran instead.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`4c79b38`](https://github.com/tencildev/tencil/commit/4c79b38fd2ab526fa8c5b6a8d6db2e47ccfdec0f) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - When the agent can't start on a pin, the reason is easier to read and act on: addresses in it are links, and the steps of a turn that failed no longer get a green check. Asking again on a pin that didn't start sends its screenshots along, where pins have comments.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`f4448c1`](https://github.com/tencildev/tencil/commit/f4448c176916272c0fd091e581c905c93ec66444) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - On a phone, or any window too narrow for the pins list and a thread next to each other, the thread now opens over the list and stays fully on screen. A thread without an element opened almost entirely off the left edge, and one on an element opened under the list. Closing the thread shows the list again. The list itself no longer runs off the edge of a very narrow window.
+
 ## 0.24.0
 
 ### Minor Changes

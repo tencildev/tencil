@@ -1,5 +1,19 @@
 # @tencildev/protocol
 
+## 0.18.0
+
+### Minor Changes
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`9f92645`](https://github.com/tencildev/tencil/commit/9f92645adb6d16d06efbdd56534c6334223b35a4) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A reply the agent doesn't take no longer leaves its pin on "Working…". The pin says the reply wasn't sent and why, and the words and images go along with your next reply (an image the agent can't take is left out then, and the pin says so). When the agent was already working on the pin, it carries on. For a host of the bridge: a note after such a message has an id that starts with `UNSENT_NOTE`, and `isUnsent` tells which messages it's about. The fakes for tests can refuse a message: `failSend` on `FakeAgentProvider`, `refuse` on `FakeT3Server`.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`aa00ea9`](https://github.com/tencildev/tencil/commit/aa00ea90f1d9ccfc4558b1665450edbecf3e2edf) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A pin whose agent never started now has a "Try again" button. It sends the same comment, element and images again, to the agent, model and machine you have picked now, so you no longer have to delete the pin and write the comment again. The images are kept in memory, so they're gone after Tencil restarts. A host of the bridge turns it on with `retry`; it adds the `thread.retry` message and `retry` in `ready`.
+
+- [#117](https://github.com/tencildev/tencil/pull/117) [`b4504fe`](https://github.com/tencildev/tencil/commit/b4504fe45e6fccb3b21b32bcab1f2a730c412ec2) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - The comment box and a pin's reply box can say that the agent can't start, and why, before you send your comment: a quiet line under what you write, with its addresses as links. Where pins have team comments it shows once you mention `@tencil`. For a host of the bridge: set `agentUnavailable` on a client, and change or clear it with `setAgentUnavailable`. It adds `agentUnavailable` in `ready` and the `agent.unavailable` message. Tencil on your own computer doesn't use it.
+
+### Patch Changes
+
+- [#118](https://github.com/tencildev/tencil/pull/118) [`377e333`](https://github.com/tencildev/tencil/commit/377e33313f2cbaaa088580255aa21bfd3fbb5f2f) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - A model you picked now also runs on another T3 Code machine that has it but leaves it off its short list, and the composer shows it there. Before, that machine's default ran instead.
+
 ## 0.17.0
 
 ### Minor Changes
