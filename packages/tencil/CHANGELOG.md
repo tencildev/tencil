@@ -1,5 +1,11 @@
 # tencil
 
+## 0.25.1
+
+### Patch Changes
+
+- [#119](https://github.com/tencildev/tencil/pull/119) [`206c543`](https://github.com/tencildev/tencil/commit/206c54398aebe50bce211848a7113e690ad9c3a4) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - On Windows, `tencil start` and `tencil stop` no longer hang when the Task Scheduler doesn't answer. They look up the login service there, and now go on without it after 5 seconds.
+
 ## 0.25.0
 
 ### Minor Changes
