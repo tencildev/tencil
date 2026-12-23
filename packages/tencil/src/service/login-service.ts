@@ -127,6 +127,14 @@ export function servicePort(definition: string | undefined): number | undefined 
     return match?.[1] ? Number(match[1]) : undefined;
 }
 
+/**
+ * How long Windows may take to look up a scheduled task, normally a fraction of
+ * a second. Every `start` and `stop` asks, so without a limit a Task Scheduler
+ * that doesn't answer would hang them forever. Out of time counts as "not
+ * installed": the daemon is then started or stopped directly.
+ */
+const TASK_QUERY_TIMEOUT_MS = 5_000;
+
 /** The launchd plist, systemd unit or scheduled task behind `names`, if installed. */
 export function readServiceDefinition(names: ServiceNames): string | undefined {
     try {
@@ -139,6 +147,7 @@ export function readServiceDefinition(names: ServiceNames): string | undefined {
                 return execFileSync('schtasks', ['/Query', '/TN', names.task, '/XML'], {
                     encoding: 'utf8',
                     stdio: ['ignore', 'pipe', 'ignore'],
+                    timeout: TASK_QUERY_TIMEOUT_MS,
                 });
             default:
                 return undefined;

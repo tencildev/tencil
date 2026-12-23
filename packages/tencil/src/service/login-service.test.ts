@@ -1,7 +1,10 @@
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isPackageInstall, runtimeCli, runtimeDir, runtimeInstallArgs } from './autostart.ts';
 import {
+    isServiceInstalled,
     launchdPlist,
     serviceEnvironment,
     serviceNames,
@@ -124,5 +127,33 @@ describe('login service copy', () => {
                 'cli.mjs',
             ),
         );
+    });
+});
+
+// A stand-in `schtasks` on the PATH; a script like this can't stand in for the real one on Windows.
+describe.skipIf(process.platform === 'win32')('looking up the scheduled task on Windows', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+    });
+
+    function fakeSchtasks(script: string) {
+        const dir = mkdtempSync(join(tmpdir(), 'tencil-schtasks-'));
+        writeFileSync(join(dir, 'schtasks'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
+        vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }));
+    }
+
+    it('finds the task that serves the port', () => {
+        fakeSchtasks(`echo '<Arguments>"daemon" "--port" "4790"</Arguments>'`);
+        expect(isServiceInstalled(4790)).toBe(true);
+        expect(isServiceInstalled(4791)).toBe(false);
+    });
+
+    it("goes on without it when the Task Scheduler doesn't answer", { timeout: 15_000 }, () => {
+        fakeSchtasks('exec sleep 12');
+        const asked = Date.now();
+        expect(isServiceInstalled(4790)).toBe(false);
+        expect(Date.now() - asked).toBeLessThan(10_000);
     });
 });
