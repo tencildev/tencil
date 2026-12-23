@@ -78,20 +78,49 @@ export async function startDaemon(): Promise<{ close(): Promise<void> }> {
                 TENCIL_REGISTRY_URL: 'http://127.0.0.1:9',
                 CI: '',
             },
-            stdio: 'ignore',
+            stdio: ['ignore', 'pipe', 'pipe'],
         },
     );
-    const gone = new Promise<void>(resolve => daemon.once('exit', () => resolve()));
-    await expect
+    let output = '';
+    for (const stream of [daemon.stdout, daemon.stderr]) {
+        stream?.setEncoding('utf8').on('data', (text: string) => {
+            output += text;
+        });
+    }
+    let stopped = false;
+    // Not `exit`: that one can come before the last of the output.
+    const gone = new Promise<void>(resolve =>
+        daemon.once('close', () => {
+            stopped = true;
+            resolve();
+        }),
+    );
+    const answered = await expect
         .poll(
             () =>
-                fetch(`http://127.0.0.1:${DAEMON_PORT}/health`).then(
+                stopped ||
+                fetch(`http://127.0.0.1:${DAEMON_PORT}/health`, {
+                    // Whatever else holds the port may never answer.
+                    signal: AbortSignal.timeout(1000),
+                }).then(
                     answer => answer.ok,
                     () => false,
                 ),
-            { message: 'the daemon of these tests answers', timeout: 15_000 },
+            { timeout: 15_000 },
         )
-        .toBe(true);
+        .toBe(true)
+        .then(
+            () => !stopped,
+            () => false,
+        );
+    if (!answered) {
+        const what = stopped ? 'stopped before it answered' : 'did not answer within 15 seconds';
+        daemon.kill();
+        await gone;
+        // Its port too, or a retry can't start.
+        await t3.close();
+        throw new Error(`The daemon of these tests ${what}. Its output:\n${output || '(none)'}`);
+    }
     return {
         async close() {
             daemon.kill();

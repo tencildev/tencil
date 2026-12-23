@@ -108,7 +108,7 @@ Restart the daemon after changing daemon or provider code.
 For the browser tests, install Chromium once:
 `pnpm --filter playground exec playwright install chromium`.
 
-The browser tests use ports 47390-47392 and 5190 (playground) and 47393-47399 (extension).
+The browser tests use ports 27390-27392 and 5190 (playground) and 27393-27399 (extension).
 If one is taken, move them all with `TENCIL_E2E_BASE_PORT=48390 pnpm test:e2e` (that port
 and the ten after it).
 
