@@ -8,6 +8,8 @@ export interface WireServerProvider {
     enabled: boolean;
     installed: boolean;
     status: string;
+    /** `authenticated`, `unauthenticated` or `unknown`; absent on servers that don't send it. */
+    auth?: { status?: string };
     models: Array<{ slug: string; name?: string; isDefault?: boolean; isCustom?: boolean }>;
 }
 
@@ -91,16 +93,19 @@ export interface WireCapabilityProvider {
 
 /** The models of a linked machine's agents that can start a thread, in the same shape as here. */
 export function remoteModelOptions(providers: WireCapabilityProvider[]): ProviderModel[] {
-    return providers
-        .filter(provider => !provider.constraints?.length)
-        .flatMap(provider =>
-            provider.models.map(model => ({
-                id: modelId({ instanceId: provider.providerInstanceId, model: model.id }),
-                label: model.label ?? model.id,
-                group: provider.displayName ?? provider.providerInstanceId,
-                agent: provider.driverKind ?? provider.providerInstanceId,
-            })),
-        );
+    return usableRemotely(providers).flatMap(provider =>
+        provider.models.map(model => ({
+            id: modelId({ instanceId: provider.providerInstanceId, model: model.id }),
+            label: model.label ?? model.id,
+            group: provider.displayName ?? provider.providerInstanceId,
+            agent: provider.driverKind ?? provider.providerInstanceId,
+        })),
+    );
+}
+
+/** The instance ids of a linked machine's agents that can start a thread. */
+export function remoteAgents(providers: WireCapabilityProvider[]): string[] {
+    return usableRemotely(providers).map(provider => provider.providerInstanceId);
 }
 
 /**
@@ -144,13 +149,22 @@ export function parseModelId(id: string): ModelSelection | undefined {
     return { instanceId: id.slice(0, slash), model: id.slice(slash + 1) };
 }
 
+function usableRemotely(providers: WireCapabilityProvider[]): WireCapabilityProvider[] {
+    return providers.filter(provider => !provider.constraints?.length);
+}
+
+/**
+ * The agents of this machine that can start a thread. Some are signed out without being in an
+ * error state; only a plain `unauthenticated` counts, as `unknown` may just not be checked yet.
+ */
 function usableProviders(providers: WireServerProvider[]): WireServerProvider[] {
     return providers.filter(
         provider =>
             provider.enabled &&
             provider.installed &&
             provider.status !== 'error' &&
-            provider.status !== 'disabled',
+            provider.status !== 'disabled' &&
+            provider.auth?.status !== 'unauthenticated',
     );
 }
 

@@ -8,7 +8,13 @@ import {
     type ThreadSink,
     type ThreadStatus,
 } from '@tencildev/protocol';
-import { CODEX_PROVIDER, type FakeProject, FakeT3Server, waitFor } from '@tencildev/testing';
+import {
+    CODEX_PROVIDER,
+    type FakeProject,
+    type FakeProvider,
+    FakeT3Server,
+    waitFor,
+} from '@tencildev/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CredentialStore } from './auth.ts';
 import { suggestFolder, T3CodeProvider, type T3CodeProviderOptions } from './t3code-provider.ts';
@@ -37,11 +43,16 @@ function projectDir(): string {
 
 async function setup(
     protocol: 1 | 2,
-    options: Partial<T3CodeProviderOptions> & { seedProject?: boolean; paired?: boolean } = {},
+    options: Partial<T3CodeProviderOptions> & {
+        seedProject?: boolean;
+        paired?: boolean;
+        chunkDelayMs?: number;
+    } = {},
 ) {
     const root = projectDir();
     const server = await FakeT3Server.start({
         protocol,
+        ...(options.chunkDelayMs ? { chunkDelayMs: options.chunkDelayMs } : {}),
         projects:
             options.seedProject === false
                 ? []
@@ -271,6 +282,42 @@ describe.each([1, 2] as const)('T3 Code provider, protocol v%i', protocol => {
             instanceId: 'claudeAgent',
             model: 'claude-test',
         });
+    });
+
+    it('offers no models of a signed-out agent until it is signed in again', async () => {
+        const { provider, server } = await setup(protocol);
+        const signedOut: FakeProvider = {
+            ...CLAUDE_PROVIDER,
+            status: 'warning',
+            auth: { status: 'unauthenticated' },
+        };
+        const input = {
+            title: 't',
+            text: 'hi',
+            attachments: [],
+            model: 'claudeAgent/claude-test-mini',
+        };
+        const ids = async () => (await provider.listModels()).models.map(model => model.id);
+        const ranOn = async () => {
+            const { providerThreadId } = await provider.createThread(input);
+            return server.threads.get(providerThreadId)?.modelSelection;
+        };
+        server.providers = [CODEX_PROVIDER, signedOut];
+        await provider.start();
+        await ready(provider);
+        expect(await ids()).toEqual(['codex/gpt-test']);
+        // A model picked before it signed out: the default runs.
+        expect(await ranOn()).toEqual({ instanceId: 'codex', model: 'gpt-test' });
+
+        // With every agent signed out, starting a thread says what to do.
+        server.providers = [signedOut];
+        expect(await provider.listModels()).toEqual({ models: [] });
+        await expect(provider.createThread(input)).rejects.toThrow(/sign in to one, in T3 Code/);
+
+        // Signed in again: no restart needed.
+        server.providers = [CODEX_PROVIDER, CLAUDE_PROVIDER];
+        expect(await ids()).toContain(input.model);
+        expect(await ranOn()).toEqual({ instanceId: 'claudeAgent', model: 'claude-test-mini' });
     });
 
     it('lists models and starts threads on the one picked', async () => {
@@ -619,6 +666,8 @@ describe('T3 Code provider, linked machines', () => {
         options: {
             status?: 'reachable' | 'expired';
             repository?: FakeProject['repositoryIdentity'];
+            chunkDelayMs?: number;
+            timeouts?: T3CodeProviderOptions['timeouts'];
         } = {},
     ) {
         let server: FakeT3Server | undefined;
@@ -627,6 +676,8 @@ describe('T3 Code provider, linked machines', () => {
         const context = await setup(2, {
             createPairingCode: async () => server?.issuePairingCode(),
             t3Home,
+            ...(options.chunkDelayMs ? { chunkDelayMs: options.chunkDelayMs } : {}),
+            ...(options.timeouts ? { timeouts: options.timeouts } : {}),
         });
         server = context.server;
         server.projects[0]!.repositoryIdentity = options.repository ?? { canonicalKey: REPO };
@@ -1333,6 +1384,139 @@ describe('T3 Code provider, linked machines', () => {
         });
     });
 
+    describe("a pick T3 Code left off a linked machine's short list", () => {
+        const input = { title: 't', text: 'x', attachments: [], machine: 'env/mac' };
+        const old = 'claudeAgent/claude-old';
+        const linkedWithAgents = async (constraints: string[] = []) => {
+            const context = await linked();
+            context.server.linkedMachines[0]!.agents = [
+                {
+                    providerInstanceId: 'codex',
+                    driverKind: 'codex',
+                    displayName: 'Codex',
+                    models: [{ id: 'gpt-test', label: 'GPT Test' }],
+                    constraints: [],
+                },
+                {
+                    providerInstanceId: 'claudeAgent',
+                    driverKind: 'claudeAgent',
+                    displayName: 'Claude',
+                    models: [{ id: 'claude-haiku-5-5' }],
+                    unlisted: [
+                        { id: 'claude-old-mini', label: 'Claude Old Mini' },
+                        { id: 'claude-old', label: 'Claude Old' },
+                    ],
+                    constraints,
+                },
+            ];
+            const { server } = context;
+            return {
+                ...context,
+                launched: () =>
+                    [...server.remoteThreads.values()].map(remote => remote.modelSelection),
+                /** What each `orchestrator_capabilities` searched for; undefined for the list. */
+                asked: () =>
+                    server.calls
+                        .filter(call => call.tag === 'mcp:orchestrator_capabilities')
+                        .map(call => (call.payload as { search?: string }).search),
+            };
+        };
+
+        it('runs when the machine has it', async () => {
+            const { provider, launched, asked } = await linkedWithAgents();
+            await provider.createThread({ ...input, model: old });
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([
+                { instanceId: 'claudeAgent', model: 'claude-old' },
+                { instanceId: 'claudeAgent', model: 'claude-old' },
+            ]);
+            expect(asked()).toEqual([undefined, 'claude-old']);
+        });
+
+        it('is found for an agent with nothing on that list', async () => {
+            const { provider, server, launched } = await linkedWithAgents();
+            server.linkedMachines[0]!.agents![1]!.models = [];
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([{ instanceId: 'claudeAgent', model: 'claude-old' }]);
+        });
+
+        it("runs the machine's default when it isn't there either", async () => {
+            const { provider, launched, asked } = await linkedWithAgents();
+            // Only part of a model's name: the search finds others, not this one.
+            const missing = 'claudeAgent/claude';
+            expect((await provider.listModels('env/mac', missing)).models).toHaveLength(2);
+            await provider.createThread({ ...input, model: missing });
+            expect(launched()).toEqual([{ instanceId: 'codex', model: 'gpt-test' }]);
+            // The launch goes by what the composer found.
+            expect(asked()).toEqual([undefined, 'claude']);
+        });
+
+        it("starts nothing when the search fails or doesn't answer", async () => {
+            const { provider, server, launched } = await linkedWithAgents();
+            await provider.listModels('env/mac');
+            server.linkedMachines[0]!.agentsError = 'orchestration_error: MacBook did not answer.';
+            await expect(provider.createThread({ ...input, model: old })).rejects.toThrow(
+                "Couldn't check that MacBook has the picked model, so no thread was started: MacBook did not answer.",
+            );
+            delete server.linkedMachines[0]!.agentsError;
+            server.holdMcpReply = tool =>
+                tool === 'orchestrator_capabilities'
+                    ? new Promise(resolve => setTimeout(resolve, FAST.rpcMs + 300))
+                    : undefined;
+            await expect(provider.createThread({ ...input, model: old })).rejects.toThrow(
+                "Couldn't check that MacBook has the picked model, so no thread was started: ",
+            );
+            expect(launched()).toEqual([]);
+        });
+
+        it('is not searched for when its agent is missing or cannot run there', async () => {
+            const { provider, launched, asked } = await linkedWithAgents(['Not signed in.']);
+            await provider.createThread({ ...input, model: old });
+            await provider.createThread({ ...input, model: 'opencode/big' });
+            expect(launched()).toEqual([
+                { instanceId: 'codex', model: 'gpt-test' },
+                { instanceId: 'codex', model: 'gpt-test' },
+            ]);
+            expect(asked()).toEqual([undefined]);
+        });
+
+        it('costs no search for a listed pick, or without one', async () => {
+            const { provider, asked } = await linkedWithAgents();
+            await provider.createThread(input);
+            await provider.createThread({ ...input, model: 'claudeAgent/claude-haiku-5-5' });
+            expect(asked()).toEqual([undefined]);
+        });
+
+        it('costs no search on a T3 Code too old to list models', async () => {
+            const { provider, server, launched, asked } = await linkedWithAgents();
+            delete server.linkedMachines[0]!.agents;
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([undefined]);
+            expect(asked()).toEqual([undefined]);
+        });
+
+        it('is on the list the composer gets, for the launch to use', async () => {
+            const { provider, server, launched, asked } = await linkedWithAgents();
+            const listed = await provider.listModels('env/mac', old);
+            expect(listed.models.map(model => model.id)).toEqual([
+                'codex/gpt-test',
+                'claudeAgent/claude-haiku-5-5',
+                old,
+            ]);
+            expect(listed.defaultModel).toBe('codex/gpt-test');
+            await provider.createThread({ ...input, model: old });
+            expect(launched()).toEqual([{ instanceId: 'claudeAgent', model: 'claude-old' }]);
+            expect(asked()).toEqual([undefined, 'claude-old']);
+
+            // Only the search fails: the rest of the list is still good.
+            server.holdMcpReply = tool =>
+                tool === 'orchestrator_capabilities' && asked().at(-1) === 'claude-old'
+                    ? new Promise(resolve => setTimeout(resolve, FAST.rpcMs + 300))
+                    : undefined;
+            expect((await provider.listModels('env/mac', old)).models).toHaveLength(2);
+        });
+    });
+
     it('never falls back to this machine when the picked one is gone', async () => {
         const { provider, server } = await linked();
         const input = { title: 't', text: 'x', attachments: [], machine: 'env-gone' };
@@ -1415,7 +1599,7 @@ describe('T3 Code provider, linked machines', () => {
         await waitFor(isGone, { message: 'gone' });
     });
 
-    describe('Auto balance', () => {
+    describe('Auto balance', { timeout: 30_000 }, () => {
         const auto = { title: 't', text: 'x', attachments: [], machine: AUTO_MACHINE };
         /** CPU cores, share of CPU in use, free memory in GB (of 16). */
         const load = (cpuCount: number, cpuUsedPercent: number, memoryAvailableGb: number) => ({
@@ -1432,9 +1616,13 @@ describe('T3 Code provider, linked machines', () => {
                 sessionStatus: 'running',
                 ...(worktreePath ? { worktreePath } : {}),
             });
+        /** A machine that doesn't answer in time isn't picked, so a busy one gets longer. */
+        const PATIENT = { ...FAST, httpMs: 10_000, rpcMs: 10_000 };
+        /** Turns that don't end during a test, for one that counts on agents still working. */
+        const TURNS_STAY_OPEN = { chunkDelayMs: 60_000 };
         /** This machine at half load, the MacBook with more room to spare. */
-        async function balanced() {
-            const context = await linked();
+        async function balanced(options: { chunkDelayMs?: number } = {}) {
+            const context = await linked({ ...options, timeouts: PATIENT });
             context.server.load = load(8, 50, 8);
             context.server.linkedMachines[0]!.load = load(12, 10, 12);
             return context;
@@ -1466,7 +1654,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('leaves out a machine where an agent works in the checkout, not in a worktree', async () => {
-            const { provider, server } = await balanced();
+            const { provider, server } = await balanced(TURNS_STAY_OPEN);
             server.load = load(16, 0, 16);
             // An agent in a worktree of its own doesn't touch these files.
             busyHere(server, '/worktrees/acme-other');
@@ -1482,7 +1670,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('spreads comments sent together, roomiest first', async () => {
-            const { provider, server } = await balanced();
+            const { provider, server } = await balanced(TURNS_STAY_OPEN);
             server.load = load(4, 50, 4);
             server.linkedMachines.push({
                 environmentId: 'env/box',
@@ -1513,7 +1701,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('counts a thread just started on a picked machine as working there', async () => {
-            const { provider, server } = await balanced();
+            const { provider, server } = await balanced(TURNS_STAY_OPEN);
             await provider.createThread({ ...auto, machine: 'env/mac' });
             busyHere(server);
             // Both have an agent now, so it picks among all: this one has more room.
@@ -1550,7 +1738,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it('stays here when no machine reports its load, or the weights rule them all out', async () => {
-            const { provider, server, t3Home } = await linked();
+            const { provider, server, t3Home } = await linked({ timeouts: PATIENT });
             expect((await provider.createThread(auto)).machine).toBeUndefined();
 
             server.linkedMachines[0]!.load = load(12, 10, 12);
@@ -1563,7 +1751,7 @@ describe('T3 Code provider, linked machines', () => {
         });
 
         it("skips a machine that's offline or lacks the repository", async () => {
-            const { provider, server } = await linked({ status: 'expired' });
+            const { provider, server } = await linked({ status: 'expired', timeouts: PATIENT });
             server.load = load(8, 50, 8);
             server.linkedMachines[0]!.load = load(12, 10, 12);
             expect((await provider.createThread(auto)).machine).toBeUndefined();

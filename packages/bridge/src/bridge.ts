@@ -962,12 +962,14 @@ export class Bridge {
         const providerThreadId = pin ? pin.provider.threadId : message.providerThreadId;
         if (!providerThreadId) {
             if (pin) throw new Error('This pin has no agent thread yet');
-            const machine = this.#options.providers.machineFor(provider.id);
+            const { providers } = this.#options;
+            const machine = providers.machineFor(provider.id);
+            const picked = providers.modelFor(provider.id);
             return {
                 type: 'provider.models',
                 provider: provider.id,
                 ...(machine ? { machine } : {}),
-                ...((await provider.listModels?.(machine)) ?? { models: [] }),
+                ...((await provider.listModels?.(machine, picked)) ?? { models: [] }),
             };
         }
         // Opening a pin asks for these; an agent that's offline just offers no switch.

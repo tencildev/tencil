@@ -137,6 +137,8 @@ export interface FakeProvider {
     enabled: boolean;
     installed: boolean;
     status: 'ready' | 'warning' | 'error' | 'disabled';
+    /** Left out, as an older T3 Code does. */
+    auth?: { status: 'authenticated' | 'unauthenticated' | 'unknown' };
     models: Array<{ slug: string; name?: string; isDefault?: boolean }>;
 }
 

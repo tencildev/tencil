@@ -38,6 +38,18 @@ const cursor: WireServerProvider = {
     models: [],
 };
 
+/** Signed out, which T3 Code doesn't always report as an error. */
+const signedOut: WireServerProvider = {
+    instanceId: 'antigravity',
+    driver: 'antigravity',
+    displayName: 'Antigravity',
+    enabled: true,
+    installed: true,
+    status: 'warning',
+    auth: { status: 'unauthenticated' },
+    models: [{ slug: 'gemini-4-pro', name: 'Gemini 4 Pro', isDefault: true }],
+};
+
 const sources = (overrides: Partial<ModelSources> = {}): ModelSources => ({
     providers: [codex, claude, cursor],
     projectId: 'p1',
@@ -126,6 +138,26 @@ describe('resolveModelSelection', () => {
         ).toEqual({ instanceId: 'claudeAgent', model: 'claude-opus-5-5' });
     });
 
+    it('skips defaults whose agent is signed out', () => {
+        const selection = { instanceId: 'antigravity', model: 'gemini-4-pro' };
+        const resolve = (provider: WireServerProvider) =>
+            resolveModelSelection(
+                sources({
+                    providers: [provider, codex],
+                    projectDefault: selection,
+                    settings: { defaultModelSelection: selection },
+                    recent: [selection],
+                }),
+            );
+        expect(resolve(signedOut)).toEqual({ instanceId: 'codex', model: 'gpt-6-astra' });
+        expect(resolve({ ...signedOut, auth: { status: 'authenticated' } })).toEqual(selection);
+    });
+
+    it('has none when every agent is signed out', () => {
+        const providers = [signedOut, { ...codex, auth: { status: 'unauthenticated' } }];
+        expect(resolveModelSelection(sources({ providers }))).toBeUndefined();
+    });
+
     it("ends with the first ready agent's default model", () => {
         expect(resolveModelSelection(sources())).toEqual({
             instanceId: 'codex',
@@ -155,6 +187,32 @@ describe('modelOptions', () => {
     });
 });
 
+describe('models of a signed-out agent', () => {
+    it('are left out', () => {
+        expect(modelOptions([signedOut, codex]).map(model => model.id)).toEqual([
+            'codex/gpt-6-astra',
+        ]);
+        expect(modelOptions([signedOut])).toEqual([]);
+    });
+
+    it.each([
+        ['signed in', { status: 'authenticated' }],
+        ['not checked yet', { status: 'unknown' }],
+        ['a state this version does not know', { status: 'expiring' }],
+        ['no state in it', {}],
+        ['not sent, as by an older T3 Code', undefined],
+    ])('stay when its sign-in is %s', (_, auth) => {
+        const provider = { ...signedOut, auth };
+        expect(modelOptions([provider]).map(model => model.id)).toEqual([
+            'antigravity/gemini-4-pro',
+        ]);
+        expect(pickedSelection([provider], 'antigravity/gemini-4-pro')).toEqual({
+            instanceId: 'antigravity',
+            model: 'gemini-4-pro',
+        });
+    });
+});
+
 describe('pickedSelection', () => {
     it('parses a picked model, keeping slashes in its slug', () => {
         const openrouter = { ...codex, instanceId: 'opencode', driver: 'opencode' };
@@ -164,8 +222,9 @@ describe('pickedSelection', () => {
         });
     });
 
-    it('drops picks whose agent is gone or malformed', () => {
+    it('drops picks whose agent is gone or signed out, and malformed ones', () => {
         expect(pickedSelection([codex, cursor], 'cursor/auto')).toBeUndefined();
+        expect(pickedSelection([codex, signedOut], 'antigravity/gemini-4-pro')).toBeUndefined();
         expect(pickedSelection([codex], 'gpt-6-astra')).toBeUndefined();
         expect(pickedSelection([codex], undefined)).toBeUndefined();
     });
