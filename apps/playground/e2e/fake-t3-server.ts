@@ -24,7 +24,7 @@ const DEMO_TOOLS: FakeToolCall[] = [
 const REPO = 'github.com/tencildev/tencil';
 
 /** Fake T3 Code for the browser tests; Playwright starts this as a web server. */
-const port = Number(process.env.FAKE_T3_PORT ?? 47390);
+const port = Number(process.env.FAKE_T3_PORT ?? 27390);
 /** `FAKE_T3_DEMO=1`: every turn plays a run of tool calls first, to look at the overlay by hand. */
 const demo = process.env.FAKE_T3_DEMO === '1';
 const server = await FakeT3Server.start({

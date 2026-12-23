@@ -6,7 +6,7 @@ import { FakeRegistry } from '@tencildev/testing';
  * offline.
  */
 const registry = await FakeRegistry.start({
-    port: Number(process.env.FAKE_REGISTRY_PORT ?? 47392),
+    port: Number(process.env.FAKE_REGISTRY_PORT ?? 27392),
     latest: '99.0.0',
 });
 console.log(`Fake registry listening on ${registry.url}`);

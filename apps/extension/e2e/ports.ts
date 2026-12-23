@@ -15,7 +15,7 @@ function readBase(): number | undefined {
 }
 
 const base = readBase();
-const first = base === undefined ? 47393 : base + 4;
+const first = base === undefined ? 27393 : base + 4;
 
 /** A deployed site, on `https`, that lets its scripts connect: to a daemon on this computer too. */
 export const OPEN_PORT = first;

@@ -17,7 +17,9 @@ function readBase(): number | undefined {
 
 const base = readBase();
 
+// The defaults, the extension's too, are below 32768: from there on Linux hands ports out
+// to outgoing connections, so any program can hold one.
 export const ports =
     base === undefined
-        ? { fakeT3: 47390, daemon: 47391, fakeRegistry: 47392, app: 5190 }
+        ? { fakeT3: 27390, daemon: 27391, fakeRegistry: 27392, app: 5190 }
         : { fakeT3: base, daemon: base + 1, fakeRegistry: base + 2, app: base + 3 };
