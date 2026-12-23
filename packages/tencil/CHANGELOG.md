@@ -1,5 +1,11 @@
 # tencil
 
+## 0.25.2
+
+### Patch Changes
+
+- [#121](https://github.com/tencildev/tencil/pull/121) [`efbc75e`](https://github.com/tencildev/tencil/commit/efbc75e797e33290db3399b4a4272e9338e1fe0e) Thanks [@frans-slabbekoorn](https://github.com/frans-slabbekoorn)! - When Tencil asks which project a page is, you can type to search right away. On a page that already had the focus on something, such as a button, the first letters went to the shortcuts instead, and `C` closed the list. A field you are typing in keeps the focus, and Escape leaves the search box. What you type in Tencil also keeps going when the page builds itself again while it loads.
+
 ## 0.25.1
 
 ### Patch Changes
