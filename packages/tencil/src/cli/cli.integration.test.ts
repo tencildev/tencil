@@ -16,9 +16,16 @@ function cli(args: string[], env: Record<string, string>) {
         timeout: 20_000,
     }).then(
         result => ({ code: 0, out: result.stdout }),
-        (error: { code?: number; stdout?: string }) => ({
+        (error: { code?: number; killed?: boolean; stdout?: string; stderr?: string }) => ({
             code: error.code ?? 1,
-            out: error.stdout ?? '',
+            // With what went wrong, so a failed assertion says more than an empty string.
+            out: [
+                error.stdout,
+                error.stderr,
+                error.killed && `\`tencil ${args.join(' ')}\` didn't finish in time`,
+            ]
+                .filter(Boolean)
+                .join('\n'),
         }),
     );
 }
@@ -56,7 +63,8 @@ describe.skipIf(!existsSync(CLI))(
             const env = {
                 XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'tencil-cli-')),
                 T3CODE_HOME: mkdtempSync(join(tmpdir(), 'tencil-t3-')),
-                TENCIL_PORT: String(48_900 + Math.floor(Math.random() * 400)),
+                // Below 49152, where Windows and macOS hand out ports to any outgoing connection.
+                TENCIL_PORT: String(48_900 + Math.floor(Math.random() * 250)),
             };
             const flags = async () =>
                 (
