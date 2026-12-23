@@ -643,6 +643,59 @@ test('searches the projects on a page that has focus on a button of its own', as
     await expect(search).toBeFocused();
     await page.keyboard.type('check');
     await expect(search).toHaveValue('check');
+
+    // Escape puts the focus back where the page had it.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#page-button')).toBeFocused();
+});
+
+test('keeps searching the projects when the page builds its body again', async ({ page }) => {
+    await askForProject(page);
+    await page.goto('/');
+    const search = overlay(page).getByLabel('Search projects');
+    await expect(search).toBeFocused();
+    await page.keyboard.type('che');
+    // As a framework does when what the server sent doesn't match.
+    await page.evaluate(() => document.body.replaceChildren(document.createElement('main')));
+    await expect(search).toBeFocused();
+    await page.keyboard.type('ck');
+    await expect(search).toHaveValue('check');
+});
+
+test('leaves the focus to an open comment box when it asks for the project', async ({ page }) => {
+    await askForProject(page);
+    await page.goto('/');
+    const search = overlay(page).getByLabel('Search projects');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.getByRole('button', { name: 'Get started' }).click();
+    const composer = overlay(page).locator('.composer');
+    await expect(composer).toBeVisible();
+    await expect(search).toBeVisible();
+    await nextFrames(page);
+    await expect(search).not.toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveCount(0);
+    await expect(search).toBeFocused();
+});
+
+test('leaves the page around its frame alone when it asks for the project', async ({ page }) => {
+    await askForProject(page, '#shell-field');
+    await page.route('**/shell', route =>
+        route.fulfill({
+            contentType: 'text/html',
+            body: '<input id="shell-field" autofocus><iframe src="/" width="900" height="600"></iframe>',
+        }),
+    );
+    await page.goto('/shell');
+    const field = page.locator('#shell-field');
+    const search = page.frameLocator('iframe').getByLabel('Search projects');
+    await expect(search).toBeVisible();
+    await nextFrames(page);
+    await page.keyboard.type('Ada');
+    await expect(field).toHaveValue('Ada');
 });
 
 test('leaves a field of the page alone when it asks for the project', async ({ page }) => {
